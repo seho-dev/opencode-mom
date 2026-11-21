@@ -4,7 +4,6 @@ import { withServer } from './vite-harness.mjs';
 
 test('island IPC and lazy store preserve exact arguments without config preload or write retries', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     const state = {
@@ -23,12 +22,45 @@ test('island IPC and lazy store preserve exact arguments without config preload 
     const messages = [{ id: 'msg_1', role: 'user', text: 'Hello', time: 1, truncated: false }];
     let failure;
     const store = createConfigStore(
-      createTauriAdapter(async (command, args) => {
-        calls.push([command, args]);
-        if (failure) throw failure;
-        if (['get_island_state', 'set_island_enabled', 'refresh_island'].includes(command)) return state;
-        if (command === 'island_messages') return messages;
-      }),
+      {
+        getIslandState: async () => {
+          calls.push(['get_island_state', {}]);
+          return state;
+        },
+        setIslandEnabled: async (enabled) => {
+          calls.push(['set_island_enabled', { enabled }]);
+          return state;
+        },
+        refreshIsland: async () => {
+          calls.push(['refresh_island', {}]);
+          return state;
+        },
+        setIslandView: async (view) => {
+          calls.push(['set_island_view', { view }]);
+          if (failure) throw failure;
+        },
+        islandMessages: async (sessionId, expectedConnectionGeneration) => {
+          calls.push(['island_messages', { sessionId, expectedConnectionGeneration }]);
+          return messages;
+        },
+        islandSend: async (sessionId, text, messageId, expectedConnectionGeneration) => {
+          calls.push(['island_send', { sessionId, text, messageId, expectedConnectionGeneration }]);
+          if (failure) throw failure;
+        },
+        islandReplyPermission: async (sessionId, requestId, decision, expectedConnectionGeneration) => {
+          calls.push(['island_reply_permission', { sessionId, requestId, decision, expectedConnectionGeneration }]);
+          if (failure) throw failure;
+        },
+        islandReplyQuestion: async (sessionId, formId, answer, expectedConnectionGeneration) => {
+          calls.push(['island_reply_question', { sessionId, formId, answer, expectedConnectionGeneration }]);
+        },
+        islandCancelQuestion: async (sessionId, formId, expectedConnectionGeneration) => {
+          calls.push(['island_cancel_question', { sessionId, formId, expectedConnectionGeneration }]);
+        },
+        islandInterrupt: async (sessionId, expectedConnectionGeneration) => {
+          calls.push(['island_interrupt', { sessionId, expectedConnectionGeneration }]);
+        },
+      },
       false,
       false,
     );

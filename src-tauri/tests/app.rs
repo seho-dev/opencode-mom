@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use mom_core::groups;
 use opencode_mom_tauri::agents::{AgentCreate, AgentMutation, AgentStorage};
 use opencode_mom_tauri::document::write_file;
 use opencode_mom_tauri::error::ErrorCode;
-use opencode_mom_tauri::groups;
 use opencode_mom_tauri::models::{
     AgentModelBinding, AppConfig, AppSelectionState, GroupType, ModelDef, ModelGroup,
     OmoCategoryMapping, ProviderDef, ProviderSettings,
@@ -282,6 +282,150 @@ fn provider_crud_round_trip() {
 }
 
 #[test]
+fn concurrent_model_creates_serialize_instead_of_losing_updates() {
+    use std::sync::{Arc, Barrier as SyncBarrier};
+
+    // The write lock lives in the shared use case, not in the editor layer: driving the use case is
+    // what proves serialization. A revision-checked save would reject a lost race with "changed during
+    // save", so any such error here means the lock failed to serialize the writers.
+    let home = temp_home("config-write-lock-serialize");
+    let path = home.paths.opencode_file();
+    write_file(
+        &path,
+        br#"{ "providers": { "acme": { "name": "Acme", "models": {} } } }"#,
+    )
+    .unwrap();
+
+    let writers = 8;
+    let start = Arc::new(SyncBarrier::new(writers));
+    let handles: Vec<_> = (0..writers)
+        .map(|index| {
+            let start = Arc::clone(&start);
+            let paths = home.paths.clone();
+            std::thread::spawn(move || {
+                // Released together: overlap is maximal, every writer aims at the same file.
+                start.wait();
+                mom_core::use_cases::create_model_fields(
+                    &paths,
+                    &providers::ModelRef::parse(&format!("acme/model{index}")).unwrap(),
+                    providers::editor::ModelFields {
+                        name: providers::editor::FieldOp::Replace {
+                            value: format!("Model {index}"),
+                        },
+                        ..Default::default()
+                    },
+                )
+            })
+        })
+        .collect();
+
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    for result in results {
+        // No "changed during save": the lock serialized every read-modify-write.
+        result.expect("concurrent command must not lose the race on the shared config file");
+    }
+
+    let provider = providers::get_provider(&home.paths.opencode_file(), "acme").unwrap();
+    let mut ids: Vec<_> = provider.models.keys().cloned().collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        (0..writers)
+            .map(|i| format!("model{i}"))
+            .collect::<Vec<_>>(),
+        "serialized writes must not lose any model"
+    );
+}
+
+#[test]
+fn provider_and_model_deletion_leave_unrelated_jsonc_and_secrets_intact() {
+    let home = temp_home("delete-preserves-unrelated");
+    let path = home.paths.opencode_file();
+    // Comments, key order, an unrelated provider with a secret, and a shared agent reference.
+    let original = r#"{
+  // Comments and spelling must survive an unrelated deletion.
+  "agents": {"reviewer": {"model": "acme/gone"}},
+  "providers": {
+    "acme": {"name": "Acme", "models": {"gone": {"name": "Gone"}, "keep": {"name": "Keep"}}},
+    "other": {"name": "Other", "settings": {"apiKey": "sk-canary-delete"}, "models": {}}
+  },
+  "theme": "dark"
+}"#;
+    write_file(&path, original.as_bytes()).unwrap();
+
+    // A referenced model is blocked by references, not silently removed with its agent binding.
+    let blocked = providers::delete_model_guarded(&home.paths, "acme/gone").unwrap_err();
+    assert_eq!(blocked.code, ErrorCode::ReferencesBlocked);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+    // An invalid ModelRef is rejected before the source is touched.
+    let invalid = providers::delete_model_guarded(&home.paths, "no-separator").unwrap_err();
+    assert_eq!(invalid.code, ErrorCode::ValidationFailed);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+    // Deleting an unrelated provider keeps every other byte-level artifact: comment, secret, agent.
+    providers::delete_provider_guarded(&home.paths, "other").unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    assert!(after.contains("Comments and spelling must survive"));
+    assert!(!after.contains("\"other\""));
+    assert!(!after.contains("sk-canary-delete"));
+    assert!(after.contains("\"reviewer\""));
+    assert!(after.contains("acme/gone"));
+}
+
+#[test]
+fn delete_agent_waits_for_config_write_lock() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // The guarded deletion must wait for the shared `config_write_lock`.
+    // While the lock is held the worker must not report completion inside a bounded window. This is an
+    // observation, not proof of lock blocking: the OS scheduler may simply not have run the worker yet.
+    // Bounded non-completion is unavoidable from outside the critical section; the complementary check
+    // is that the same command completes after release, tying the wait to the lock instead of a dead worker.
+    fn assert_writer_waits_for_lock(
+        label: &str,
+        write: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) {
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel::<Result<(), String>>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+
+        let held = opencode_mom_tauri::models::config_write_lock();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap(); // Start gate; does not imply the worker reached the lock.
+            done_tx.send(write()).unwrap();
+        });
+
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        release_tx.send(()).unwrap();
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "{label} completed while the shared config write lock was held"
+        );
+
+        drop(held);
+        done_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|error| panic!("{label} did not finish after lock release: {error}"))
+            .unwrap_or_else(|error| panic!("{label} failed after lock release: {error}"));
+        worker.join().unwrap();
+    }
+
+    let home = temp_home("shared-config-write-lock");
+    write_opencode(&home);
+
+    // Agent family: delete_agent removes the inline reviewer agent.
+    let agent_paths = home.paths.clone();
+    assert_writer_waits_for_lock("delete_agent", move || {
+        mom_core::agents::delete_guarded(&agent_paths, "reviewer", None)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    });
+}
+
+#[test]
 fn group_persistence_omits_absent_and_empty_variants_while_preserving_null_collections() {
     let home = temp_home("group-variants-omission");
     write_opencode(&home);
@@ -442,7 +586,7 @@ fn group_switch_projects_targets_and_state() {
     slim_group.slim_agent_overrides = Some(vec![binding("reviewer", "acme/slow")]);
     let (saved, _) = groups::save_group(&home.paths, slim_group).unwrap();
 
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
 
     let config = load_config(&home);
     assert_eq!(config.state.selected_group_id, Some(saved.id));
@@ -461,7 +605,7 @@ fn native_overrides_are_ignored_for_non_native_groups() {
     slim_group.open_code_agent_overrides = vec![binding("reviewer", "acme/new")];
     slim_group.slim_agent_overrides = Some(vec![binding("reviewer", "acme/slow")]);
     let (saved, _) = groups::save_group(&home.paths, slim_group).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
 
     let content = fs::read_to_string(home.paths.opencode_file()).unwrap();
     assert!(content.contains("acme/old"));
@@ -476,7 +620,7 @@ fn switching_type_away_from_native_removes_owned_overrides() {
     let mut native_group = group(GroupType::Native, "switch-me");
     native_group.open_code_agent_overrides = vec![binding("reviewer", "acme/new")];
     let (saved, _) = groups::save_group(&home.paths, native_group).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
     assert!(fs::read_to_string(home.paths.opencode_file())
         .unwrap()
         .contains("acme/new"));
@@ -502,7 +646,7 @@ fn group_delete_keeps_target_file_untouched() {
         variant: None,
     }]);
     let (saved, _) = groups::save_group(&home.paths, omo_group).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
 
     let omo_path = home.paths.omo_file();
     assert!(omo_path.exists());
@@ -542,7 +686,7 @@ fn omo_switch_merges_and_preserves_residual_mappings() {
         variant: None,
     }]);
     let (saved, _) = groups::save_group(&home.paths, omo_group).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
 
     let content = fs::read_to_string(&omo_path).unwrap();
     let value: serde_json::Value = serde_json::from_str(&content).unwrap();
@@ -569,7 +713,7 @@ fn slim_switch_merges_and_preserves_residual_entries() {
     let mut slim_group = group(GroupType::Slim, "work");
     slim_group.slim_agent_overrides = Some(vec![binding("reviewer", "acme/slow")]);
     let (saved, _) = groups::save_group(&home.paths, slim_group).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
 
     let content = fs::read_to_string(&slim_path).unwrap();
     let value: serde_json::Value = serde_json::from_str(&content).unwrap();
@@ -594,7 +738,7 @@ fn omo_delete_leaves_target_file_untouched() {
     let mut omo_group = group(GroupType::Omo, "omo-main");
     omo_group.omo_agent_overrides = Some(vec![binding("planner", "acme/slow")]);
     let (saved, _) = groups::save_group(&home.paths, omo_group).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
 
     groups::delete_group(&home.paths, saved.id).unwrap();
 
@@ -613,7 +757,7 @@ fn slim_delete_leaves_preset_untouched() {
     let mut slim_group = group(GroupType::Slim, "work");
     slim_group.slim_agent_overrides = Some(vec![binding("reviewer", "acme/slow")]);
     let (saved, _) = groups::save_group(&home.paths, slim_group).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
 
     let slim_path = home.paths.slim_file();
     assert!(fs::read_to_string(&slim_path)
@@ -654,7 +798,7 @@ fn native_overrides_join_variant_into_selector() {
     binding.variant = Some("high".to_owned());
     native.open_code_agent_overrides = vec![binding];
     let (saved, _) = groups::save_group(&home.paths, native).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
 
     let content = fs::read_to_string(home.paths.opencode_file()).unwrap();
     let value: serde_json::Value = serde_json::from_str(&content).unwrap();
@@ -678,8 +822,8 @@ fn readonly_smoke_against_real_v2_config() {
     let providers = providers::list_providers(&opencode).expect("real V2 providers parse");
     assert!(!providers.is_empty());
     let agents = opencode_mom_tauri::agents::list(&paths).expect("real V2 agents parse");
-    let references = opencode_mom_tauri::refs::collect_model_references(&paths)
-        .expect("real V2 model references parse");
+    let references =
+        mom_core::refs::collect_model_references(&paths).expect("real V2 model references parse");
     let _ = (agents, references);
 }
 
@@ -691,7 +835,7 @@ fn selection_state_survives_save_of_unselected_group() {
     let mut enabled_config = load_config(&home);
     enabled_config.state.island_enabled = true;
     opencode_mom_tauri::models::save_config(&home.paths.config_file(), &enabled_config).unwrap();
-    groups::switch_group(&home.paths, selected_saved.id).unwrap();
+    groups::switch_group(&home.paths, selected_saved.id, |_| {}).unwrap();
 
     let other = group(GroupType::Slim, "other");
     let (_, config) = groups::save_group(&home.paths, other).unwrap();
@@ -831,7 +975,7 @@ fn group_lifecycle_preserves_selected_project_and_preferences() {
     config.state.preferences.locale = models::LocalePreference::Zh;
     models::save_config(&home.paths.config_file(), &config).unwrap();
     let (saved, _) = groups::save_group(&home.paths, group(GroupType::Native, "selected")).unwrap();
-    groups::switch_group(&home.paths, saved.id).unwrap();
+    groups::switch_group(&home.paths, saved.id, |_| {}).unwrap();
     groups::copy_group(&home.paths, saved.id, None).unwrap();
     groups::delete_group(&home.paths, saved.id).unwrap();
     let config = load_config(&home);
@@ -1266,11 +1410,24 @@ fn agent_inline_expected_content_allows_unrelated_config_edits_and_preserves_jso
     assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
 }
 
+fn save_agent_dto(
+    paths: &ConfigPaths,
+    draft: mom_core::agents::dto::AgentDefinitionDto,
+) -> Result<mom_core::agents::dto::AgentDefinitionDto, mom_core::error::AppError> {
+    mom_core::use_cases::update_agent(
+        paths,
+        None,
+        &draft.id,
+        draft.storage.unwrap().into(),
+        draft.mutation.unwrap(),
+    )
+    .map(Into::into)
+}
+
 #[test]
-fn agent_ipc_forwards_expected_source_and_rejects_stale_payloads() {
-    use opencode_mom_tauri::commands::{self, AgentDefinitionDto};
+fn agent_dto_forwards_expected_source_and_rejects_stale_payloads() {
+    use mom_core::agents::dto::AgentDefinitionDto;
     use serde_json::json;
-    use tauri::Manager;
 
     for storage in ["inline", "global_markdown"] {
         let home = temp_home("agent-ipc-snapshot");
@@ -1285,14 +1442,8 @@ fn agent_ipc_forwards_expected_source_and_rejects_stale_payloads() {
             "---\ndescription: original\n---\nbody"
         };
         write_file(&path, original.as_bytes()).unwrap();
-        let app = tauri::test::mock_app();
-        app.manage(home.paths.clone());
-        let loaded = tauri::async_runtime::block_on(commands::get_agent(
-            app.state::<ConfigPaths>(),
-            "helper".to_owned(),
-            None,
-        ))
-        .unwrap();
+        let loaded =
+            AgentDefinitionDto::from(mom_core::agents::get(&home.paths, "helper").unwrap());
         let preview = &loaded.sources[0];
         assert_eq!(preview.path.as_deref(), path.to_str());
         let resolved = fs::canonicalize(&path).unwrap();
@@ -1311,20 +1462,10 @@ fn agent_ipc_forwards_expected_source_and_rejects_stale_payloads() {
                 "expectedPath": preview.resolved_path, "expectedContent": preview.content},
         }))
         .unwrap();
-        let saved = tauri::async_runtime::block_on(commands::update_agent(
-            app.state::<ConfigPaths>(),
-            draft.clone(),
-            None,
-        ))
-        .unwrap();
+        let saved = save_agent_dto(&home.paths, draft.clone()).unwrap();
         assert_eq!(saved.description.as_deref(), Some("draft"));
         let before = fs::read(&path).unwrap();
-        let error = tauri::async_runtime::block_on(commands::update_agent(
-            app.state::<ConfigPaths>(),
-            draft,
-            None,
-        ))
-        .unwrap_err();
+        let error = save_agent_dto(&home.paths, draft).unwrap_err();
         assert_eq!(error.code, ErrorCode::ConfigurationFailed);
         assert_eq!(fs::read(&path).unwrap(), before);
     }
@@ -1373,10 +1514,9 @@ fn agent_inline_create_rejects_invalid_config_filename_without_creating_director
 
 #[test]
 fn agent_inline_javascript_roundtrip_preserves_numeric_snapshots_and_disk_fields() {
-    use opencode_mom_tauri::commands::{self, AgentDefinitionDto};
+    use mom_core::agents::dto::AgentDefinitionDto;
     use std::io::Write;
     use std::process::{Command, Stdio};
-    use tauri::Manager;
 
     let home = temp_home("agent-js-numeric-roundtrip");
     let path = home.paths.opencode_file();
@@ -1387,15 +1527,9 @@ fn agent_inline_javascript_roundtrip_preserves_numeric_snapshots_and_disk_fields
   "other":"keep"
 }"#;
     write_file(&path, original.as_bytes()).unwrap();
-    let app = tauri::test::mock_app();
-    app.manage(home.paths.clone());
     let draft = |description: &str| {
-        let loaded = tauri::async_runtime::block_on(commands::get_agent(
-            app.state::<ConfigPaths>(),
-            "helper".to_owned(),
-            None,
-        ))
-        .unwrap();
+        let loaded =
+            AgentDefinitionDto::from(mom_core::agents::get(&home.paths, "helper").unwrap());
         let mut node = Command::new("node")
             .args([
                 "--input-type=module",
@@ -1432,12 +1566,7 @@ process.stdout.write(JSON.stringify({id:agent.id,source:agent.source,storage:'in
         serde_json::from_slice::<AgentDefinitionDto>(&output.stdout).unwrap()
     };
 
-    let saved = tauri::async_runtime::block_on(commands::update_agent(
-        app.state::<ConfigPaths>(),
-        draft("draft"),
-        None,
-    ))
-    .unwrap();
+    let saved = save_agent_dto(&home.paths, draft("draft")).unwrap();
     assert_eq!(saved.description.as_deref(), Some("draft"));
     let saved_content = fs::read_to_string(&path).unwrap();
     assert!(saved_content.contains("\"temperature\":1.0"));
@@ -1453,12 +1582,7 @@ process.stdout.write(JSON.stringify({id:agent.id,source:agent.source,storage:'in
         fs::write(&path, &saved_content).unwrap();
         let stale = draft("stale draft");
         fs::write(&path, &external).unwrap();
-        let error = tauri::async_runtime::block_on(commands::update_agent(
-            app.state::<ConfigPaths>(),
-            stale,
-            None,
-        ))
-        .unwrap_err();
+        let error = save_agent_dto(&home.paths, stale).unwrap_err();
         assert_eq!(error.code, ErrorCode::ConfigurationFailed);
         assert_eq!(fs::read_to_string(&path).unwrap(), external);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
@@ -1471,12 +1595,7 @@ process.stdout.write(JSON.stringify({id:agent.id,source:agent.source,storage:'in
         saved_content.replace("\"other\":\"keep\"", "\"other\":\"external\""),
     )
     .unwrap();
-    let saved = tauri::async_runtime::block_on(commands::update_agent(
-        app.state::<ConfigPaths>(),
-        unrelated,
-        None,
-    ))
-    .unwrap();
+    let saved = save_agent_dto(&home.paths, unrelated).unwrap();
     assert_eq!(saved.description.as_deref(), Some("second draft"));
     let content = fs::read_to_string(&path).unwrap();
     assert!(content.contains("\"other\":\"external\""));
@@ -1489,8 +1608,8 @@ process.stdout.write(JSON.stringify({id:agent.id,source:agent.source,storage:'in
 
 #[test]
 fn group_model_and_agent_references_table_driven_regression() {
+    use mom_core::refs::{collect_agent_references, collect_model_references};
     use opencode_mom_tauri::models;
-    use opencode_mom_tauri::refs::{collect_agent_references, collect_model_references};
 
     type ApplyBinding = fn(&mut ModelGroup, AgentModelBinding);
 
@@ -1606,4 +1725,324 @@ fn group_model_and_agent_references_table_driven_regression() {
             "missing expected agent owner: {expected_owner}"
         );
     }
+}
+
+#[test]
+fn scan_plugin_references_locks_slim_and_omo_model_references() {
+    use mom_core::refs::{scan_plugin_references, ModelReference, ReferenceSource};
+
+    let temp = tempfile::tempdir().unwrap();
+    let paths = ConfigPaths::for_home(temp.path());
+    write_file(
+        &paths.slim_file(),
+        br#"{
+  "preset": "work",
+  "presets": {
+    "work": {
+      "reviewer": { "model": "acme/fast#high", "variant": "high" },
+      "empty": { "model": "", "variant": "high" },
+      "missing": { "variant": "high" },
+      "zero": { "model": "zed/model" }
+    },
+    "idle": {
+      "builder": { "model": "acme/old#low", "variant": "low" }
+    }
+  }
+}"#,
+    )
+    .unwrap();
+    write_file(
+        &paths.omo_file(),
+        br#"{
+  "opencode": {
+    "agents": {
+      "planner": { "model": "acme/fast#high", "variant": "high" },
+      "empty": { "model": "", "variant": "high" },
+      "missing": { "variant": "high" }
+    },
+    "categories": {
+      "coding": { "model": "zed/category#max", "variant": "max" },
+      "empty": { "model": "", "variant": "max" }
+    }
+  }
+}"#,
+    )
+    .unwrap();
+
+    let references = scan_plugin_references(&paths).unwrap();
+
+    assert_eq!(
+        references,
+        vec![
+            ModelReference {
+                source: ReferenceSource::SlimPreset,
+                location: "presets.idle.builder.model".to_owned(),
+                model_ref: providers::ModelRef::new("acme", "old").unwrap(),
+            },
+            ModelReference {
+                source: ReferenceSource::SlimPreset,
+                location: "presets.work.reviewer.model".to_owned(),
+                model_ref: providers::ModelRef::new("acme", "fast").unwrap(),
+            },
+            ModelReference {
+                source: ReferenceSource::SlimPreset,
+                location: "presets.work.zero.model".to_owned(),
+                model_ref: providers::ModelRef::new("zed", "model").unwrap(),
+            },
+            ModelReference {
+                source: ReferenceSource::OmoAgent,
+                location: "opencode.agents.planner.model".to_owned(),
+                model_ref: providers::ModelRef::new("acme", "fast").unwrap(),
+            },
+            ModelReference {
+                source: ReferenceSource::OmoCategory,
+                location: "opencode.categories.coding.model".to_owned(),
+                model_ref: providers::ModelRef::new("zed", "category").unwrap(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn scan_plugin_references_missing_sources_are_empty() {
+    use mom_core::refs::scan_plugin_references;
+
+    for (name, write_empty_sources) in [("missing", false), ("without-blocks", true)] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = ConfigPaths::for_home(temp.path());
+        if write_empty_sources {
+            write_file(&paths.slim_file(), br#"{}"#).unwrap();
+            write_file(&paths.omo_file(), br#"{}"#).unwrap();
+        }
+
+        assert!(
+            scan_plugin_references(&paths).unwrap().is_empty(),
+            "{name} plugin sources must not produce references"
+        );
+    }
+}
+
+#[test]
+fn scan_plugin_references_rejects_malformed_shapes_without_writes() {
+    use mom_core::refs::scan_plugin_references;
+
+    fn tree(path: &std::path::Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        fn visit(path: &std::path::Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            if path.is_dir() {
+                out.insert(path.to_path_buf(), Vec::new());
+                for entry in fs::read_dir(path).unwrap() {
+                    visit(&entry.unwrap().path(), out);
+                }
+            } else {
+                out.insert(path.to_path_buf(), fs::read(path).unwrap());
+            }
+        }
+
+        let mut out = BTreeMap::new();
+        visit(path, &mut out);
+        out
+    }
+
+    let cases: [(&str, &[u8], &[u8], &str); 8] = [
+        (
+            "slim-presets",
+            br#"{"presets": []}"#,
+            br#"{}"#,
+            "Slim presets must be an object",
+        ),
+        (
+            "slim-preset-entries",
+            br#"{"presets":{"work":[]}}"#,
+            br#"{}"#,
+            "Slim presets.work must be an object",
+        ),
+        (
+            "slim-agent-entry",
+            br#"{"presets":{"work":{"reviewer":[]}}}"#,
+            br#"{}"#,
+            "Slim presets.work.reviewer must be an object",
+        ),
+        (
+            "omo-opencode",
+            br#"{}"#,
+            br#"{"opencode":[]}"#,
+            "OMO opencode must be an object",
+        ),
+        (
+            "omo-agents",
+            br#"{}"#,
+            br#"{"opencode":{"agents":[]}}"#,
+            "OMO opencode.agents must be an object",
+        ),
+        (
+            "omo-categories",
+            br#"{}"#,
+            br#"{"opencode":{"categories":[]}}"#,
+            "OMO opencode.categories must be an object",
+        ),
+        (
+            "omo-agent-entry",
+            br#"{}"#,
+            br#"{"opencode":{"agents":{"planner":[]}}}"#,
+            "OMO opencode.agents.planner must be an object",
+        ),
+        (
+            "omo-category-entry",
+            br#"{}"#,
+            br#"{"opencode":{"categories":{"coding":[]}}}"#,
+            "OMO opencode.categories.coding must be an object",
+        ),
+    ];
+
+    for (name, slim_content, omo_content, expected_message) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = ConfigPaths::for_home(temp.path());
+        write_file(&paths.slim_file(), slim_content).unwrap();
+        write_file(&paths.omo_file(), omo_content).unwrap();
+        let before = tree(temp.path());
+
+        let error = scan_plugin_references(&paths).unwrap_err();
+
+        assert_eq!(error.code, ErrorCode::ValidationFailed, "{name}");
+        assert!(
+            error.message.contains(expected_message),
+            "{name}: {}",
+            error.message
+        );
+        assert_eq!(
+            tree(temp.path()),
+            before,
+            "{name} must not write plugin sources"
+        );
+    }
+}
+
+#[test]
+fn agent_model_references_reject_invalid_model_without_writes() {
+    let home = temp_home("agent-invalid-model-ref");
+    let path = home.paths.opencode_file();
+    write_file(&path, br#"{"agents":{"helper":{"model":"invalid-model"}}}"#).unwrap();
+    let before = fs::read(&path).unwrap();
+
+    let error = opencode_mom_tauri::agents::model_references(&home.paths).unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::ValidationFailed);
+    assert_eq!(
+        error.message,
+        "agent model must be a complete provider/model reference: invalid-model"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn delete_model_guarded_referenced_by_inline_agent_is_blocked_without_writes() {
+    let home = temp_home("model-agent-reference");
+    let path = home.paths.opencode_file();
+    write_file(
+        &path,
+        br#"{"agents":{"reviewer":{"model":"acme/old"}},"providers":{"acme":{"name":"Acme","models":{"old":{},"fast":{}}}}}"#,
+    )
+    .unwrap();
+    let before = fs::read(&path).unwrap();
+
+    let error =
+        opencode_mom_tauri::providers::delete_model_guarded(&home.paths, "acme/old").unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::ReferencesBlocked);
+    assert_eq!(error.message, "acme/old is referenced by 1 location(s)");
+    assert_eq!(
+        error.detail.as_deref(),
+        Some("opencode-inline-agent at agents.reviewer.model")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn delete_provider_guarded_referenced_by_slim_plugin_is_blocked_without_writes() {
+    let home = temp_home("provider-plugin-reference");
+    let opencode_path = home.paths.opencode_file();
+    write_file(
+        &opencode_path,
+        br#"{"providers":{"acme":{"name":"Acme","models":{}}}}"#,
+    )
+    .unwrap();
+    write_file(
+        &home.paths.slim_file(),
+        br#"{"presets":{"work":{"reviewer":{"model":"acme/fast","variant":"high"}}}}"#,
+    )
+    .unwrap();
+    let before = fs::read(&opencode_path).unwrap();
+
+    let error =
+        opencode_mom_tauri::providers::delete_provider_guarded(&home.paths, "acme").unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::ReferencesBlocked);
+    assert_eq!(error.message, "acme is referenced by 1 location(s)");
+    assert_eq!(
+        error.detail.as_deref(),
+        Some("slim-preset at presets.work.reviewer.model")
+    );
+    assert_eq!(fs::read(&opencode_path).unwrap(), before);
+}
+
+#[test]
+fn delete_unreferenced_model_then_provider_succeeds() {
+    let home = temp_home("unreferenced-model-provider");
+    let path = home.paths.opencode_file();
+    write_file(
+        &path,
+        br#"{"providers":{"acme":{"name":"Acme","models":{"keep":{}}}}}"#,
+    )
+    .unwrap();
+
+    opencode_mom_tauri::providers::delete_model_guarded(&home.paths, "acme/keep").unwrap();
+    opencode_mom_tauri::providers::delete_provider_guarded(&home.paths, "acme").unwrap();
+
+    let after = fs::read_to_string(&path).unwrap();
+    assert!(!after.contains("\"acme\""));
+    assert!(after.contains("{}") || after.trim() == "{}" || after.contains("providers"));
+}
+
+#[test]
+fn delete_invalid_or_malformed_guarded_refuses_without_writes() {
+    let home = temp_home("invalid-malformed-delete");
+    let path = home.paths.opencode_file();
+    write_file(
+        &path,
+        br#"{"agents":{"helper":{"model":"invalid"}},"providers":{"acme":{"name":"Acme","models":{}}}}"#,
+    )
+    .unwrap();
+    let before = fs::read(&path).unwrap();
+
+    let error =
+        opencode_mom_tauri::providers::delete_model_guarded(&home.paths, "invalid").unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::ValidationFailed);
+    assert_eq!(error.message, "invalid model reference: invalid");
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    let error =
+        opencode_mom_tauri::providers::delete_provider_guarded(&home.paths, "not/a/provider")
+            .unwrap_err();
+    assert_eq!(error.code, ErrorCode::ValidationFailed);
+    assert_eq!(
+        error.message,
+        "agent model must be a complete provider/model reference: invalid"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    write_file(&path, b"{broken").unwrap();
+    let malformed_before = fs::read(&path).unwrap();
+
+    let error =
+        opencode_mom_tauri::providers::delete_model_guarded(&home.paths, "acme/keep").unwrap_err();
+    assert_eq!(error.code, ErrorCode::ValidationFailed);
+    assert!(error.message.contains("malformed JSONC document"));
+
+    let error =
+        opencode_mom_tauri::providers::delete_provider_guarded(&home.paths, "acme").unwrap_err();
+    assert_eq!(error.code, ErrorCode::ValidationFailed);
+    assert!(error.message.contains("malformed JSONC document"));
+
+    assert_eq!(fs::read(&path).unwrap(), malformed_before);
 }

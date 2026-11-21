@@ -120,7 +120,7 @@ function makeConfig(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  page.url = new URL('http://localhost/mcp');
+  page.url.href = 'http://localhost/mcp';
   vi.mocked(goto).mockClear();
   vi.mocked(toast).mockClear();
 });
@@ -290,7 +290,7 @@ test.each(mutations)('%s failure retains feedback without triggering another rea
   expect(mutation).toHaveBeenCalledOnce();
 
   if (action === 'gateway' || action === 'toggle') {
-    expect(toast).toHaveBeenCalledWith({ variant: 'destructive', description: 'Mutation failed' });
+    expect(toast).toHaveBeenCalledWith({ variant: 'error', description: 'Mutation failed' });
   } else {
     expect(screen.getByRole('alert').textContent).toContain('Mutation failed');
     expect(screen.getByRole('dialog')).toBeDefined();
@@ -717,7 +717,7 @@ test('MCP page displays tabs and switches between config and proxy', async () =>
 });
 
 test('ProxyPanel renders running status, server list and supports close unit', async () => {
-  page.url = new URL('http://localhost/mcp?tab=proxy');
+  page.url.href = 'http://localhost/mcp?tab=proxy';
 
   const closeMcpProxyUnit = vi.fn().mockResolvedValue(undefined);
   const config = makeConfig({ closeMcpProxyUnit });
@@ -832,7 +832,7 @@ test('process search keeps the empty-process state and translated labels', async
 });
 
 test('ProxyPanel master switch toggles gateway enablement', async () => {
-  page.url = new URL('http://localhost/mcp?tab=proxy');
+  page.url.href = 'http://localhost/mcp?tab=proxy';
 
   const getMcpProxySettings = vi.fn().mockResolvedValue({
     enabled: true,
@@ -857,7 +857,7 @@ test('ProxyPanel master switch toggles gateway enablement', async () => {
 });
 
 test('Add Server button links to /mcp/proxy/new', async () => {
-  page.url = new URL('http://localhost/mcp?tab=proxy');
+  page.url.href = 'http://localhost/mcp?tab=proxy';
 
   const config = makeConfig();
 

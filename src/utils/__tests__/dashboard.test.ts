@@ -158,14 +158,14 @@ test('calendar validates real ISO dates, includes leap days, and pads Sunday-ali
   const leap = periodActivity([], 'year', '2025-01-01', 2024);
 
   expect(leap.cells.filter((cell) => cell.date)).toHaveLength(366);
-  expect(leap.cells[0].date).toBeNull();
-  expect(leap.cells[1].date).toBe('2024-01-01');
+  expect(leap.cells[0]?.date).toBeNull();
+  expect(leap.cells[1]?.date).toBe('2024-01-01');
   expect(leap.cells.find((cell) => cell.date === '2024-02-29')?.count).toBe(0);
   expect(leap.cells.length % 7).toBe(0);
 
   const sunday = periodActivity([], 'year', '2024-01-01', 2023);
 
-  expect(sunday.cells[0].date).toBe('2023-01-01');
+  expect(sunday.cells[0]?.date).toBe('2023-01-01');
   expect(sunday.columns).toBe(53);
   expect(periodActivity([], 'year', '2029-01-01', 2028).columns).toBe(54);
   expect(leap.months[1]).toEqual({ date: '2024-02-01', column: 4 });
@@ -322,15 +322,15 @@ test('Monday weeks, leap months, and empty ranges retain calendar boundaries and
     ['2024-03-03', '2024-02-26', '2024-03-03'],
     ['2025-01-01', '2024-12-30', '2025-01-05'],
     ['2024-03-31', '2024-03-25', '2024-03-31'],
-  ]) {
+  ] as const) {
     const calendar = periodActivity([], 'week', today);
 
     expect([calendar.from, calendar.to]).toEqual([from, to]);
     expect(calendar.cells.filter((cell) => cell.date)).toHaveLength(7);
     expect(calendar.columns).toBe(2);
-    expect(calendar.cells[0].date).toBeNull();
-    expect(calendar.cells[1].date).toBe(from);
-    expect(calendar.cells[7].date).toBe(to);
+    expect(calendar.cells[0]?.date).toBeNull();
+    expect(calendar.cells[1]?.date).toBe(from);
+    expect(calendar.cells[7]?.date).toBe(to);
     expect(calendar.cells.slice(8).every((cell) => cell.date === null)).toBe(true);
   }
 
@@ -391,7 +391,7 @@ test('bindings only include mappings projected for the group runtime', () => {
       type: 'native',
       openCodeAgentOverrides: [
         { agentName: ' ', modelRef: 'example/core' },
-        { agentName: 'build', modelRef: ' ' },
+        { agentName: 'build', modelRef: ' ' as Group['openCodeAgentOverrides'][number]['modelRef'] },
       ],
     }),
   ).toEqual([]);

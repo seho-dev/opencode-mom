@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { ConfigStore } from '$src/config/store.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
+import { required } from '$src/test-utils/required.js';
 import type { IslandMessage, IslandState } from '$src/types/island.js';
 import Island from '../+page.svelte';
 import islandSource from '../+page.svelte?raw';
@@ -243,7 +244,7 @@ test('only explicit Refresh with the same public user ID confirms acceptance and
   await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await screen.findByText('Message may have been accepted. Refresh before retrying.');
 
-  const messageId = islandSend.mock.calls[0][2];
+  const messageId = required(islandSend.mock.calls[0])[2];
 
   view.config.islandMessages.mockResolvedValue([
     { id: messageId, role: 'assistant', text: 'Wrong role', time: 1, truncated: false },
@@ -276,7 +277,7 @@ test('only explicit Refresh with the same public user ID confirms acceptance and
     expect.stringMatching(/^msg_[0-9a-f-]{36}$/),
     0,
   ]);
-  expect(islandSend.mock.calls[1][2]).not.toBe(messageId);
+  expect(required(islandSend.mock.calls[1])[2]).not.toBe(messageId);
 });
 
 test('explicit discard after 409 clears only the local attempt and allows a subsequent manual Send', async () => {
@@ -309,7 +310,7 @@ test('explicit discard after 409 clears only the local attempt and allows a subs
   await fireEvent.input(textbox, { target: { value: 'New explicit attempt' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(islandSend).toHaveBeenCalledTimes(2));
-  expect(islandSend.mock.calls[1][2]).not.toBe(islandSend.mock.calls[0][2]);
+  expect(required(islandSend.mock.calls[1])[2]).not.toBe(required(islandSend.mock.calls[0])[2]);
   await waitFor(() => expect(textbox.value).toBe(''));
   native.handlers.get('island:collapsed')?.();
   await screen.findByRole('button', { name: 'Show quick area' });
@@ -350,7 +351,7 @@ test.each([
     expect(islandSend).toHaveBeenCalledTimes(2);
     await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(islandSend).toHaveBeenCalledTimes(3));
-    expect(islandSend.mock.calls[2][2]).not.toBe(islandSend.mock.calls[0][2]);
+    expect(required(islandSend.mock.calls[2])[2]).not.toBe(required(islandSend.mock.calls[0])[2]);
   },
 );
 
@@ -782,7 +783,7 @@ test.each(['resolve', 'reject'] as const)(
     await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(islandSend).toHaveBeenCalledExactlyOnceWith('ses_same', 'Send to A', expect.any(String), 1);
 
-    const oldId = islandSend.mock.calls[0][2];
+    const oldId = required(islandSend.mock.calls[0])[2];
 
     await changeBackend(view, backend(2, 'Backend B'));
     expect(composer.value).toBe('');
@@ -790,7 +791,7 @@ test.each(['resolve', 'reject'] as const)(
     await fireEvent.input(composer, { target: { value: 'Send to B' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(islandSend.mock.calls[1]).toEqual(['ses_same', 'Send to B', expect.any(String), 2]);
-    expect(islandSend.mock.calls[1][2]).not.toBe(oldId);
+    expect(required(islandSend.mock.calls[1])[2]).not.toBe(oldId);
 
     const reads = view.config.getIslandState.mock.calls.length;
 
@@ -836,14 +837,14 @@ test.each([
     const name = action === 'permission' ? 'Allow once' : action === 'question' ? 'Skip' : 'Stop';
 
     await fireEvent.click(screen.getByRole('button', { name }));
-    expect(reply.mock.calls[0].at(-1)).toBe(1);
+    expect(required(reply.mock.calls[0]).at(-1)).toBe(1);
     await changeBackend(view, backend(2, 'Backend B'));
 
     const control = screen.getByRole('button', { name }) as HTMLButtonElement;
 
     expect(control.disabled).toBe(false);
     await fireEvent.click(control);
-    expect(reply.mock.calls[1].at(-1)).toBe(2);
+    expect(required(reply.mock.calls[1]).at(-1)).toBe(2);
 
     const reads = view.config.getIslandState.mock.calls.length;
 
@@ -905,7 +906,7 @@ test.each(['send', 'permission', 'answer', 'skip', 'interrupt'] as const)(
     view.setState(backend(12, 'Backend B'));
     await write('Only A payload');
     expect(mutation).toHaveBeenCalledOnce();
-    expect(mutation.mock.calls[0].at(-1)).toBe(11);
+    expect(required(mutation.mock.calls[0]).at(-1)).toBe(11);
     native.handlers.get('island:changed')?.();
     await screen.findByRole('button', { name: /Backend B/ });
     await waitFor(() =>
@@ -916,13 +917,13 @@ test.each(['send', 'permission', 'answer', 'skip', 'interrupt'] as const)(
     expect(mutation).toHaveBeenCalledOnce();
     await write('Only B payload');
     expect(mutation).toHaveBeenCalledTimes(2);
-    expect(mutation.mock.calls[1].at(-1)).toBe(12);
+    expect(required(mutation.mock.calls[1]).at(-1)).toBe(12);
 
     if (action === 'send') {
-      expect(mutation.mock.calls[1][1]).toBe('Only B payload');
-      expect(mutation.mock.calls[1][2]).not.toBe(mutation.mock.calls[0][2]);
+      expect(required(mutation.mock.calls[1])[1]).toBe('Only B payload');
+      expect(required(mutation.mock.calls[1])[2]).not.toBe(required(mutation.mock.calls[0])[2]);
     } else if (action === 'answer') {
-      expect(mutation.mock.calls[1][2]).toEqual({ note: 'Only B payload' });
+      expect(required(mutation.mock.calls[1])[2]).toEqual({ note: 'Only B payload' });
     }
   },
 );
@@ -1300,7 +1301,7 @@ test('compact cross-session reply preserves selection and uncertain draft; autom
   await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await screen.findByText('Message may have been accepted. Refresh before retrying.');
 
-  const messageId = view.config.islandSend.mock.calls[0][2];
+  const messageId = required(view.config.islandSend.mock.calls[0])[2];
 
   await fireEvent.click(screen.getByRole('button', { name: 'Collapse island' }));
   await screen.findByRole('button', { name: 'Show quick area' });
@@ -1461,7 +1462,7 @@ test('100+ pending requests reuse the single activity visual and retain accessib
   const initial = state();
 
   initial.permissions = Array.from({ length: 105 }, (_, index) => ({
-    ...initial.permissions[0],
+    ...required(initial.permissions[0]),
     id: `perm_${index}`,
   }));
 
@@ -1523,7 +1524,7 @@ test.each([true, false])(
       await vi.advanceTimersByTimeAsync(1);
       await tick();
       expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
-      expect(main.dataset.view).toBe('peek');
+      expect(main.dataset['view']).toBe('peek');
       expect(document.activeElement).toBe(active);
       expect(view.config.getIslandState).toHaveBeenCalledTimes(reads);
       expect(view.config.islandMessages).not.toHaveBeenCalled();
@@ -1919,7 +1920,7 @@ test.each([
 
     expect(main.style.getPropertyValue('--compact-width')).toBe(`${width}px`);
     expect(main.style.getPropertyValue('--compact-height')).toBe(`${height}px`);
-    expect(main.dataset.view).toBe('compact');
+    expect(main.dataset['view']).toBe('compact');
     expect(view.config.setIslandView).not.toHaveBeenCalled();
 
     if (notchWidth && topInset) {
@@ -2089,7 +2090,7 @@ test('local blur/leave protects busy peek, but authoritative collapse wins and n
 test('open Always menu prevents hover-leave shrink; click toggles, Escape returns focus before compact', async () => {
   const initial = state();
 
-  initial.permissions[0].save = ['git *'];
+  required(initial.permissions[0]).save = ['git *'];
 
   const view = mount({}, initial);
 
@@ -2116,7 +2117,7 @@ test('open Always menu prevents hover-leave shrink; click toggles, Escape return
 test('expanded permission has the same explicit Always menu, visible patterns and live removal guard', async () => {
   const initial = state();
 
-  initial.permissions[0].save = ['git *', '/very/long/project/path/**'];
+  required(initial.permissions[0]).save = ['git *', '/very/long/project/path/**'];
 
   const view = mount({}, initial);
 
@@ -2178,18 +2179,18 @@ test.each([true, false])(
       await vi.advanceTimersByTimeAsync(1);
       await tick();
       expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
-      expect(main.dataset.view).toBe('peek');
+      expect(main.dataset['view']).toBe('peek');
       enter?.();
       await fireEvent.blur(window);
       await vi.advanceTimersByTimeAsync(500);
       expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
       leave?.();
       await vi.advanceTimersByTimeAsync(179);
-      expect(main.dataset.view).toBe('peek');
+      expect(main.dataset['view']).toBe('peek');
       expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
       await vi.advanceTimersByTimeAsync(1);
       await tick();
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
       expect(view.config.setIslandView.mock.calls).toEqual([['peek'], ['compact']]);
       expect(document.activeElement).toBe(active);
       expect(view.config.getIslandState).toHaveBeenCalledTimes(reads);
@@ -2236,7 +2237,7 @@ test.each(['native', 'dom'] as const)(
       await tick();
       expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
       await vi.advanceTimersByTimeAsync(400);
-      expect(main.dataset.view).toBe('peek');
+      expect(main.dataset['view']).toBe('peek');
 
       if (firstLeave === 'native') await fireEvent.pointerLeave(main);
       else native.handlers.get('island:pointer-leave')?.();
@@ -2286,7 +2287,7 @@ test('DOM leave during native peek resize cannot shrink the connected native hov
     await vi.advanceTimersByTimeAsync(0);
     await tick();
     await vi.advanceTimersByTimeAsync(400);
-    expect(main.dataset.view).toBe('peek');
+    expect(main.dataset['view']).toBe('peek');
     expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
     native.handlers.get('island:pointer-leave')?.();
     await vi.advanceTimersByTimeAsync(180);
@@ -2301,7 +2302,7 @@ test('DOM leave during native peek resize cannot shrink the connected native hov
 test.each(['menu', 'focus'] as const)('native leave retains %s protection until it is released', async (protection) => {
   const initial = state();
 
-  initial.permissions[0].save = ['git *'];
+  required(initial.permissions[0]).save = ['git *'];
 
   const view = mount({}, initial);
 
@@ -2328,7 +2329,7 @@ test.each(['menu', 'focus'] as const)('native leave retains %s protection until 
 
     native.handlers.get('island:pointer-leave')?.();
     await vi.advanceTimersByTimeAsync(400);
-    expect(main.dataset.view).toBe('peek');
+    expect(main.dataset['view']).toBe('peek');
     expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
 
     if (protection === 'menu') await fireEvent.click(control);
@@ -2382,7 +2383,7 @@ test('native leave preserves a busy reply and checking readback, then shrinks on
     await fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
     native.handlers.get('island:pointer-leave')?.();
     await vi.advanceTimersByTimeAsync(400);
-    expect(main.dataset.view).toBe('peek');
+    expect(main.dataset['view']).toBe('peek');
     expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
     finishReply();
     await vi.advanceTimersByTimeAsync(0);
@@ -2395,10 +2396,10 @@ test('native leave preserves a busy reply and checking readback, then shrinks on
     await vi.advanceTimersByTimeAsync(0);
     await tick();
     await vi.advanceTimersByTimeAsync(179);
-    expect(main.dataset.view).toBe('peek');
+    expect(main.dataset['view']).toBe('peek');
     await vi.advanceTimersByTimeAsync(1);
     await tick();
-    expect(main.dataset.view).toBe('compact');
+    expect(main.dataset['view']).toBe('compact');
     expect(view.config.setIslandView.mock.calls).toEqual([['peek'], ['compact']]);
     expect(view.config.islandReplyPermission).toHaveBeenCalledExactlyOnceWith('pending', 'perm_1', 'once', 0);
     expect(view.config.islandMessages).not.toHaveBeenCalled();
@@ -2437,11 +2438,11 @@ test.each(['timer', 'resize'] as const)(
       await vi.advanceTimersByTimeAsync(pending === 'timer' ? 99 : 100);
       native.handlers.get('island:collapsed')?.();
       await tick();
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
       if (pending === 'resize') finish();
       await vi.advanceTimersByTimeAsync(500);
       await tick();
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
       expect(view.config.setIslandView.mock.calls).toEqual(pending === 'timer' ? [] : [['peek']]);
       await fireEvent.pointerMove(main);
       await vi.advanceTimersByTimeAsync(100);
@@ -2451,10 +2452,10 @@ test.each(['timer', 'resize'] as const)(
       expect(view.config.setIslandView).toHaveBeenLastCalledWith('compact');
       native.handlers.get('island:pointer-enter')?.();
       await vi.advanceTimersByTimeAsync(100);
-      expect(main.dataset.view).toBe('peek');
+      expect(main.dataset['view']).toBe('peek');
       native.handlers.get('island:pointer-leave')?.();
       await vi.advanceTimersByTimeAsync(180);
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
       expect(view.config.islandMessages).not.toHaveBeenCalled();
       expect(view.config.islandReplyPermission).not.toHaveBeenCalled();
     } finally {
@@ -2530,16 +2531,16 @@ test.each(['timer', 'resize'] as const)(
       native.handlers.get('island:pointer-leave')?.();
       await fireEvent.pointerMove(main);
       await vi.advanceTimersByTimeAsync(300);
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
       expect(view.config.setIslandView.mock.calls).toEqual(pending === 'timer' ? [] : [['peek']]);
       view.setState(state());
       native.handlers.get('island:changed')?.();
       await vi.advanceTimersByTimeAsync(200);
       await vi.advanceTimersByTimeAsync(300);
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
       native.handlers.get('island:pointer-enter')?.();
       await vi.advanceTimersByTimeAsync(100);
-      expect(main.dataset.view).toBe('peek');
+      expect(main.dataset['view']).toBe('peek');
       expect(view.config.islandMessages).not.toHaveBeenCalled();
       expect(view.config.islandReplyPermission).not.toHaveBeenCalled();
     } finally {
@@ -2636,7 +2637,7 @@ test.each([
     );
     const main = view.container.querySelector('main') as HTMLElement;
 
-    expect(main.dataset.view).toBe('compact');
+    expect(main.dataset['view']).toBe('compact');
     expect(main.style.getPropertyValue('--compact-width')).toBe('320px');
     expect(main.style.getPropertyValue('--compact-height')).toBe('48px');
     expect(main.querySelector('.compact-project')?.textContent?.trim()).toBe(expectedProject);
@@ -2666,9 +2667,12 @@ test.each([
 
     initial.notchWidth = 0;
     initial.topInset = 0;
-    initial.sessions = Array.from({ length: 105 }, (_, index) => ({ ...initial.sessions[1], id: `run_${index}` }));
+    initial.sessions = Array.from({ length: 105 }, (_, index) => ({
+      ...required(initial.sessions[1]),
+      id: `run_${index}`,
+    }));
     initial.permissions = Array.from({ length: 105 }, (_, index) => ({
-      ...initial.permissions[0],
+      ...required(initial.permissions[0]),
       id: `perm_${index}`,
     }));
 
@@ -2750,7 +2754,7 @@ test.each(['dom', 'native'] as const)(
       expect(view.config.setIslandView).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       await tick();
-      expect(main.dataset.view).toBe('peek');
+      expect(main.dataset['view']).toBe('peek');
       expect(main.style.getPropertyValue('--compact-width')).toBe('400px');
       await vi.advanceTimersByTimeAsync(500);
       expect(view.config.setIslandView).toHaveBeenCalledExactlyOnceWith('peek');
@@ -2763,7 +2767,7 @@ test.each(['dom', 'native'] as const)(
 
       await vi.advanceTimersByTimeAsync(180);
       await tick();
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
       await fireEvent.click(screen.getByRole('button', { name: 'Show quick area' }));
       await tick();
 
@@ -2774,11 +2778,11 @@ test.each(['dom', 'native'] as const)(
       expect(view.config.islandMessages).not.toHaveBeenCalled();
       await fireEvent.click(disclosure);
       await tick();
-      expect(main.dataset.view).toBe('expanded');
+      expect(main.dataset['view']).toBe('expanded');
       expect(view.config.islandMessages).toHaveBeenCalledExactlyOnceWith('pending', 0);
       native.handlers.get('island:collapsed')?.();
       await tick();
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
       expect(view.config.setIslandView.mock.calls).toEqual([['peek'], ['compact'], ['peek'], ['expanded']]);
       expect(view.config.islandReplyPermission).not.toHaveBeenCalled();
       expect(view.config.islandSend).not.toHaveBeenCalled();
@@ -2835,7 +2839,7 @@ test.each(['compact', 'peek', 'expanded'] as const)(
       [0, 0],
       [0, 38],
       [180, 0],
-    ]) {
+    ] as const) {
       const reads = view.config.getIslandState.mock.calls.length;
       const messagesRead = view.config.islandMessages.mock.calls.length;
 
@@ -2843,7 +2847,7 @@ test.each(['compact', 'peek', 'expanded'] as const)(
       native.handlers.get('island:changed')?.();
       await waitFor(() => expect(view.config.getIslandState).toHaveBeenCalledTimes(reads + 1));
       await tick();
-      expect(main.dataset.view).toBe(mode);
+      expect(main.dataset['view']).toBe(mode);
       expect(main.classList.contains('notched-compact')).toBe(mode === 'compact' && notchWidth > 0 && topInset > 0);
       expect(!!main.querySelector('.compact-summary')).toBe(mode === 'compact' && !(notchWidth > 0 && topInset > 0));
       expect(view.config.setIslandView).toHaveBeenCalledTimes(calls);
@@ -2853,7 +2857,7 @@ test.each(['compact', 'peek', 'expanded'] as const)(
 
     native.handlers.get('island:collapsed')?.();
     await tick();
-    expect(main.dataset.view).toBe('compact');
+    expect(main.dataset['view']).toBe('compact');
     expect(view.config.setIslandView).toHaveBeenCalledTimes(calls);
   },
 );
@@ -2897,7 +2901,7 @@ test.each(['pending', 'failed', 'invalid'] as const)(
     }
 
     await waitFor(() => expect(main.classList.contains('geometry-pending')).toBe(false));
-    expect(main.dataset.view).toBe('compact');
+    expect(main.dataset['view']).toBe('compact');
     expect(view.config.setIslandView).not.toHaveBeenCalled();
     expect(view.config.islandMessages).not.toHaveBeenCalled();
   },
@@ -2941,7 +2945,7 @@ test.each([
       [{ ...initial, connection: 'connecting' as const }, connecting, '—', '—'],
       [{ ...initial, connection: 'error' as const }, offline, '—', '—'],
       [{ ...initial, enabled: false }, off, '—', '—'],
-    ] as const) {
+    ] satisfies [IslandState, string, string, string][]) {
       view.setState(next);
       native.handlers.get('island:changed')?.();
       await waitFor(() => expect(main.querySelector('.compact-wing-state .wing-label')?.textContent).toBe(label));
@@ -2949,7 +2953,7 @@ test.each([
       expect(main.querySelector('.wing-pending-count')?.textContent).toBe(requests);
       expect(main.querySelector('.compact-status > .wing-label')?.textContent).toBe(pendingLabel);
       expect(main.querySelector('.activity')?.getAttribute('data-running')).toBe('false');
-      expect(main.dataset.view).toBe('compact');
+      expect(main.dataset['view']).toBe('compact');
     }
 
     expect(view.config.setIslandView).not.toHaveBeenCalled();
@@ -2963,9 +2967,12 @@ test.each(['en', 'zh'] as const)(
   async (locale) => {
     const initial = { ...state(), notchWidth: 209, topInset: 38 };
 
-    initial.sessions = Array.from({ length: 105 }, (_, index) => ({ ...initial.sessions[1], id: `run_${index}` }));
+    initial.sessions = Array.from({ length: 105 }, (_, index) => ({
+      ...required(initial.sessions[1]),
+      id: `run_${index}`,
+    }));
     initial.permissions = Array.from({ length: 104 }, (_, index) => ({
-      ...initial.permissions[0],
+      ...required(initial.permissions[0]),
       id: `perm_${index}`,
     }));
     initial.questions = [{ id: 'q_1', sessionId: 'child', title: 'Private question', answerable: true, fields: [] }];
@@ -3457,7 +3464,7 @@ test('completion cues use fake timers to verify multi-pass progression, approval
 test('CSS reduced-motion overrides every rendered motion target while the native-sized backdrop never fades or moves', async () => {
   const style = document.createElement('style');
 
-  style.textContent = islandSource.split('<style>')[1].split('</style>')[0];
+  style.textContent = required(required(islandSource.split('<style>')[1]).split('</style>')[0]);
   document.head.append(style);
 
   const rules = Array.from(style.sheet?.cssRules ?? []);
@@ -3554,7 +3561,7 @@ test.each([
       ...state(),
       notchWidth: 0,
       topInset: 0,
-      sessions: [{ ...state().sessions[0], parentId: 'parent', status: 'idle' as const }],
+      sessions: [{ ...required(state().sessions[0]), parentId: 'parent', status: 'idle' as const }],
       permissions: [],
       questions: [],
     };
@@ -3593,7 +3600,7 @@ test('un-notched compact keeps long project and session titles whole in the DOM 
   expect(view.container.querySelector('.compact-summary')?.getAttribute('aria-hidden')).toBe('true');
 
   const style = document.createElement('style');
-  style.textContent = islandSource.split('<style>')[1].split('</style>')[0];
+  style.textContent = required(required(islandSource.split('<style>')[1]).split('</style>')[0]);
   document.head.append(style);
   try {
     const rules = Array.from(style.sheet?.cssRules ?? []) as CSSStyleRule[];
@@ -3699,14 +3706,14 @@ test('compacted summary keeps read-then-expand behaviour: peek reads nothing, ex
   const view = mount({}, { ...state(), notchWidth: 0, topInset: 0 });
   await screen.findByText('1 pending');
   const main = screen.getByRole('main', { name: 'Sessions' });
-  expect(main.dataset.view).toBe('compact');
+  expect(main.dataset['view']).toBe('compact');
   expect(view.config.islandMessages).not.toHaveBeenCalled();
   const reads = view.config.getIslandState.mock.calls.length;
 
   // compact -> peek does not read messages
   await fireEvent.click(view.container.querySelector('.compact-left') as HTMLButtonElement);
   await screen.findByRole('button', { name: 'Expand sessions' });
-  expect(main.dataset.view).toBe('peek');
+  expect(main.dataset['view']).toBe('peek');
   expect(view.config.islandMessages).not.toHaveBeenCalled();
   expect(view.config.getIslandState).toHaveBeenCalledTimes(reads);
 

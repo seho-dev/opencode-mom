@@ -92,12 +92,28 @@ function makeAdapter() {
   };
 }
 
-function mountPage(tab: 'general' | 'mcp-proxy' = 'general', overrides: Partial<ReturnType<typeof makeAdapter>> = {}) {
-  page.url = new URL(`http://localhost/settings${tab === 'mcp-proxy' ? '?tab=mcp-proxy' : ''}`);
+import type { BrowserCapabilities } from '$src/config/transport.js';
+
+function mountPage(
+  tab: 'general' | 'mcp-proxy' = 'general',
+  overrides: Partial<ReturnType<typeof makeAdapter>> = {},
+  capabilities: BrowserCapabilities = { island: true, notifications: true },
+) {
+  page.url.href = `http://localhost/settings${tab === 'mcp-proxy' ? '?tab=mcp-proxy' : ''}`;
 
   const adapter = { ...makeAdapter(), ...overrides };
   const config = createConfigStore(adapter as unknown as CommandAdapter, false, false);
-  const view = render(Settings, {}, { wrapper: Harness, wrapperProps: { config } });
+  const view = render(
+    Settings,
+    {},
+    {
+      wrapper: Harness,
+      wrapperProps: {
+        config,
+        capabilities,
+      },
+    },
+  );
 
   return { ...view, config, adapter };
 }
@@ -136,7 +152,7 @@ function expectNoWrites(adapter: ReturnType<typeof makeAdapter>) {
 }
 
 beforeEach(() => {
-  page.url = new URL('http://localhost/settings');
+  page.url.href = 'http://localhost/settings';
   native.isTauri.mockReturnValue(true);
   vi.mocked(goto).mockClear();
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
@@ -506,15 +522,18 @@ test('inactive native info completion cannot start CLI, Island or notification r
   await vi.advanceTimersByTimeAsync(4000);
   expect(adapter.getOpenCodeInstallation).not.toHaveBeenCalled();
   expect(adapter.getOpenCodeServiceStatus).not.toHaveBeenCalled();
-  expect(adapter.getIslandState).not.toHaveBeenCalled();
-  expect(adapter.getNotificationSettings).not.toHaveBeenCalled();
+  // Island/notification reads now run in parallel with getAppInfo at active
+  // mount, so one read each is already in flight. Late native-info resolution
+  // while inactive must not add more; re-entry adds exactly one more each.
+  expect(adapter.getIslandState).toHaveBeenCalledOnce();
+  expect(adapter.getNotificationSettings).toHaveBeenCalledOnce();
   await fireEvent.click(screen.getByRole('tab', { name: 'General' }));
   await settle();
   expect(adapter.getOpenCodeInstallation).toHaveBeenCalledOnce();
   expect(adapter.getOpenCodeServiceStatus).toHaveBeenCalledOnce();
-  expect(adapter.getIslandState).toHaveBeenCalledOnce();
-  expect(adapter.getNotificationSettings).toHaveBeenCalledOnce();
-  expect(adapter.getAppInfo).toHaveBeenCalledTimes(7);
+  expect(adapter.getIslandState).toHaveBeenCalledTimes(2);
+  expect(adapter.getNotificationSettings).toHaveBeenCalledTimes(2);
+  expect(adapter.getAppInfo).toHaveBeenCalledTimes(8);
   expectNoWrites(adapter);
 });
 
@@ -701,7 +720,7 @@ test('search never opens a checked CLI upgrade or restarts its installation insp
 test('browser search still locates desktop-only settings without fetching native data', async () => {
   native.isTauri.mockReturnValue(false);
 
-  const { adapter } = mountPage('mcp-proxy');
+  const { adapter } = mountPage('mcp-proxy', {}, { island: false, notifications: false });
   const search = screen.getByRole('searchbox', { name: 'Search settings' });
 
   await fireEvent.input(search, { target: { value: 'password' } });

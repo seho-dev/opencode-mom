@@ -28,6 +28,16 @@ const model = {
   providerId: 'demo',
   isCustom: true,
   name: 'Fast',
+  // ModelSummary fields (configuration models) and ModelCatalogEntry fields (service catalog) coincide here.
+  family: null,
+  disabled: null,
+  capabilities: null,
+  cost: null,
+  limit: null,
+  has_settings: false,
+  has_headers: false,
+  has_variants: true,
+  // Catalog entries and summaries expose variant ids only; payloads stay backend-side.
   variants: [{ id: 'quick' }],
 } satisfies ReturnType<ConfigStore['models']>[number] & ReturnType<ConfigStore['catalogModels']>[number];
 const rule = { action: 'read', resource: '*.ts', effect: 'allow' };
@@ -70,7 +80,7 @@ function mount(
     updateAgent,
   };
 
-  render(component, {}, { wrapper: Harness, wrapperProps: { config: config as ConfigStore } });
+  render(component as typeof NewAgent, {}, { wrapper: Harness, wrapperProps: { config: config as ConfigStore } });
 
   return {
     createAgent,

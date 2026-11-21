@@ -41,6 +41,52 @@ test('classifier: empty and mixed inputs are not documentation only', () => {
   assert.equal(isDocumentationOnly(['README.md', 'src/config/adapter.ts']), false);
 });
 
+test('classifier: mom-core manifest, source and tests require CI', () => {
+  assert.equal(isDocumentationOnly(['crates/mom-core/Cargo.toml']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-core/src/lib.rs']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-core/src/config/tests.rs']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-core/tests/config.rs']), false);
+});
+
+test('classifier: mom-http manifest, source and tests require CI', () => {
+  assert.equal(isDocumentationOnly(['crates/mom-http/Cargo.toml']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-http/src/lib.rs']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-http/src/auth/tests.rs']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-http/tests/auth.rs']), false);
+});
+
+test('classifier: mom-cli manifest, source and tests require CI', () => {
+  assert.equal(isDocumentationOnly(['crates/mom-cli/Cargo.toml']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-cli/src/main.rs']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-cli/src/commands/tests.rs']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-cli/tests/commands.rs']), false);
+});
+
+test('classifier: browser source, tests, config and feasibility scripts require CI', () => {
+  assert.equal(isDocumentationOnly(['src/config/browser-adapter.ts']), false);
+  assert.equal(isDocumentationOnly(['src/config/__tests__/browser-adapter.test.mjs']), false);
+  assert.equal(isDocumentationOnly(['tests/browser/management.spec.ts']), false);
+  assert.equal(isDocumentationOnly(['playwright.config.ts']), false);
+  assert.equal(isDocumentationOnly(['vitest.config.ts']), false);
+  assert.equal(isDocumentationOnly(['vite.config.ts']), false);
+  assert.equal(isDocumentationOnly(['package.json']), false);
+  assert.equal(isDocumentationOnly(['scripts/p0-feasibility/server.mjs']), false);
+  assert.equal(isDocumentationOnly(['scripts/p0-feasibility/verify.mjs']), false);
+  assert.equal(isDocumentationOnly(['scripts/p0-feasibility/README.md']), false);
+  assert.equal(isDocumentationOnly(['scripts/ci-changes.mjs']), false);
+  assert.equal(isDocumentationOnly(['scripts/ci-changes.test.mjs']), false);
+});
+
+test('classifier: crate and browser docs stay documentation only unless mixed with code', () => {
+  assert.equal(isDocumentationOnly(['crates/mom-core/docs/config.md']), true);
+  assert.equal(isDocumentationOnly(['crates/mom-http/docs/auth.md']), true);
+  assert.equal(isDocumentationOnly(['crates/mom-cli/docs/commands.md']), true);
+  assert.equal(isDocumentationOnly(['docs/browser-testing.md']), true);
+  assert.equal(isDocumentationOnly(['src/config/docs/browser-adapter.md']), true);
+  assert.equal(isDocumentationOnly(['docs/browser-testing.md', 'playwright.config.ts']), false);
+  assert.equal(isDocumentationOnly(['crates/mom-core/docs/config.md', 'crates/mom-core/src/lib.rs']), false);
+});
+
 // --- fixture ---------------------------------------------------------------
 
 function fixture(t) {

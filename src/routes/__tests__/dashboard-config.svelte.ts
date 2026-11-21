@@ -28,7 +28,7 @@ export function createDashboardConfig(overrides: Partial<ConfigStore> = {}) {
       cacheScope: 'process',
     }),
     ...overrides,
-  }) as ConfigStore;
+  }) as { -readonly [K in keyof ConfigStore]: ConfigStore[K] };
 
   return config;
 }

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { CommandAdapter } from '$src/config/adapter.js';
 import { type ConfigStore, createConfigStore } from '$src/config/store.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
+import { required } from '$src/test-utils/required.js';
 import type { AppState } from '$src/types/app.js';
 import type { Group } from '$src/types/groups.js';
 import NewGroupRoute from '../new/+page.svelte';
@@ -107,7 +108,7 @@ describe('/groups/new route end-to-end integration', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Save group' }));
 
     await waitFor(() => expect(saveGroup).toHaveBeenCalledOnce());
-    const saved = saveGroup.mock.calls[0][0];
+    const saved = required(saveGroup.mock.calls[0])[0];
 
     expect(saved.id).not.toBe('group_prod');
     expect(saved.id).toMatch(/^[0-9a-f-]{36}$/);

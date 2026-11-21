@@ -2,29 +2,31 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deferred, withServer } from './vite-harness.mjs';
 
-test('adapter and store forward exact prompt generation payload for agent and command kinds', async () => {
+const METHODS = {
+  generatePrompt: ['opencode_generate_prompt', (request) => ({ request })],
+  setOpenCodeServiceTarget: ['opencode_set_service_target', (url, password) => ({ url, ...(password === undefined ? {} : { password }) })],
+  loadAppState: ['load_app_state', () => undefined],
+};
+const commandAdapter = (invoke) =>
+  Object.fromEntries(
+    Object.entries(METHODS).map(([method, [command, args]]) => [
+      method,
+      async (...values) => invoke(command, args(...values)),
+    ]),
+  );
+
+test('store.generatePrompt forwards the exact payload for agent and command kinds', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
 
-    const adapter = createTauriAdapter(async (command, args) => {
+    const adapter = commandAdapter(async (command, args) => {
       calls.push([command, args]);
       if (command === 'opencode_generate_prompt') {
         return `generated for ${args.request.kind}:${args.request.preset}`;
       }
       return null;
     });
-
-    const defaultRequest = {
-      kind: 'agent',
-      preset: 'generate',
-      instructions: 'Create an autonomous code reviewer',
-      currentPrompt: '',
-    };
-    const adapterResult = await adapter.generatePrompt(defaultRequest);
-    assert.equal(adapterResult, 'generated for agent:generate');
-    assert.deepEqual(calls.at(-1), ['opencode_generate_prompt', { request: defaultRequest }]);
 
     const store = createConfigStore(adapter, false, false);
     const explicitRequest = {
@@ -43,13 +45,12 @@ test('adapter and store forward exact prompt generation payload for agent and co
 
 test('store.generatePrompt passes through raw errors without retrying and keeps secrets out of store state', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     let pendingFailure = null;
     let nextResult = null;
 
-    const adapter = createTauriAdapter(async (command, args) => {
+    const adapter = commandAdapter(async (command, args) => {
       calls.push([command, args]);
       if (pendingFailure) {
         throw pendingFailure;
@@ -127,13 +128,12 @@ test('store.generatePrompt passes through raw errors without retrying and keeps 
 
 test('store.generatePrompt guards against concurrent service target saves and stale late replies', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     let targetDeferred = null;
     let generateDeferred = null;
 
-    const adapter = createTauriAdapter(async (command, args) => {
+    const adapter = commandAdapter(async (command, args) => {
       calls.push([command, args]);
       if (command === 'set_opencode_service_target') {
         return targetDeferred.promise;

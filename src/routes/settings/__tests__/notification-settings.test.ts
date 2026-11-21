@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { ConfigStore } from '$src/config/store.svelte.js';
+import type { BrowserCapabilities } from '$src/config/transport.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import Harness from '$src/test-utils/harness.svelte';
 import type { NotificationSettings as NotificationPreferences } from '$src/types/notifications.js';
@@ -31,7 +32,7 @@ const copy = {
   saveFailed: en['settings.notificationsSaveFailed'],
 };
 
-function mount(overrides: Record<string, unknown> = {}, active = true) {
+function mount(overrides: Record<string, unknown> = {}, active = true, capabilities?: BrowserCapabilities) {
   const config = {
     preferences: { theme: 'dark', locale: 'en' },
     getAppInfo: vi.fn().mockResolvedValue({ version: '2.0.0', platform: 'macos' }),
@@ -45,7 +46,13 @@ function mount(overrides: Record<string, unknown> = {}, active = true) {
   const view = render(
     NotificationSettings,
     { active },
-    { wrapper: Harness, wrapperProps: { config: config as unknown as ConfigStore } },
+    {
+      wrapper: Harness,
+      wrapperProps: {
+        config: config as unknown as ConfigStore,
+        capabilities: capabilities ?? { notifications: true },
+      },
+    },
   );
   return { ...view, config };
 }
@@ -250,7 +257,13 @@ test('save completing after the panel goes inactive never requests authorization
   const view = render(
     NotificationSettings,
     { active: true },
-    { wrapper: Harness, wrapperProps: { config: config as unknown as ConfigStore } },
+    {
+      wrapper: Harness,
+      wrapperProps: {
+        config: config as unknown as ConfigStore,
+        capabilities: { notifications: true },
+      },
+    },
   );
   await loaded(config);
   await fireEvent.click(master());
@@ -437,4 +450,60 @@ test('unsupported desktop platform skips permission reads', async () => {
     { wrapper: Harness, wrapperProps: { config: config as unknown as ConfigStore } },
   );
   expect(config.getNotificationPermission).not.toHaveBeenCalled();
+});
+
+test('capability false shows backend-unsupported with no preference or permission reads', async () => {
+  const { config } = mount({}, true, { notifications: false });
+
+  await waitFor(() => expect(status()).toContain(en['settings.notificationsOwnerUnsupported']));
+  expect(config.getAppInfo).not.toHaveBeenCalled();
+  expect(config.getNotificationSettings).not.toHaveBeenCalled();
+  expect(config.getNotificationPermission).not.toHaveBeenCalled();
+  expect(master().disabled).toBe(true);
+  await fireEvent.click(master());
+  expect(config.setNotificationSettings).not.toHaveBeenCalled();
+  expect(config.requestNotificationPermission).not.toHaveBeenCalled();
+});
+
+test('capability true with a preference read failure shows load failure, never owner-unsupported', async () => {
+  const SENTINEL_READ = 'sk-READ-FAILED-secret';
+  const { config } = mount({
+    getNotificationSettings: vi.fn().mockRejectedValue(new Error(SENTINEL_READ)),
+  });
+
+  await expectSafeError(en['settings.notificationsLoadFailed']);
+  expect(status()).not.toContain(en['settings.notificationsOwnerUnsupported']);
+  expect(config.getNotificationSettings).toHaveBeenCalled();
+  expect(config.getAppInfo).toHaveBeenCalled();
+});
+
+test('missing capability context fails closed: owner-unsupported, no native reads or permission actions', async () => {
+  const config = {
+    preferences: { theme: 'dark', locale: 'en' },
+    getAppInfo: vi.fn().mockResolvedValue({ version: '2.0.0', platform: 'macos' }),
+    getNotificationSettings: vi.fn().mockResolvedValue(defaults),
+    setNotificationSettings: vi.fn().mockResolvedValue(defaults),
+    getNotificationPermission: vi.fn().mockResolvedValue('prompt'),
+    requestNotificationPermission: vi.fn().mockResolvedValue('granted'),
+    openNotificationSettings: vi.fn().mockResolvedValue(undefined),
+  };
+  const view = render(
+    NotificationSettings,
+    {},
+    {
+      wrapper: Harness,
+      wrapperProps: { config: config as unknown as ConfigStore },
+    },
+  );
+
+  await waitFor(() => expect(status()).toContain(en['settings.notificationsOwnerUnsupported']));
+  expect(master().disabled).toBe(true);
+  await tick();
+  expect(config.getNotificationSettings).not.toHaveBeenCalled();
+  expect(config.getAppInfo).not.toHaveBeenCalled();
+  expect(config.getNotificationPermission).not.toHaveBeenCalled();
+  await fireEvent.click(master());
+  expect(config.setNotificationSettings).not.toHaveBeenCalled();
+  expect(config.requestNotificationPermission).not.toHaveBeenCalled();
+  view.unmount();
 });

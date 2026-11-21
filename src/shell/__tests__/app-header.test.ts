@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { ConfigStore } from '$src/config/store.svelte.js';
+import { en } from '$src/i18n/dictionaries/en.js';
+import { zh } from '$src/i18n/dictionaries/zh.js';
 import Harness from '$src/test-utils/harness.svelte';
 import AppHeader from '../AppHeader.svelte';
 import { toast } from '../toast.svelte.js';
@@ -12,7 +14,10 @@ vi.mock('../toast.svelte.js', () => ({ toast: vi.fn() }));
 
 beforeEach(() => vi.mocked(toast).mockClear());
 
-function mount(overrides: Record<string, unknown> = {}, props: { macos?: boolean } = {}) {
+function mount(
+  overrides: Record<string, unknown> = {},
+  props: { macos?: boolean; onLogout?: () => Promise<void>; logoutError?: boolean } = {},
+) {
   const config = {
     preferences: { locale: 'en', theme: 'dark' },
     loading: false,
@@ -99,6 +104,67 @@ test('late opener failure after header teardown does not create a stale toast', 
   reject(new Error('Late browser error'));
   await tick();
   expect(toast).not.toHaveBeenCalled();
+});
+
+test('logout button appears only when a handler is supplied and guards repeated pending clicks', async () => {
+  let finish: () => void = () => {};
+  const onLogout = vi.fn().mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+
+  mount({}, { onLogout });
+
+  const button = screen.getByRole('button', { name: 'Sign out browser' }) as HTMLButtonElement;
+  expect(button.disabled).toBe(false);
+  expect(button.getAttribute('aria-busy')).toBe('false');
+  await fireEvent.click(button);
+  expect(onLogout).toHaveBeenCalledExactlyOnceWith();
+  expect(button.disabled).toBe(true);
+  expect(button.getAttribute('aria-busy')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Signing out…' })).toBe(button);
+
+  await fireEvent.click(button);
+  expect(onLogout).toHaveBeenCalledOnce();
+
+  finish();
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(screen.getByRole('button', { name: 'Sign out browser' })).toBe(button);
+  expect(toast).not.toHaveBeenCalled();
+});
+
+test('logout is translated and hidden when no native-safe handler is wired', () => {
+  mount({ preferences: { locale: 'zh', theme: 'dark' } }, { onLogout: vi.fn() });
+  expect(screen.getByRole('button', { name: '退出浏览器会话' })).toBeTruthy();
+
+  const view = mount();
+  expect(screen.queryByRole('button', { name: 'Sign out browser' })).toBeNull();
+  view.unmount();
+});
+
+test('a lost logout response reports an unknown result in both locales without claiming the user is still signed in', () => {
+  for (const [locale, message] of [
+    ['en', en['transport.logoutUnconfirmed']],
+    ['zh', zh['transport.logoutUnconfirmed']],
+  ] as const) {
+    expect(message).not.toMatch(/(still|仍然|已)?\s*(signed in|logged in|已登录|仍在登录)/i);
+    expect(message).toMatch(/(confirm|retry|确认|重试)/i);
+
+    const view = mount({ preferences: { locale, theme: 'dark' } }, { onLogout: vi.fn(), logoutError: true });
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe(message);
+    expect(alert.textContent).not.toContain('unauthenticated');
+    expect(
+      (
+        screen.getByRole('button', {
+          name: locale === 'en' ? 'Sign out browser' : '退出浏览器会话',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    view.unmount();
+  }
 });
 
 test('app header applies data-tauri-drag-region on macOS and keeps interactive buttons out of drag regions', () => {

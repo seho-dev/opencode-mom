@@ -242,7 +242,7 @@ test('current selection is global; multiple enabled groups remain selectable and
   await waitFor(() => expect(switchGroup).toHaveBeenCalledExactlyOnceWith('Native other'));
   expect(adapter.switchGroup).toHaveBeenCalledExactlyOnceWith('Native other');
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(screen.getAllByRole('link', { name: 'Edit Native other' })[0].textContent).toContain('Native other');
+  expect(screen.getAllByRole('link', { name: 'Edit Native other' })[0]?.textContent).toContain('Native other');
   expect(config.selectedGroupId).toBe('Native other');
   expect(config.groups.map((group) => group.isEnabled)).toEqual([true, true, false, true, true]);
   await waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -299,8 +299,63 @@ test('pending switch blocks duplicate submission and dismissal', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
-test('failed switch keeps selected group and dialog for retry; plugin success asks before reload', async () => {
-  const switchGroup = vi.fn().mockRejectedValueOnce(new Error('write failed')).mockResolvedValueOnce(undefined);
+test.each(['applied', 'partial', 'unknown', undefined] as const)(
+  'switch outcome %s blocks retries and dismiss',
+  async (disposition) => {
+    const switchGroup = vi.fn().mockRejectedValue({ outcome: disposition ? { disposition } : undefined });
+
+    mount({
+      groups: [makeGroup('Slim current', 'slim', true), makeGroup('Slim next', 'slim', true)],
+      switchGroup,
+      selectedGroupId: 'Slim current',
+    });
+    await fireEvent.click(labeledButton('Switch Slim group'));
+
+    const dialog = await readyDialog('Switch group');
+    await fireEvent.click(within(dialog).getByRole('radio', { name: 'Slim next' }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm switch' }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('alert').textContent).toContain(
+        disposition === 'applied'
+          ? 'follow-up step failed'
+          : disposition === 'partial'
+            ? 'Some configuration changes were saved'
+            : 'could not be confirmed',
+      ),
+    );
+    expect((within(dialog).getByRole('button', { name: 'Confirm switch' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(dialog).getByRole('textbox') as HTMLInputElement).disabled).toBe(false);
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm switch' }));
+    expect(switchGroup).toHaveBeenCalledOnce();
+    expect(screen.getByRole('dialog', { name: 'Switch group' })).toBeTruthy();
+  },
+);
+
+test('not-applied switch stays retryable', async () => {
+  const switchGroup = vi
+    .fn()
+    .mockRejectedValueOnce({ outcome: { disposition: 'not_applied' } })
+    .mockResolvedValueOnce(undefined);
+
+  mount({
+    groups: [makeGroup('Slim current', 'slim', true), makeGroup('Slim next', 'slim', true)],
+    switchGroup,
+    selectedGroupId: 'Slim current',
+  });
+  await fireEvent.click(labeledButton('Switch Slim group'));
+  const dialog = await readyDialog('Switch group');
+  await fireEvent.click(within(dialog).getByRole('radio', { name: 'Slim next' }));
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm switch' }));
+  await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('Group switch failed'));
+  expect((within(dialog).getByRole('button', { name: 'Confirm switch' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('switch failure preserves the selected choice and stays retryable', async () => {
+  const switchGroup = vi
+    .fn()
+    .mockRejectedValueOnce({ code: 'configuration_failed', outcome: { disposition: 'not_applied' } })
+    .mockResolvedValueOnce(undefined);
   const reloadOpencode = vi.fn().mockRejectedValueOnce(new Error('reload failed')).mockResolvedValueOnce(undefined);
 
   mount({
@@ -315,21 +370,22 @@ test('failed switch keeps selected group and dialog for retry; plugin success as
   });
   await fireEvent.click(labeledButton('Switch Slim group'));
 
-  let dialog = await readyDialog('Switch group');
+  const dialog = await readyDialog('Switch group');
 
   await fireEvent.click(within(dialog).getByRole('radio', { name: 'Slim next' }));
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm switch' }));
-  await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('Your selection is kept'));
+  await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('Group switch failed'));
   expect((within(dialog).getByRole('radio', { name: 'Slim next' }) as HTMLInputElement).checked).toBe(true);
   expect(reloadOpencode).not.toHaveBeenCalled();
+  expect((within(dialog).getByRole('button', { name: 'Confirm switch' }) as HTMLButtonElement).disabled).toBe(false);
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm switch' }));
-  dialog = await readyDialog('Reload opencode now?');
+  const reloadDialog = await readyDialog('Reload opencode now?');
   expect(switchGroup).toHaveBeenCalledTimes(2);
   expect(reloadOpencode).not.toHaveBeenCalled();
-  await fireEvent.click(within(dialog).getByRole('button', { name: 'Reload now' }));
+  await fireEvent.click(within(reloadDialog).getByRole('button', { name: 'Reload now' }));
   await waitFor(() => expect(reloadOpencode).toHaveBeenCalledOnce());
   expect(screen.getByRole('dialog', { name: 'Reload opencode now?' })).toBeTruthy();
-  await fireEvent.click(within(dialog).getByRole('button', { name: 'Reload now' }));
+  await fireEvent.click(within(reloadDialog).getByRole('button', { name: 'Reload now' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(reloadOpencode).toHaveBeenCalledTimes(2);
 });
@@ -776,11 +832,11 @@ test('prioritizes featured runtime and tile ordering matching default plugin pre
 
   const tileButtons = screen.getAllByRole('button', { name: /Switch .* group/i });
 
-  expect(tileButtons[0].getAttribute('aria-label')).toContain('Slim');
+  expect(tileButtons[0]?.getAttribute('aria-label')).toContain('Slim');
 });
 
 test('Dashboard exposes no reload action or manual refresh entry; the shell owns OpenCode restart', async () => {
-  const { config } = mount();
+  const { config } = mount({ refresh: vi.fn().mockResolvedValue(undefined) });
   await screen.findByText('2024 total');
 
   const quickActions = screen.getByRole('region', { name: 'Quick actions' });
@@ -789,15 +845,7 @@ test('Dashboard exposes no reload action or manual refresh entry; the shell owns
   expect(screen.queryByRole('button', { name: /Reload OpenCode|Reloading/ })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Refresh activity' })).toBeNull();
   expect(config.reloadOpencode).not.toHaveBeenCalled();
-});
-
-test('Dashboard refreshes the catalog on entry exactly once and exposes no manual refresh control', async () => {
-  const { config } = mount({ refresh: vi.fn().mockResolvedValue(undefined) });
-  await screen.findByText('2024 total');
-
   await waitFor(() => expect(config.refresh).toHaveBeenCalledOnce());
-  expect(config.reloadOpencode).not.toHaveBeenCalled();
-  expect(screen.queryByLabelText(/refresh/i, { selector: 'button' })).toBeNull();
 });
 
 // Entry readiness is observable through the usage read, not localized copy.

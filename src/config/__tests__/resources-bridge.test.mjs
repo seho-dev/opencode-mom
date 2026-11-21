@@ -2,15 +2,68 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deferred, withServer } from './vite-harness.mjs';
 
+// Maps a CommandAdapter method to its legacy IPC command name and argument shape.
+// Test adapters are plain objects; calls are recorded in the shape assertions expect.
+const METHODS = {
+  loadAppState: ['load_app_state', () => undefined],
+  opencodeListModels: ['opencode_list_models', (provider) => ({ provider })],
+  opencodeTokenUsageRecords: ['opencode_token_usage_records', () => undefined],
+  getAppInfo: ['get_app_info', () => undefined],
+  checkForUpdates: ['check_for_updates', () => undefined],
+  getOpenCodeInstallation: ['opencode_get_installation', () => undefined],
+  checkOpenCodeUpdate: ['opencode_check_update', () => undefined],
+  upgradeOpenCode: ['opencode_upgrade', (a, b, c) => ({ expectedBinaryPath: a, expectedVersion: b, targetVersion: c })],
+  getOpenCodeServiceStatus: ['opencode_get_service_status', () => undefined],
+  setOpenCodeServiceTarget: ['opencode_set_service_target', (url, password) => ({ url, ...(password === undefined ? {} : { password }) })],
+  listAgents: ['list_agents', (projectId) => (projectId == null ? undefined : { projectId })],
+  getAgent: ['get_agent', (id, projectId) => ({ id, ...(projectId == null ? {} : { projectId }) })],
+  createAgent: ['create_agent', (agent, projectId) => ({ agent, ...(projectId == null ? {} : { projectId }) })],
+  updateAgent: ['update_agent', (agent, projectId) => ({ agent, ...(projectId == null ? {} : { projectId }) })],
+  deleteAgent: ['delete_agent', (id, storage, projectId) => ({ id, storage, ...(projectId == null ? {} : { projectId }) })],
+  listMcps: ['list_mcps', (projectId) => (projectId == null ? undefined : { projectId })],
+  getMcp: ['get_mcp', (name, projectId) => ({ name, ...(projectId == null ? {} : { projectId }) })],
+  createMcp: ['create_mcp', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
+  updateMcp: ['update_mcp', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
+  deleteMcp: ['delete_mcp', (name, projectId) => ({ name, ...(projectId == null ? {} : { projectId }) })],
+  listSkills: ['list_skills', (projectId) => (projectId == null ? undefined : { projectId })],
+  getSkill: ['get_skill', (id, projectId) => ({ id, ...(projectId == null ? {} : { projectId }) })],
+  createSkill: ['create_skill', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
+  updateSkill: ['update_skill', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
+  saveGroup: ['save_group', (group) => ({ group })],
+  getAutostart: ['get_autostart', () => undefined],
+  setAutostart: ['set_autostart', (enabled) => ({ enabled })],
+  getLidProtection: ['get_lid_protection', () => undefined],
+  setLidProtection: ['set_lid_protection', (enabled) => ({ enabled })],
+  getProviderEditor: ['get_provider_editor', (id) => ({ id })],
+  getModelEditor: ['get_model_editor', (ref) => ({ modelRef: ref })],
+  createProviderFields: ['create_provider_fields', (value) => value],
+  updateProviderFields: ['update_provider_fields', (value) => value],
+  createModelFields: ['create_model_fields', (value) => value],
+  updateModelFields: ['update_model_fields', ({ ref, ...value }) => ({ modelRef: ref, ...value })],
+  deleteProvider: ['delete_provider', (id) => ({ id })],
+  deleteModel: ['delete_model', (modelRef) => ({ modelRef })],
+  addProject: ['add_project', (path) => ({ path })],
+  removeProject: ['remove_project', (id) => ({ id })],
+  selectProject: ['select_project', (id) => ({ id })],
+  pickProjectFolder: ['pick_project_folder', () => undefined],
+  openProjectPage: ['open_project_page', (page) => ({ page })],
+};
+const commandAdapter = (invoke) =>
+  Object.fromEntries(
+    Object.entries(METHODS).map(([method, [command, args]]) => [
+      method,
+      async (...values) => invoke(command, args(...values)),
+    ]),
+  );
+
 test('resource facades stay lazy and MCP deletion does not refresh the global catalog', async () => {
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const calls = [];
     let failure;
     const list = { data: [], diagnostics: ['one unavailable source'] };
     const lid = { enabled: false, phase: 'disabled' };
-    const adapter = createTauriAdapter(async (command, args) => {
+    const adapter = commandAdapter(async (command, args) => {
       calls.push([command, args]);
       if (command === 'load_app_state')
         return { providers: [], agents: [], groups: [], preferences: { theme: 'dark', locale: 'en' } };
@@ -73,12 +126,11 @@ test('resource facades stay lazy and MCP deletion does not refresh the global ca
 test('resource writes return saved entries without refresh and never retain secret drafts in recovery', async () => {
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const calls = [];
     let failure;
     const saved = { id: 'Saved', kind: 'local', content: 'saved content' };
     const store = createConfigStore(
-      createTauriAdapter(async (command, args) => {
+      commandAdapter(async (command, args) => {
         calls.push([command, args]);
         if (command === 'load_app_state')
           return { providers: [], agents: [], groups: [], preferences: { theme: 'dark', locale: 'en' } };
@@ -131,16 +183,100 @@ test('resource writes return saved entries without refresh and never retain secr
   });
 });
 
+test('provider and model writes keep credentials out of recovery, errors, and local drafts', async () => {
+  await withServer(async (vite) => {
+    const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
+    let failure;
+    const saved = { name: 'Saved', models: {} };
+    const store = createConfigStore(
+      commandAdapter(async (command) => {
+        if (command === 'load_app_state')
+          return { providers: [], agents: [], groups: [], preferences: { theme: 'dark', locale: 'en' } };
+        if (command === 'opencode_list_models') return [];
+        if (failure) throw failure;
+        return saved;
+      }),
+    );
+    await new Promise(setImmediate);
+    const providerCanary = 'canary-provider-secret';
+    const modelCanary = 'canary-model-secret';
+    const provider = {
+      name: 'canary-provider',
+      settings: { apiKey: providerCanary },
+      headers: { Authorization: `Bearer ${providerCanary}` },
+      models: {},
+    };
+    const model = {
+      id: 'canary-model',
+      name: 'canary',
+      headers: { Authorization: `Bearer ${modelCanary}` },
+      settings: { token: modelCanary },
+    };
+    // Field editors are the only write path; drafts stay unchanged because the store never mutates them.
+    const providerFields = {
+      package: { op: 'replace', value: 'canary-provider' },
+      headers: { op: 'replace', value: structuredClone(provider.headers) },
+    };
+    const providerFieldsSnapshot = structuredClone(providerFields);
+    const modelFields = {
+      headers: { op: 'replace', value: structuredClone(model.headers) },
+      settings: { op: 'replace', value: structuredClone(model.settings) },
+    };
+    const modelFieldsSnapshot = structuredClone(modelFields);
+    failure = {
+      code: 'configuration_failed',
+      message: `failed with ${providerCanary} and ${modelCanary}`,
+      detail: { provider, model },
+      outcome: { disposition: 'unknown' },
+    };
+    for (const [method, args, draft, original] of [
+      ['createProvider', [{ name: 'canary-provider', fields: providerFields }], providerFields, providerFieldsSnapshot],
+      [
+        'updateProvider',
+        [{ id: 'canary-provider', expectedRevision: 'rev-1', fields: providerFields }],
+        providerFields,
+        providerFieldsSnapshot,
+      ],
+      [
+        'createModel',
+        [{ providerId: 'canary-provider', id: 'canary-model', fields: modelFields }],
+        modelFields,
+        modelFieldsSnapshot,
+      ],
+      [
+        'updateModel',
+        [{ ref: 'canary-provider/canary-model', expectedRevision: 'rev-1', fields: modelFields }],
+        modelFields,
+        modelFieldsSnapshot,
+      ],
+    ]) {
+      await assert.rejects(store[method](...args), {
+        code: 'configuration_failed',
+        message: 'Configuration operation failed. Review the draft in the original form and retry.',
+        outcome: { disposition: 'unknown' },
+      });
+      assert.equal(store.draftRecovery?.operation, method);
+      assert.equal(store.draftRecovery?.payload, null);
+      assert.equal(store.error?.detail, undefined);
+      assert.deepEqual(store.error?.outcome, { disposition: 'unknown' });
+      const exposed = JSON.stringify([store.error, store.draftRecovery]);
+      assert.ok(!exposed.includes(providerCanary));
+      assert.ok(!exposed.includes(modelCanary));
+      assert.deepEqual(draft, original);
+      assert.equal(store.saving, false);
+    }
+  });
+});
+
 test('manual update and project facades stay lazy and do not touch config loading, refresh, or recovery', async () => {
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const calls = [];
     const info = { version: '0.1.0', platform: 'windows' };
     const update = { currentVersion: '0.1.0', latestVersion: null, updateAvailable: false };
     let failure;
     const store = createConfigStore(
-      createTauriAdapter(async (...args) => {
+      commandAdapter(async (...args) => {
         calls.push(args);
         if (args[0] === 'load_app_state')
           return { providers: [], agents: [], groups: [], preferences: { theme: 'dark', locale: 'en' } };
@@ -151,15 +287,15 @@ test('manual update and project facades stay lazy and do not touch config loadin
       }),
     );
     await new Promise(setImmediate);
-    assert.deepEqual(calls, [['opencode_list_models', { provider: undefined }], ['load_app_state']]);
+    assert.deepEqual(calls, [['opencode_list_models', { provider: undefined }], ['load_app_state', undefined]]);
     calls.length = 0;
     assert.strictEqual(await store.getAppInfo(), info);
     assert.strictEqual(await store.checkForUpdates(), update);
     assert.equal(await store.openProjectPage('repository'), undefined);
     assert.equal(await store.openProjectPage('releases'), undefined);
     assert.deepEqual(calls, [
-      ['get_app_info'],
-      ['check_for_updates'],
+      ['get_app_info', undefined],
+      ['check_for_updates', undefined],
       ['open_project_page', { page: 'repository' }],
       ['open_project_page', { page: 'releases' }],
     ]);
@@ -179,7 +315,6 @@ test('manual update and project facades stay lazy and do not touch config loadin
 test('OpenCode installation/update facades stay lazy and never use global mutations or refresh', async () => {
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const calls = [];
     const installation = {
       binaryPath: '/exact/bin/opencode',
@@ -192,7 +327,7 @@ test('OpenCode installation/update facades stay lazy and never use global mutati
     const update = { installation, latestVersion: '2.1.0', updateAvailable: true };
     let failure;
     const store = createConfigStore(
-      createTauriAdapter(async (...args) => {
+      commandAdapter(async (...args) => {
         calls.push(args);
         if (failure) throw failure;
         return args[0] === 'opencode_check_update' ? update : installation;
@@ -205,8 +340,8 @@ test('OpenCode installation/update facades stay lazy and never use global mutati
     assert.strictEqual(await store.checkOpenCodeUpdate(), update);
     assert.strictEqual(await store.upgradeOpenCode('/exact/bin/opencode', '2.0.0', '2.1.0'), installation);
     assert.deepEqual(calls, [
-      ['opencode_get_installation'],
-      ['opencode_check_update'],
+      ['opencode_get_installation', undefined],
+      ['opencode_check_update', undefined],
       [
         'opencode_upgrade',
         { expectedBinaryPath: '/exact/bin/opencode', expectedVersion: '2.0.0', targetVersion: '2.1.0' },
@@ -228,7 +363,6 @@ test('OpenCode installation/update facades stay lazy and never use global mutati
 test('service facades stay lazy; failed writes retain no secrets and successful saves invalidate only target data', async () => {
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const calls = [];
     const status = {
       target: { mode: 'explicit', url: 'http://127.0.0.1:4096', hasPassword: true },
@@ -241,7 +375,7 @@ test('service facades stay lazy; failed writes retain no secrets and successful 
     const catalog = [{ ref: 'provider/old-target' }];
     let failure;
     const store = createConfigStore(
-      createTauriAdapter(async (...args) => {
+      commandAdapter(async (...args) => {
         calls.push(args);
         if (failure) throw failure;
         return args[0] === 'opencode_list_models' ? catalog : status;
@@ -285,13 +419,12 @@ test('service facades stay lazy; failed writes retain no secrets and successful 
 test('catalog and usage replies from an old service target cannot succeed or repopulate caches', async () => {
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const catalogRead = deferred();
     const usageRead = deferred();
     const save = deferred();
     const calls = [];
     const store = createConfigStore(
-      createTauriAdapter(async (command) => {
+      commandAdapter(async (command) => {
         calls.push(command);
         if (command === 'opencode_list_models') return catalogRead.promise;
         if (command === 'opencode_token_usage_records') return usageRead.promise;
@@ -323,7 +456,6 @@ test('catalog and usage replies from an old service target cannot succeed or rep
 test('a failed pending target save cannot poison the catalog or unrelated state and allows fresh reads afterward', async () => {
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     let resolveCatalog;
     let rejectSave;
     const pendingCatalog = new Promise((done) => {
@@ -342,7 +474,7 @@ test('a failed pending target save cannot poison the catalog or unrelated state 
     const records = [{ time: 1, input: 1, output: 1 }];
     let catalogCalls = 0;
     const store = createConfigStore(
-      createTauriAdapter(async (command) => {
+      commandAdapter(async (command) => {
         if (command === 'load_app_state') return state;
         if (command === 'opencode_list_models') return ++catalogCalls === 2 ? pendingCatalog : catalog;
         if (command === 'opencode_set_service_target') return pendingSave;

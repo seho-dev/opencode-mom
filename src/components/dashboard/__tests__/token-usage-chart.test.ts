@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/svelte';
 import { expect, test } from 'vitest';
+import type { ConfigStore } from '$src/config/store.svelte.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import Harness from '$src/test-utils/harness.svelte';
 import { periodActivity } from '$src/utils/dashboard.js';
@@ -8,7 +9,7 @@ import TokenUsageChart from '../TokenUsageChart.svelte';
 const today = '2024-06-15';
 
 function makeConfig() {
-  return { preferences: { locale: 'en', theme: 'light' as const } };
+  return { preferences: { locale: 'en', theme: 'light' } } as ConfigStore;
 }
 
 test('monthly exact aggregated ratios and SVG heights', () => {

@@ -1,10 +1,15 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import type { ConfigStore } from '$src/config/store.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
 import type { AppInfo, ProjectPage, UpdateCheck } from '$src/types/app.js';
 import AppUpdates from '../AppUpdates.svelte';
+
+const native = vi.hoisted(() => ({ isTauri: vi.fn(() => true) }));
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: native.isTauri }));
+
+beforeEach(() => native.isTauri.mockReturnValue(true));
 
 const latest: UpdateCheck = { currentVersion: '0.1.0', latestVersion: '0.2.0', updateAvailable: true };
 const current: UpdateCheck = { currentVersion: '0.1.0', latestVersion: '0.1.0', updateAvailable: false };
@@ -331,4 +336,45 @@ test('Chinese update feedback, GUI-first guidance and courteous Star copy match 
   expect(screen.getByText(/如果 MOM 帮到了你/).textContent).toContain('达到 100 星后，我会自费购买');
   expect(screen.getByRole('button', { name: '查看 GitHub 下载' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '在 GitHub 点个 Star' })).toBeTruthy();
+});
+
+test('browser renders release and Star actions as fixed external links and never opens native pages', async () => {
+  native.isTauri.mockReturnValue(false);
+  const { config } = mount({ checkForUpdates: vi.fn().mockResolvedValue(latest) });
+
+  await screen.findByText('Installed version: 0.1.0');
+  await fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+  await screen.findByText('Version 0.2.0 is available.');
+
+  const downloads = screen.getByRole('link', { name: 'View GitHub downloads' }) as HTMLAnchorElement;
+
+  expect(downloads.getAttribute('href')).toBe('https://github.com/seho-dev/opencode-mom/releases/latest');
+  expect(downloads.getAttribute('target')).toBe('_blank');
+  expect(downloads.getAttribute('rel')).toBe('noopener noreferrer');
+  expect(downloads.getAttribute('aria-busy')).toBe('false');
+
+  const star = screen.getByRole('link', { name: 'Star on GitHub' }) as HTMLAnchorElement;
+
+  expect(star.getAttribute('href')).toBe('https://github.com/seho-dev/opencode-mom/');
+  expect(star.getAttribute('target')).toBe('_blank');
+  expect(star.getAttribute('rel')).toBe('noopener noreferrer');
+
+  await fireEvent.click(downloads);
+  await fireEvent.click(star);
+  expect(config.openProjectPage).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Star on GitHub' })).toBeNull();
+});
+
+test('browser fixed links stay disabled-free while a native opener would be pending', async () => {
+  native.isTauri.mockReturnValue(false);
+  const { config } = mount({ checkForUpdates: vi.fn().mockResolvedValue(latest) });
+  await fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+  await screen.findByText('Version 0.2.0 is available.');
+
+  const star = screen.getByRole('link', { name: 'Star on GitHub' }) as HTMLAnchorElement;
+
+  expect(star.hasAttribute('href')).toBe(true);
+  expect(star.getAttribute('aria-disabled')).toBe('false');
+  await fireEvent.click(star);
+  expect(config.openProjectPage).not.toHaveBeenCalled();
 });

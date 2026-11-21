@@ -2,6 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deferred, withServer } from './vite-harness.mjs';
 
+const METHODS = {
+  loadAppState: ['load_app_state', () => undefined],
+  opencodeListModels: ['opencode_list_models', (provider) => ({ provider })],
+  listPluginRuntime: ['list_plugin_runtime', () => undefined],
+  updatePluginPackage: ['update_plugin_package', (target) => ({ target })],
+  preparePluginRemoval: ['prepare_plugin_removal', (target) => ({ target })],
+  removePluginDeclaration: ['remove_plugin_declaration', (plan) => ({ plan })],
+  listSlashCommands: ['list_slash_commands', (projectId) => (projectId == null ? undefined : { projectId })],
+  getSlashCommand: ['get_slash_command', (id, projectId) => ({ id, ...(projectId == null ? {} : { projectId }) })],
+  createSlashCommand: ['create_slash_command', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
+  updateSlashCommand: ['update_slash_command', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
+  deleteSlashCommand: ['delete_slash_command', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
+  getGlobalBehavior: ['get_global_behavior', () => undefined],
+  saveGlobalBehavior: ['save_global_behavior', (draft) => ({ draft })],
+};
+const commandAdapter = (invoke) =>
+  Object.fromEntries(
+    Object.entries(METHODS).map(([method, [command, args]]) => [
+      method,
+      async (...values) => invoke(command, args(...values)),
+    ]),
+  );
+
 const projectId = '11111111-1111-4111-8111-111111111111';
 const secret = 'private-plugin-command-instructions';
 const options = { token: secret, nested: { enabled: true } };
@@ -70,55 +93,13 @@ const commandOperations = [
 ];
 const writes = commandOperations.filter(([method]) => /^(create|update|delete)SlashCommand$/.test(method));
 
-test('plugins stay Global-only while commands and behavior preserve snapshots, nullable fields and command scopes', async () => {
-  await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
-    const calls = [];
-    const result = { data: [], diagnostics: [] };
-    let failure;
-    const adapter = createTauriAdapter(async (...args) => {
-      calls.push(args);
-      if (failure) throw failure;
-      return pluginResults[args[0]] ?? result;
-    });
-    assert.equal('getPluginConfigSources' in adapter, false);
-    for (const [method, ipc, args, payload] of pluginOperations) {
-      for (const input of [args, [...args, undefined], [...args, null], [...args, projectId]]) {
-        assert.strictEqual(await adapter[method](...input), pluginResults[ipc] ?? result);
-        assert.deepEqual(calls.at(-1), payload ? [ipc, payload] : [ipc]);
-      }
-    }
-    for (const [method, ipc, args, payload] of commandOperations) {
-      for (const scope of [undefined, null, projectId]) {
-        assert.strictEqual(await adapter[method](...args, scope), pluginResults[ipc] ?? result);
-        assert.deepEqual(
-          calls.at(-1),
-          scope ? [ipc, { ...payload, projectId: scope }] : payload ? [ipc, payload] : [ipc],
-        );
-      }
-    }
-    assert.strictEqual(await adapter.getGlobalBehavior(), result);
-    assert.deepEqual(calls.at(-1), ['get_global_behavior']);
-    for (const draft of [behavior, { content: secret, expectedPath: null, expectedContent: null }]) {
-      assert.strictEqual(await adapter.saveGlobalBehavior(draft), result);
-      assert.deepEqual(calls.at(-1), ['save_global_behavior', { draft }]);
-    }
-    failure = { code: 'conflict', message: secret, detail: removalPlan };
-    for (const [method, , args] of [...pluginOperations, ...commandOperations])
-      await assert.rejects(adapter[method](...args, projectId), failure);
-    await assert.rejects(adapter.getGlobalBehavior(), failure);
-    await assert.rejects(adapter.saveGlobalBehavior(behavior), failure);
-  });
-});
-
 test('plugin facades stay Global-only with a selected project and commands retain explicit scope without global refresh', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     const result = { data: [], diagnostics: [] };
     const store = createConfigStore(
-      createTauriAdapter(async (...args) => {
+      commandAdapter(async (...args) => {
         calls.push(args);
         if (args[0] === 'load_app_state')
           return {
@@ -148,17 +129,17 @@ test('plugin facades stay Global-only with a selected project and commands retai
     for (const [method, ipc, args, payload] of pluginOperations) {
       for (const input of [args, [...args, undefined], [...args, null], [...args, projectId]]) {
         assert.strictEqual(await store[method](...input), pluginResults[ipc] ?? result);
-        assert.deepEqual(calls.at(-1), payload ? [ipc, payload] : [ipc]);
+        assert.deepEqual(calls.at(-1), payload ? [ipc, payload] : [ipc, undefined]);
       }
     }
     for (const [method, ipc, args, payload] of commandOperations) {
       for (const scope of [undefined, null, projectId]) {
         assert.strictEqual(await store[method](...args, scope), pluginResults[ipc] ?? result);
-        assert.deepEqual(calls.at(-1), scope ? [ipc, { ...payload, projectId }] : payload ? [ipc, payload] : [ipc]);
+        assert.deepEqual(calls.at(-1), scope ? [ipc, { ...payload, projectId }] : payload ? [ipc, payload] : [ipc, undefined]);
       }
     }
     assert.strictEqual(await store.getGlobalBehavior(), result);
-    assert.deepEqual(calls.at(-1), ['get_global_behavior']);
+    assert.deepEqual(calls.at(-1), ['get_global_behavior', undefined]);
     assert.strictEqual(await store.saveGlobalBehavior(behavior), result);
     assert.deepEqual(calls.at(-1), ['save_global_behavior', { draft: behavior }]);
     for (const [key, value] of Object.entries(original)) assert.strictEqual(store[key], value);
@@ -185,12 +166,11 @@ test('plugin facades stay Global-only with a selected project and commands retai
 
 test('plugin runtime list stays lazy and Global-only, without global mutation or retry after failure', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     let pending;
     const store = createConfigStore(
-      createTauriAdapter((...args) => {
+      commandAdapter((...args) => {
         calls.push(args);
         return pending.promise;
       }),
@@ -218,7 +198,7 @@ test('plugin runtime list stays lazy and Global-only, without global mutation or
       const callCount = calls.length;
       const reading = store.listPluginRuntime(projectId);
       assert.equal(calls.length, callCount + 1);
-      assert.deepEqual(calls.at(-1), ['list_plugin_runtime']);
+      assert.deepEqual(calls.at(-1), ['list_plugin_runtime', undefined]);
       assert.equal(store.saving, false);
       assert.equal(store.loading, false);
       if (failure) {
@@ -239,12 +219,11 @@ test('plugin runtime list stays lazy and Global-only, without global mutation or
 
 test('plugin removal echoes complete package and local plans without startup work, global state, reload or retries', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     let pending;
     const store = createConfigStore(
-      createTauriAdapter((...args) => {
+      commandAdapter((...args) => {
         calls.push(args);
         return pending.promise;
       }),
@@ -291,11 +270,10 @@ test('plugin removal echoes complete package and local plans without startup wor
 
 test('every command and behavior write redacts recovery, returned errors and deleted snapshots', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     let pending;
     const store = createConfigStore(
-      createTauriAdapter(() => pending.promise),
+      commandAdapter(() => pending.promise),
       false,
       false,
     );
@@ -326,12 +304,11 @@ test('every command and behavior write redacts recovery, returned errors and del
 
 test('resource reads redact private failures without creating or replacing global recovery', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     let failure;
     const store = createConfigStore(
-      createTauriAdapter(async (...args) => {
+      commandAdapter(async (...args) => {
         calls.push(args);
         throw failure;
       }),
@@ -341,7 +318,7 @@ test('resource reads redact private failures without creating or replacing globa
     const reads = [
       ['listSlashCommands', [projectId], ['list_slash_commands', { projectId }]],
       ['getSlashCommand', ['review', projectId], ['get_slash_command', { id: 'review', projectId }]],
-      ['getGlobalBehavior', [], ['get_global_behavior']],
+      ['getGlobalBehavior', [], ['get_global_behavior', undefined]],
     ];
     for (const code of [
       'not_found',
@@ -394,9 +371,147 @@ test('plugin runtime operations reject old service replies without retries or di
     let pending;
     let saving;
     const methods = [
-      ['listPluginRuntime', []],
+      ['listPluginRuntime', [], false],
+      ['updatePluginPackage', ['trusted-plugin'], true],
+      ['preparePluginRemoval', [removalTarget], false],
+      ['removePluginDeclaration', [removalPlan], true],
+    ];
+    const store = createConfigStore(
+      {
+        ...Object.fromEntries(
+          methods.map(([method]) => [
+            method,
+            (...args) => {
+              calls.push([method, args]);
+              return pending.promise;
+            },
+          ]),
+        ),
+        setOpenCodeServiceTarget: () => saving.promise,
+      },
+      false,
+      false,
+    );
+    for (const [method, args, committed] of methods) {
+      pending = deferred();
+      const dispatched = calls.length + 1;
+      const reply = store[method](...args, projectId);
+      saving = deferred();
+      const targetSave = store.setOpenCodeServiceTarget(null);
+      assert.deepEqual(calls.at(-1), [method, args]);
+      assert.equal(calls.length, dispatched);
+      await assert.rejects(store[method](...args, projectId), { code: 'conflict' });
+      assert.equal(calls.length, dispatched);
+      saving.resolve({ connected: false });
+      await targetSave;
+      // Committed mutations own their own target validation (removal plan serviceKey and the
+      // runtime rebind), so a reply landing after a target change still resolves.
+      pending.resolve({ ...runtime, directory: '/old-target' });
+      if (committed) assert.deepEqual(await reply, { ...runtime, directory: '/old-target' });
+      else
+        await assert.rejects(reply, (error) => {
+          assert.equal(error.code, 'conflict');
+          assert.ok(!JSON.stringify(error).includes(secret));
+          return true;
+        });
+      assert.equal(store.error, null);
+      assert.equal(store.notice, null);
+      assert.equal(store.draftRecovery, null);
+      assert.equal(store.saving, false);
+    }
+    assert.equal(store.serviceTargetVersion, methods.length);
+    assert.deepEqual(
+      calls,
+      methods.map(([method, args]) => [method, args]),
+    );
+  });
+});
+
+test('committed plugin update and removal relay the ACK without a follow-up read', async () => {
+  await withServer(async (vite) => {
+    const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
+    const calls = [];
+    let pending;
+    let failure;
+    const methods = [
       ['updatePluginPackage', ['trusted-plugin']],
-      ['preparePluginRemoval', [removalTarget]],
+      ['removePluginDeclaration', [removalPlan]],
+    ];
+    const store = createConfigStore(
+      {
+        ...Object.fromEntries(
+          methods.map(([method]) => [
+            method,
+            (...args) => {
+              calls.push([method, args]);
+              return pending.promise;
+            },
+          ]),
+        ),
+        listPluginRuntime: () => {
+          calls.push(['listPluginRuntime', []]);
+          return Promise.resolve(runtime);
+        },
+      },
+      false,
+      false,
+    );
+
+    for (const [method, args] of methods) {
+      pending = deferred();
+      failure = { code: 'configuration_failed', message: secret, outcome: { disposition: 'applied' } };
+      const reply = store[method](...args);
+      assert.equal(store.loading, false);
+      assert.deepEqual(calls.at(-1), [method, args]);
+
+      pending.reject(failure);
+      // Plugin commands stay outside run(): the backend error and its disposition are relayed verbatim.
+      await assert.rejects(reply, (error) => {
+        assert.deepEqual(error, failure);
+        return true;
+      });
+      // Plugin commands never own global error/notice/recovery/draft state.
+      assert.equal(store.error, null);
+      assert.equal(store.saving, false);
+      assert.equal(store.notice, null);
+      assert.equal(store.draftRecovery, null);
+      assert.equal(store.serviceTargetVersion, 0);
+
+      pending = deferred();
+      const success = store[method](...args);
+      assert.deepEqual(calls.at(-1), [method, args]);
+
+      pending.resolve(undefined);
+      assert.equal(await success, undefined);
+      assert.equal(store.saving, false);
+      assert.equal(store.loading, false);
+      assert.equal(store.error, null);
+      assert.equal(store.notice, null);
+      assert.equal(store.draftRecovery, null);
+      assert.equal(store.serviceTargetVersion, 0);
+      // A committed ACK must not trigger an implicit runtime read, reload, or retry.
+      assert.deepEqual(calls.at(-1), [method, args]);
+      assert.ok(!calls.some(([ipc]) => ipc === 'listPluginRuntime'));
+    }
+
+    assert.deepEqual(
+      calls,
+      methods.flatMap(([method, args]) => [
+        [method, args],
+        [method, args],
+      ]),
+    );
+  });
+});
+
+test('committed plugin mutations survive a completed target save and dispatch exactly once', async () => {
+  await withServer(async (vite) => {
+    const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
+    const calls = [];
+    let pending;
+    let saving;
+    const methods = [
+      ['updatePluginPackage', ['trusted-plugin']],
       ['removePluginDeclaration', [removalPlan]],
     ];
     const store = createConfigStore(
@@ -415,31 +530,43 @@ test('plugin runtime operations reject old service replies without retries or di
       false,
       false,
     );
+
     for (const [method, args] of methods) {
+      // A mutation dispatched while a target save is pending must never reach the adapter.
       pending = deferred();
-      const stale = assert.rejects(store[method](...args, projectId), (error) => {
-        assert.equal(error.code, 'conflict');
-        assert.ok(!JSON.stringify(error).includes(secret));
-        return true;
-      });
       saving = deferred();
       const targetSave = store.setOpenCodeServiceTarget(null);
-      const dispatched = calls.length;
-      await assert.rejects(store[method](...args, projectId), { code: 'conflict' });
-      assert.equal(calls.length, dispatched);
+      const blocked = store[method](...args);
+      assert.equal(calls.length, 0);
+      await assert.rejects(blocked, { code: 'conflict' });
       saving.resolve({ connected: false });
       await targetSave;
-      pending.resolve({ ...runtime, directory: '/old-target' });
-      await stale;
+      assert.equal(calls.length, 0);
+      const version = store.serviceTargetVersion;
+
+      // Same target generation: dispatch the mutation, finish a competing target save,
+      // then resolve the mutation. updatePluginPackage and removePluginDeclaration do not
+      // post-assert the target, so the confirmed result stands.
+      pending = deferred();
+      saving = deferred();
+      const mutation = store[method](...args);
+      assert.deepEqual(calls, [[method, args]]);
+      const competingSave = store.setOpenCodeServiceTarget(null);
+      assert.equal(calls.length, 1);
+      saving.resolve({ connected: false });
+      await competingSave;
+      assert.equal(store.serviceTargetVersion, version + 1);
+      assert.equal(calls.length, 1);
+
+      pending.resolve({ ...runtime, directory: '/new-target' });
+      assert.deepEqual(await mutation, { ...runtime, directory: '/new-target' });
+      assert.deepEqual(calls, [[method, args]]);
       assert.equal(store.error, null);
       assert.equal(store.notice, null);
       assert.equal(store.draftRecovery, null);
       assert.equal(store.saving, false);
+
+      calls.length = 0;
     }
-    assert.equal(store.serviceTargetVersion, methods.length);
-    assert.deepEqual(
-      calls,
-      methods.map(([method, args]) => [method, args]),
-    );
   });
 });

@@ -6,7 +6,7 @@ import { getToasts } from '$src/shell/toast.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
 import type { AppState } from '$src/types/app.js';
 import type { ModelRef } from '$src/types/models.js';
-import type { ProviderDef } from '$src/types/providers.js';
+import type { ProviderDef, ProviderSummary } from '$src/types/providers.js';
 import ModelsPage from '../+page.svelte';
 
 const customModel = {
@@ -28,8 +28,8 @@ const builtinModel = {
 };
 
 function createMockConfig(overrides: Record<string, unknown> = {}) {
-  const catalog = overrides.catalog
-    ? (overrides.catalog as unknown as (typeof customModel)[])
+  const catalog = overrides['catalog']
+    ? (overrides['catalog'] as unknown as (typeof customModel)[])
     : [customModel, builtinModel];
   return {
     preferences: { locale: 'en' },
@@ -46,6 +46,39 @@ function createMockConfig(overrides: Record<string, unknown> = {}) {
   } as unknown as ConfigStore;
 }
 
+/**
+ * The app state never carries raw provider definitions: providers arrive as secret-free summaries whose
+ * package is always null and whose presence is reported by has* flags. Models stay because lists read them.
+ */
+function projectProviders(entries: ProviderDef[]): ProviderSummary[] {
+  return entries.map((entry) => ({
+    name: entry.name,
+    package: null,
+    hasPackage: entry.package !== undefined,
+    hasApiKey: entry.settings?.apiKey !== undefined,
+    hasBaseUrl: entry.settings?.baseURL !== undefined,
+    hasHeaders: entry.headers !== undefined,
+    models: Object.fromEntries(
+      Object.entries(entry.models).map(([id, model]) => [
+        id,
+        {
+          id: model.id,
+          name: model.name ?? null,
+          family: model.family ?? null,
+          disabled: model.disabled ?? null,
+          capabilities: model.capabilities ?? null,
+          cost: model.cost ?? null,
+          limit: model.limit ?? null,
+          has_settings: model.settings !== undefined,
+          has_headers: model.headers !== undefined,
+          has_variants: model.variants !== undefined,
+          variants: model.variants?.map((variant) => ({ id: variant.id })) ?? [],
+        },
+      ]),
+    ),
+  }));
+}
+
 describe('/models actions and copy contract', () => {
   test('model list query trims leading and trailing whitespace', async () => {
     const mockConfig = createMockConfig({
@@ -54,13 +87,13 @@ describe('/models actions and copy contract', () => {
     render(ModelsPage, {}, { wrapper: Harness, wrapperProps: { config: mockConfig } });
     const table = screen.getByRole('table') as HTMLTableElement;
 
-    expect(table.tBodies[0].rows.length).toBe(2);
+    expect(table.tBodies[0]?.rows.length).toBe(2);
 
     await fireEvent.input(screen.getByRole('textbox', { name: 'Search models' }), {
       target: { value: '   custom-gpt   ' },
     });
-    expect(table.tBodies[0].rows.length).toBe(1);
-    expect(table.tBodies[0].rows[0].cells[1]?.textContent?.trim()).toBe('Custom GPT');
+    expect(table.tBodies[0]?.rows.length).toBe(1);
+    expect(table.tBodies[0]?.rows[0]?.cells[1]?.textContent?.trim()).toBe('Custom GPT');
   });
 
   test('custom model renders copy button linking to /models/new?copyFrom=<ref>', async () => {
@@ -105,14 +138,14 @@ describe('/models actions and copy contract', () => {
 
     const state: AppState = {
       preferences: { locale: 'en', theme: 'light' },
-      providers: providersList,
+      providers: projectProviders(providersList),
       agents: [],
       groups: [],
       selectedGroupId: null,
     };
 
     const adapter = {
-      loadAppState: vi.fn(async () => ({ ...state, providers: providersList })),
+      loadAppState: vi.fn(async () => ({ ...state, providers: projectProviders(providersList) })),
       deleteModel: vi.fn(async (ref: ModelRef) => {
         const [providerName, modelId] = ref.split('/') as [string, string];
         providersList = providersList.map((p) => {

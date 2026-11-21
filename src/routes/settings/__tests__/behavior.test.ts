@@ -150,11 +150,13 @@ test('route leave protects dirty local text but switching settings tabs never pr
   const callback = vi.mocked(beforeNavigate).mock.calls[0]?.[0];
   const cancel = vi.fn();
 
-  callback?.({ to: { url: new URL('http://localhost/settings?tab=general') }, cancel, willUnload: false } as Parameters<
-    NonNullable<typeof callback>
-  >[0]);
+  callback?.({
+    to: { url: new URL('http://localhost/settings?tab=general') },
+    cancel,
+    willUnload: false,
+  } as unknown as Parameters<NonNullable<typeof callback>>[0]);
   expect(confirm).not.toHaveBeenCalled();
-  callback?.({ to: { url: new URL('http://localhost/plugins') }, cancel, willUnload: false } as Parameters<
+  callback?.({ to: { url: new URL('http://localhost/plugins') }, cancel, willUnload: false } as unknown as Parameters<
     NonNullable<typeof callback>
   >[0]);
   expect(confirm).toHaveBeenCalledWith(en['settings.behaviorLeaveConfirm'] ?? 'settings.behaviorLeaveConfirm');

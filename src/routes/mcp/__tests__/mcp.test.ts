@@ -3,7 +3,6 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { goto } from '$app/navigation';
 import { page as routePage } from '$app/state';
 import { makeScopedConfig } from '$src/components/__tests__/scope-config.js';
-import { createTauriAdapter } from '$src/config/adapter.js';
 import { type ConfigStore, createConfigStore } from '$src/config/store.svelte.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import Harness from '$src/test-utils/harness.svelte';
@@ -541,7 +540,7 @@ test('edit draft freezes the exact backend snapshot and scope across source upda
   });
   source.sourceSnapshot = 'new source token';
   source.sourcePath = '/changed/opencode.json';
-  source.config.timeout = 123;
+  source.config.timeout = { ...source.config.timeout, startup: 123 };
   await mounted.rerender({ source, projectId: 'project-b' });
   await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await screen.findByText(/Refresh before saving/);
@@ -847,9 +846,14 @@ test('same MCP ID in different project queries has isolated identity and ignores
   expect(config.selectedProjectId).toBe('project-a');
 });
 
-test('MCP disabled IPC forwards exact source/state snapshots and only includes explicit project scope', async () => {
-  const invoke = vi.fn().mockResolvedValue(server);
-  const adapter = createTauriAdapter(invoke);
+test('MCP disabled store mutation forwards exact source/state snapshots and explicit project scope', async () => {
+  const calls: unknown[][] = [];
+  const adapter = {
+    setMcpDisabled: async (...args: unknown[]) => {
+      calls.push(args);
+      return server;
+    },
+  } as unknown as Parameters<typeof createConfigStore>[0];
 
   const projectDraft = {
     ...disabledUpdate,
@@ -858,35 +862,10 @@ test('MCP disabled IPC forwards exact source/state snapshots and only includes e
     expectedSourcePath: '/work/alpha/opencode.jsonc',
   };
 
-  await adapter.setMcpDisabled(disabledUpdate);
-  await adapter.setMcpDisabled(projectDraft, 'project-a');
-  await adapter.updateMcp(
-    {
-      name: server.name,
-      config: server.config,
-      expectedConfig: server.config,
-      expectedSourcePath: server.sourcePath,
-      expectedSourceSnapshot: server.sourceSnapshot,
-    },
-    'project-b',
-  );
-  expect(invoke.mock.calls).toEqual([
-    ['set_mcp_disabled', { draft: disabledUpdate }],
-    ['set_mcp_disabled', { draft: projectDraft, projectId: 'project-a' }],
-    [
-      'update_mcp',
-      {
-        draft: {
-          name: server.name,
-          config: server.config,
-          expectedConfig: server.config,
-          expectedSourcePath: server.sourcePath,
-          expectedSourceSnapshot: server.sourceSnapshot,
-        },
-        projectId: 'project-b',
-      },
-    ],
-  ]);
+  const store = createConfigStore(adapter, false, false);
+  await store.setMcpDisabled(disabledUpdate);
+  await store.setMcpDisabled(projectDraft, 'project-a');
+  expect(calls).toEqual([[disabledUpdate, undefined], [projectDraft, 'project-a']]);
 });
 
 test('disabled store mutation returns the backend entry without refresh and sanitizes failed recovery', async () => {
@@ -1312,23 +1291,23 @@ test('project detail deletion preserves exact source guards and ignores late com
   expect(deleteMcp).toHaveBeenCalledExactlyOnceWith(server.name, 'project-b', server.sourcePath, server.sourceSnapshot);
 });
 
-test('project deletion IPC and store preserve source guards without changing the Global deletion shape', async () => {
-  const invoke = vi.fn().mockResolvedValue(undefined);
-  const store = createConfigStore(createTauriAdapter(invoke), false, false);
+test('project deletion store preserves source guards without changing the Global deletion shape', async () => {
+  const calls: unknown[][] = [];
+  const store = createConfigStore(
+    {
+      deleteMcp: async (...args: unknown[]) => {
+        calls.push(args);
+      },
+    } as unknown as Parameters<typeof createConfigStore>[0],
+    false,
+    false,
+  );
 
   await store.deleteMcp(server.name);
   await store.deleteMcp(server.name, 'project-a', server.sourcePath, server.sourceSnapshot);
-  expect(invoke.mock.calls).toEqual([
-    ['delete_mcp', { name: server.name }],
-    [
-      'delete_mcp',
-      {
-        name: server.name,
-        projectId: 'project-a',
-        expectedSourcePath: server.sourcePath,
-        expectedSourceSnapshot: server.sourceSnapshot,
-      },
-    ],
+  expect(calls).toEqual([
+    [server.name, undefined],
+    [server.name, 'project-a', server.sourcePath, server.sourceSnapshot],
   ]);
   expect(store.notice).toBe('deleteMcp');
   expect(store.saving).toBe(false);

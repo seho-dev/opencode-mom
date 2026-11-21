@@ -15,7 +15,8 @@ afterEach(() => vi.restoreAllMocks());
 
 test('the free-text combobox portals options and preserves pointer, keyboard and outside-focus behavior', async () => {
   const onAgentChange = vi.fn();
-  const { container, unmount } = render(Harness, { onAgentChange });
+  const onAgentBlur = vi.fn();
+  const { container, unmount } = render(Harness, { onAgentChange, onAgentBlur });
   const input = screen.getByRole('combobox', { name: 'Agent' }) as HTMLInputElement;
 
   // JSDOM has no layout; Bits UI treats an empty client rect list as a hidden anchor.
@@ -24,8 +25,8 @@ test('the free-text combobox portals options and preserves pointer, keyboard and
   await waitFor(() => expect(screen.getByRole('listbox')).toBeTruthy());
   expect(container.contains(screen.getByRole('listbox'))).toBe(false);
   expect(input.getAttribute('aria-controls')).toBe(screen.getByRole('listbox').id);
-  await fireEvent.mouseDown(screen.getByRole('option', { name: 'Option 2', exact: true }));
-  await fireEvent.click(screen.getByRole('option', { name: 'Option 2', exact: true }));
+  await fireEvent.mouseDown(screen.getByRole('option', { name: 'Option 2' }));
+  await fireEvent.click(screen.getByRole('option', { name: 'Option 2' }));
   expect(input.value).toBe('Option 2');
   expect(onAgentChange).toHaveBeenLastCalledWith('Option 2');
   await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
@@ -47,7 +48,8 @@ test('the free-text combobox portals options and preserves pointer, keyboard and
   await waitFor(() => expect(screen.getByRole('listbox')).toBeTruthy());
   // Bits UI registers outside-focus listeners after mounting the floating layer.
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  screen.getByRole('button', { name: 'Save', exact: true }).focus();
+  screen.getByRole('button', { name: 'Save' }).focus();
+  expect(onAgentBlur).toHaveBeenCalledOnce();
   await waitFor(() => {
     expect(input.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('listbox')).toBeNull();
@@ -63,7 +65,7 @@ test('the free-text combobox portals options and preserves pointer, keyboard and
 test('the searchable select keeps its portaled search focused and supports selection and dismissal', async () => {
   const onModelChange = vi.fn();
   const { container } = render(Harness, { onModelChange });
-  const trigger = screen.getByRole('button', { name: 'Model', exact: true });
+  const trigger = screen.getByRole('button', { name: 'Model' });
 
   await fireEvent.click(trigger);
 
@@ -82,7 +84,7 @@ test('the searchable select keeps its portaled search focused and supports selec
   await fireEvent.click(trigger);
   await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
   await fireEvent.click(trigger);
-  await fireEvent.click(screen.getByRole('option', { name: 'Option 3', exact: true }));
+  await fireEvent.click(screen.getByRole('option', { name: 'Option 3' }));
   expect(trigger.textContent).toContain('Option 3');
   expect(onModelChange).toHaveBeenLastCalledWith('Option 3');
   await fireEvent.click(trigger);
@@ -94,9 +96,9 @@ test('the searchable select keeps its portaled search focused and supports selec
   await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
   expect(document.activeElement).toBe(trigger);
   await fireEvent.click(trigger);
-  screen.getByRole('button', { name: 'Cancel', exact: true }).focus();
+  screen.getByRole('button', { name: 'Cancel' }).focus();
   await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel', exact: true }));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
   await fireEvent.click(screen.getByRole('button', { name: 'Disabled model' }));
   expect(screen.queryByRole('listbox')).toBeNull();
 });
@@ -109,7 +111,7 @@ test('a short select keeps keyboard navigation and skips disabled options', asyn
     onModelChange,
   });
 
-  const trigger = screen.getByRole('button', { name: 'Model', exact: true });
+  const trigger = screen.getByRole('button', { name: 'Model' });
 
   trigger.focus();
   await fireEvent.keyDown(trigger, { key: 'ArrowDown' });

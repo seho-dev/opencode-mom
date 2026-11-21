@@ -110,6 +110,38 @@ test.each(['native', 'slim', 'omo'] as const)(
   },
 );
 
+test.each(['partial', 'applied'] as const)(
+  '%s write outcome blocks list writes until refresh without replay',
+  async (disposition) => {
+    const view = await mount({
+      groups: [group('native'), { ...group('native', true), id: 'other', name: 'Other lane' }],
+    });
+    const toggle = screen.getByRole('checkbox', { name: 'Enable native lane' }) as HTMLInputElement;
+    view.adapter.saveGroup.mockRejectedValueOnce({
+      code: 'configuration_failed',
+      message: 'Write outcome requires review',
+      outcome: { disposition },
+    });
+
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('writes are blocked'));
+    expect(view.adapter.saveGroup).toHaveBeenCalledOnce();
+    expect(toggle.checked).toBe(false);
+    expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(false);
+    await fireEvent.click(toggle);
+    await fireEvent.click(screen.getByRole('button', { name: 'Switch to Other lane' }));
+    expect(view.adapter.saveGroup).toHaveBeenCalledOnce();
+    expect(view.adapter.switchGroup).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(view.adapter.loadAppState).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('alert').textContent).toContain('writes are blocked');
+    await fireEvent.click(toggle);
+    expect(view.adapter.saveGroup).toHaveBeenCalledOnce();
+    expect(view.adapter.switchGroup).not.toHaveBeenCalled();
+  },
+);
+
 test('pending toggle retains confirmed status and blocks duplicate saves and conflicting actions through readback', async () => {
   const view = await mount({
     groups: [group('native'), { ...group('native', true), id: 'other', name: 'Other lane' }],
@@ -166,7 +198,7 @@ test.each([false, true])(
     }) as HTMLInputElement;
 
     await fireEvent.click(control);
-    save.reject({ code: 'validation_failed', message: 'Save rejected' });
+    save.reject({ code: 'validation_failed', message: 'Save rejected', outcome: { disposition: 'not_applied' } });
     await waitFor(() => expect(control.disabled).toBe(false));
     expect(control.checked).toBe(isEnabled);
     expect(view.config.groups[0]).toEqual(initial);
@@ -204,7 +236,7 @@ test.each([true, false])(
       view.state.groups = [saved];
       save.resolve(saved);
     } else {
-      save.reject({ code: 'validation_failed', message: 'Save rejected' });
+      save.reject({ code: 'validation_failed', message: 'Save rejected', outcome: { disposition: 'not_applied' } });
     }
 
     await waitFor(() => expect(control.disabled).toBe(false));

@@ -15,6 +15,16 @@ import {
   verifyVersions,
 } from './release-version.mjs';
 
+function workspaceCrateManifest(name, version = '0.1.0') {
+  return `[package]\nname = "${name}"\nversion = "${version}"\n\n[dependencies]\n`;
+}
+
+function workspaceCrateLockEntry(name, version = '0.1.0') {
+  return `[[package]]\nname = "${name}"\nversion = "${version}"\ndependencies = []\n`;
+}
+
+const WORKSPACE_CRATES = ['mom-core', 'mom-http', 'mom-cli'];
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'mom-release-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -39,10 +49,15 @@ function fixture(t) {
       '<key>CFBundleShortVersionString</key><string>0.1.0</string>\n' +
       '<key>CFBundleVersion</key><string>0.1.0</string>\n</dict></plist>\n',
     'src-tauri/Cargo.toml': '[package]\nname = "opencode-mom"\nversion = "0.1.0"\n\n[dependencies]\nother = "0.1.0"\n',
-    'src-tauri/Cargo.lock':
+    'Cargo.toml': '[workspace]\nmembers = ["src-tauri"]\n\n[workspace.package]\nversion = "0.1.0"\n',
+    'Cargo.lock':
       'version = 4\n\n[[package]]\nname = "other"\nversion = "0.1.0"\nsource = "registry+example"\n\n' +
       '[[package]]\nname = "opencode-mom"\nversion = "0.1.0"\ndependencies = ["other"]\n\n' +
-      '[[package]]\nname = "opencode-mom"\nversion = "0.0.9"\nsource = "registry+example"\n',
+      '[[package]]\nname = "opencode-mom"\nversion = "0.0.9"\nsource = "registry+example"\n' +
+      WORKSPACE_CRATES.map((name) => `\n${workspaceCrateLockEntry(name)}`).join(''),
+    ...Object.fromEntries(
+      WORKSPACE_CRATES.flatMap((name) => [[`crates/${name}/Cargo.toml`, workspaceCrateManifest(name)]]),
+    ),
     'src-tauri/native/macos-helper/Cargo.toml': '[package]\nname = "opencode-lid-helper"\nversion = "0.1.0"\n',
     'src-tauri/native/macos-helper/Cargo.lock':
       'version = 4\n\n[[package]]\nname = "opencode-lid-helper"\nversion = "0.1.0"\n',
@@ -265,15 +280,16 @@ test('synchronizes app versions only, preserving dependency versions and standal
   assert.deepEqual(lock.packages['node_modules/other'], { version: '0.1.0', integrity: 'unchanged' });
   assert.equal(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies.other, '0.1.0');
   assert.equal(
-    readFileSync(join(root, 'src-tauri/Cargo.lock'), 'utf8'),
-    files['src-tauri/Cargo.lock'].replace(
-      'name = "opencode-mom"\nversion = "0.1.0"',
-      'name = "opencode-mom"\nversion = "1.2.3"',
-    ),
+    readFileSync(join(root, 'Cargo.lock'), 'utf8'),
+    files['Cargo.lock'].replace('name = "opencode-mom"\nversion = "0.1.0"', 'name = "opencode-mom"\nversion = "1.2.3"'),
   );
   assert.equal(
     readFileSync(join(root, 'src-tauri/Cargo.toml'), 'utf8'),
     files['src-tauri/Cargo.toml'].replace('version = "0.1.0"', 'version = "1.2.3"'),
+  );
+  assert.equal(
+    readFileSync(join(root, 'Cargo.toml'), 'utf8'),
+    files['Cargo.toml'].replace('version = "0.1.0"', 'version = "1.2.3"'),
   );
   for (const path of Object.keys(files).filter((path) => path.includes('macos-helper'))) {
     assert.equal(readFileSync(join(root, path), 'utf8'), files[path]);
@@ -332,7 +348,7 @@ test('verification supports Windows CRLF and detects drift in each app source', 
   assert.equal(verifyVersions(root, 'v0.1.0'), '0.1.0');
   for (const path of VERSION_FILES) {
     const changed =
-      path === 'src-tauri/Cargo.lock'
+      path === 'Cargo.lock'
         ? files[path].replace('name = "opencode-mom"\nversion = "0.1.0"', 'name = "opencode-mom"\nversion = "0.2.0"')
         : files[path].replace('0.1.0', '0.2.0');
     writeFileSync(join(root, path), changed);
@@ -608,7 +624,18 @@ test('publish workflow keeps beta prerelease and non-latest on creation and reru
       chmodSync(join(bin, name), 0o755);
     }
     mkdirSync(join(root, 'release-assets'));
+    mkdirSync(join(root, 'cli-assets'));
     const version = channel === 'false' ? '2.0.1' : '2.0.1-beta.1';
+    for (const target of [
+      'x86_64-unknown-linux-gnu',
+      'aarch64-apple-darwin',
+      'x86_64-apple-darwin',
+      'x86_64-pc-windows-msvc',
+    ]) {
+      const extension = target.includes('windows') ? 'zip' : 'tar.gz';
+      writeFileSync(join(root, 'cli-assets', `${target}.sha`), 'a'.repeat(40));
+      writeFileSync(join(root, 'cli-assets', `opencode-mom-cli_${version}_${target}.${extension}`), 'fixture');
+    }
     for (const suffix of ['aarch64.dmg', 'x64.dmg', 'aarch64.app.tar.gz', 'x64.app.tar.gz', 'x64-setup.exe']) {
       writeFileSync(join(root, 'release-assets', `opencode-mom_${version}_${suffix}`), 'fixture');
     }
@@ -923,4 +950,146 @@ test('cli notes and dry_run commands work in real git worktree without push or c
     env,
   }).trim();
   assert.ok(!originTags.includes('v0.2.0'));
+});
+
+function workspaceCrateText(root, name) {
+  return {
+    manifest: readFileSync(join(root, 'crates', name, 'Cargo.toml'), 'utf8'),
+    lock: readFileSync(join(root, 'Cargo.lock'), 'utf8'),
+  };
+}
+
+function assertWorkspaceCratesPinned(root, version = '0.1.0') {
+  for (const name of WORKSPACE_CRATES) {
+    assert.equal(workspaceCrateText(root, name).manifest, workspaceCrateManifest(name, version));
+    assert.ok(
+      workspaceCrateText(root, name).lock.includes(workspaceCrateLockEntry(name, version)),
+      `lock must pin ${name} at ${version}`,
+    );
+  }
+}
+
+function snapshotAll(root, files) {
+  return Object.fromEntries(Object.keys(files).map((path) => [path, readFileSync(join(root, path), 'utf8')]));
+}
+
+function assertNoChanges(root, before) {
+  for (const [path, text] of Object.entries(before)) {
+    assert.equal(readFileSync(join(root, path), 'utf8'), text, `${path} must be untouched`);
+  }
+}
+
+test('workspace crate versions stay pinned at 0.1.0 across app sync and verify', (t) => {
+  const { root, files } = fixture(t);
+  assertWorkspaceCratesPinned(root);
+
+  syncVersions(root, '2.3.4');
+  assert.equal(verifyVersions(root, 'v2.3.4'), '2.3.4');
+  assertWorkspaceCratesPinned(root);
+  const cli = JSON.parse(
+    execFileSync('node', [resolve('scripts/release-version.mjs'), 'verify', 'v2.3.4'], {
+      cwd: root,
+      encoding: 'utf8',
+    }),
+  );
+  assert.equal(cli.version, '2.3.4');
+  assertWorkspaceCratesPinned(root);
+  for (const name of WORKSPACE_CRATES) {
+    assert.ok(!workspaceCrateText(root, name).manifest.includes('2.3.4'), `${name} must not follow app version`);
+  }
+  assert.ok(
+    workspaceCrateText(root, 'mom-core').lock.includes('[[package]]\nname = "opencode-mom"\nversion = "2.3.4"'),
+    'app lock entry still follows app version',
+  );
+  assert.equal(
+    readFileSync(join(root, 'src-tauri/Cargo.toml'), 'utf8'),
+    files['src-tauri/Cargo.toml'].replace('version = "0.1.0"', 'version = "2.3.4"'),
+  );
+  assert.equal(
+    readFileSync(join(root, 'Cargo.toml'), 'utf8'),
+    files['Cargo.toml'].replace('version = "0.1.0"', 'version = "2.3.4"'),
+  );
+});
+
+test('workspace crate manifest or lock version drift fails verify, sync and CLI before writes', (t) => {
+  for (const name of WORKSPACE_CRATES) {
+    for (const side of ['manifest', 'lock']) {
+      const { root, files } = fixture(t);
+      const path = side === 'manifest' ? `crates/${name}/Cargo.toml` : 'Cargo.lock';
+      const drifted =
+        side === 'manifest'
+          ? workspaceCrateManifest(name, '9.9.9')
+          : workspaceCrateText(root, name).lock.replace(
+              workspaceCrateLockEntry(name),
+              workspaceCrateLockEntry(name, '9.9.9'),
+            );
+      writeFileSync(join(root, path), drifted);
+      const before = snapshotAll(root, files);
+
+      assert.throws(() => verifyVersions(root, 'v0.1.0'), /out of sync/, `${name}/${side}`);
+      assert.throws(() => syncVersions(root, '2.0.0'), /out of sync/, `${name}/${side}`);
+      assert.throws(
+        () =>
+          execFileSync('node', [resolve('scripts/release-version.mjs'), 'verify', 'v0.1.0'], {
+            cwd: root,
+            encoding: 'utf8',
+            stdio: 'pipe',
+          }),
+        undefined,
+        `${name}/${side}`,
+      );
+      assertNoChanges(root, before);
+    }
+  }
+});
+
+test('missing or duplicate workspace crate lock entry fails closed', (t) => {
+  for (const mode of ['missing', 'duplicate']) {
+    const { root, files } = fixture(t);
+    const name = 'mom-http';
+    const lockPath = 'Cargo.lock';
+    const entry = workspaceCrateLockEntry(name);
+    const lock = workspaceCrateText(root, name).lock;
+    const changed = mode === 'missing' ? lock.replace(`\n${entry}`, '') : lock.replace(entry, `${entry}\n${entry}`);
+    assert.notEqual(changed, lock);
+    writeFileSync(join(root, lockPath), changed);
+    const before = snapshotAll(root, files);
+
+    assert.throws(() => verifyVersions(root, 'v0.1.0'), /out of sync|exactly one local/, mode);
+    assert.throws(() => syncVersions(root, '2.0.0'), /out of sync|exactly one local/, mode);
+    assert.throws(
+      () =>
+        execFileSync('node', [resolve('scripts/release-version.mjs'), 'verify', 'v0.1.0'], {
+          cwd: root,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        }),
+      undefined,
+      mode,
+    );
+    assertNoChanges(root, before);
+  }
+});
+
+test('wrong workspace crate package name fails verify, sync and CLI before writes', (t) => {
+  for (const name of WORKSPACE_CRATES) {
+    const { root, files } = fixture(t);
+    const path = `crates/${name}/Cargo.toml`;
+    writeFileSync(join(root, path), workspaceCrateManifest(`${name}-wrong`));
+    const before = snapshotAll(root, files);
+
+    assert.throws(() => verifyVersions(root, 'v0.1.0'), /out of sync/, name);
+    assert.throws(() => syncVersions(root, '2.0.0'), /out of sync/, name);
+    assert.throws(
+      () =>
+        execFileSync('node', [resolve('scripts/release-version.mjs'), 'verify', 'v0.1.0'], {
+          cwd: root,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        }),
+      undefined,
+      name,
+    );
+    assertNoChanges(root, before);
+  }
 });

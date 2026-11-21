@@ -1,12 +1,13 @@
 import { listen } from '@tauri-apps/api/event';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { createTauriAdapter } from '$src/config/adapter.js';
+import type { CommandAdapter } from '$src/config/adapter.js';
 import { createConfigStore } from '$src/config/store.svelte.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import { zh } from '$src/i18n/dictionaries/zh.js';
 import { createI18n } from '$src/i18n/i18n.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
+import { required } from '$src/test-utils/required.js';
 import type { LocalePreference, ThemePreference } from '$src/types/app.js';
 import type { Group } from '$src/types/groups.js';
 import Tray from '../+page.svelte';
@@ -54,7 +55,7 @@ beforeEach(() => {
   native.isTauri.mockReturnValue(true);
   native.listeners.clear();
   native.unlisten.mockClear();
-  document.documentElement.dataset.theme = 'dark';
+  document.documentElement.dataset['theme'] = 'dark';
   vi.spyOn(document, 'hasFocus').mockReturnValue(false);
 });
 
@@ -87,7 +88,7 @@ function mount(
       };
     }
 
-    if (command === 'switch_group') selectedGroupId = args?.id as string;
+    if (command === 'switch_group') selectedGroupId = args?.['id'] as string;
 
     if (command === 'opencode_active_sessions') {
       if (options.healthError) throw options.healthError;
@@ -100,7 +101,27 @@ function mount(
     return undefined;
   });
 
-  const config = createConfigStore(createTauriAdapter(native.invoke), false);
+  const config = createConfigStore(
+    {
+      loadAppState: async () => {
+        const state = (await native.invoke('load_app_state')) as Awaited<ReturnType<CommandAdapter['loadAppState']>>;
+        return {
+          ...state,
+          groups: state.groups.map((group) => ({
+            ...group,
+            type: ({ opencode: 'native', slim: 'slim', 'oh-my-openagent': 'omo' } as Record<string, Group['type']>)[
+              group.type
+            ],
+          })),
+        };
+      },
+      switchGroup: (id: string) => native.invoke('switch_group', { id }) as Promise<void>,
+      opencodeActiveSessions: () => native.invoke('opencode_active_sessions') as Promise<number>,
+      opencodeReload: () => native.invoke('opencode_reload') as Promise<void>,
+      opencodeListModels: (provider?: string) => native.invoke('opencode_list_models', { provider }),
+    } as unknown as CommandAdapter,
+    false,
+  );
   const view = render(Tray, {}, { wrapper: Harness, wrapperProps: { config } });
 
   return {
@@ -252,7 +273,7 @@ test('a failed automatic reload keeps the switched group selected and reports th
   expect(calls('opencode_reload')).toHaveLength(1);
   // The manual "reload to apply" notice is superseded by the automatic reload attempt.
   expect(screen.queryByText('Group switched. Reload to apply plugin changes.')).toBeNull();
-  expect(screen.getByRole('alert').textContent).toContain('Reload failed');
+  expect(screen.getByRole('alert').textContent).toContain(en['tray.reloadUnknown']);
 });
 
 test('Open, Settings and Quit invoke the exact native commands; Reload is serialized and checks health after completion', async () => {
@@ -338,17 +359,17 @@ test('startup and reopening read persisted light preferences without preference 
   const { config, setPersistedTheme } = mount();
 
   await waitFor(() => expect(config.loading).toBe(false));
-  expect(document.documentElement.dataset.theme).toBe('light');
+  expect(document.documentElement.dataset['theme']).toBe('light');
   await emit('tray:shown');
   await screen.findByText('online');
   await emit('tauri://blur');
   setPersistedTheme('dark');
   await emit('tray:shown');
-  await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
+  await waitFor(() => expect(document.documentElement.dataset['theme']).toBe('dark'));
   await emit('tauri://blur');
   setPersistedTheme('light');
   await emit('tray:shown');
-  await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
+  await waitFor(() => expect(document.documentElement.dataset['theme']).toBe('light'));
   expect(calls('save_preferences')).toHaveLength(0);
   expect(calls('opencode_list_models')).toHaveLength(0);
 });
@@ -376,7 +397,7 @@ test('pending status is not fake online; failed status is unavailable with an ho
   expect(unavailable.getAttribute('title')).toContain('CLI unavailable');
   expect(unavailable.getAttribute('title')).toContain('does not confirm OpenCode is offline');
   expect(unavailable.getAttribute('title')).toContain('may start the local OpenCode service');
-  native.invoke.mockImplementation(fallback);
+  native.invoke.mockImplementation(required(fallback));
   await emit('tauri://blur');
   await emit('tray:shown');
   await screen.findByText('online');
@@ -438,13 +459,91 @@ test('Escape hides without quitting; stale health completions cannot restore onl
   ]);
 });
 
+test.each(['partial', 'unknown', undefined] as const)(
+  'switch outcome %s warns and blocks retries and reloads across hide/show',
+  async (disposition) => {
+    const { config } = mount();
+    await waitFor(() => expect(config.loading).toBe(false));
+    const fallback = native.invoke.getMockImplementation();
+    let rejectFirstSwitch = true;
+    native.invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command === 'switch_group' && rejectFirstSwitch) {
+        rejectFirstSwitch = false;
+        return Promise.reject({
+          code: 'configuration_failed',
+          message: 'Switch failed',
+          ...(disposition ? { outcome: { disposition } } : {}),
+        });
+      }
+
+      return fallback?.(command, args);
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'My agent group, OMO' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(en['tray.switchReviewHint']));
+    expect(screen.getByRole('alert').textContent).toContain(
+      disposition === 'partial' ? en['tray.switchPartial'] : en['tray.switchUnknown'],
+    );
+    expect(config.selectedGroupId).toBe('native-id');
+    expect(calls('opencode_reload')).toHaveLength(0);
+    expect(calls('switch_group')).toHaveLength(1);
+
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await emit('tray:shown');
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(
+        disposition === 'partial' ? en['tray.switchPartial'] : en['tray.switchUnknown'],
+      ),
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'My agent group, OMO' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(calls('switch_group')).toHaveLength(1);
+    expect(calls('opencode_reload')).toHaveLength(0);
+  },
+);
+
+test('not-applied switch can retry and reloads only after success', async () => {
+  const { config } = mount();
+  await waitFor(() => expect(config.loading).toBe(false));
+  const fallback = native.invoke.getMockImplementation();
+  let rejectFirstSwitch = true;
+  native.invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+    if (command === 'switch_group' && rejectFirstSwitch) {
+      rejectFirstSwitch = false;
+      return Promise.reject({ code: 'configuration_failed', outcome: { disposition: 'not_applied' } });
+    }
+
+    return fallback?.(command, args);
+  });
+  await fireEvent.click(screen.getByRole('button', { name: 'My agent group, OMO' }));
+  await screen.findByRole('alert');
+  expect(calls('opencode_reload')).toHaveLength(0);
+
+  await fireEvent.click(screen.getByRole('button', { name: 'My agent group, OMO' }));
+  await waitFor(() => expect(config.selectedGroupId).toBe('omo-id'));
+  await waitFor(() => expect(calls('opencode_reload')).toHaveLength(1));
+  expect(calls('switch_group')).toHaveLength(2);
+});
+
 test('failed switch preserves selection and reports the native error; retry clears the error', async () => {
   const { config } = mount();
 
   await waitFor(() => expect(config.loading).toBe(false));
-  native.invoke.mockRejectedValueOnce(new Error('Switch failed'));
+  const fallback = native.invoke.getMockImplementation();
+  let rejectFirstSwitch = true;
+  native.invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+    if (command === 'switch_group' && rejectFirstSwitch) {
+      rejectFirstSwitch = false;
+      return Promise.reject({
+        code: 'configuration_failed',
+        message: 'Switch failed',
+        outcome: { disposition: 'not_applied' },
+      });
+    }
+
+    return fallback?.(command, args);
+  });
   await fireEvent.click(screen.getByRole('button', { name: 'My agent group, OMO' }));
-  expect((await screen.findByRole('alert')).textContent).toContain('Switch failed');
+  expect((await screen.findByRole('alert')).textContent).toContain('Group switch failed');
   expect(config.selectedGroupId).toBe('native-id');
   await fireEvent.click(screen.getByRole('button', { name: 'My agent group, OMO' }));
   await waitFor(() => expect(config.selectedGroupId).toBe('omo-id'));

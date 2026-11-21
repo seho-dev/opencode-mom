@@ -104,7 +104,7 @@ function makeConfig(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  page.url = new URL('http://localhost/settings');
+  page.url.href = 'http://localhost/settings';
   vi.mocked(goto).mockClear();
   vi.mocked(toast).mockClear();
 });
@@ -433,7 +433,7 @@ test('HTTP token close queues listener-only readback and retains dirty port/LAN 
 });
 
 test('settings switches to MCP Proxy tab and does not read autostart on proxy tab', async () => {
-  page.url = new URL('http://localhost/settings?tab=mcp-proxy');
+  page.url.href = 'http://localhost/settings?tab=mcp-proxy';
 
   const getAutostart = vi.fn().mockResolvedValue(false);
   const config = makeConfig({ getAutostart });
@@ -542,7 +542,7 @@ test('HTTP settings displays error banner after a failed read', async () => {
 });
 
 test('McpProxySettings saves gateway settings with expected revision', async () => {
-  page.url = new URL('http://localhost/settings?tab=mcp-proxy');
+  page.url.href = 'http://localhost/settings?tab=mcp-proxy';
 
   const saveMcpProxySettings = vi.fn().mockResolvedValue(undefined);
   const config = makeConfig({ saveMcpProxySettings });

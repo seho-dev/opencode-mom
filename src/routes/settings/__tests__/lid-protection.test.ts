@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { CommandAdapter } from '$src/config/adapter.js';
 import { createConfigStore } from '$src/config/store.svelte.js';
 import { en } from '$src/i18n/dictionaries/en.js';
@@ -8,6 +8,12 @@ import { zh } from '$src/i18n/dictionaries/zh.js';
 import Harness from '$src/test-utils/harness.svelte';
 import type { LidState } from '$src/types/power.js';
 import LidProtection from '../LidProtection.svelte';
+
+const native = vi.hoisted(() => ({ isTauri: vi.fn(() => true) }));
+
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: native.isTauri }));
+
+beforeEach(() => native.isTauri.mockReturnValue(true));
 
 const disabled: LidState = { enabled: false, phase: 'disabled' };
 const enabled: LidState = { enabled: true, phase: 'protected', activeSessions: 2 };
@@ -347,4 +353,17 @@ test.each(['read', 'save'] as const)('unmount drops a queued target reload behin
   expect(adapter.setLidProtection).toHaveBeenCalledTimes(operation === 'save' ? 1 : 0);
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('browser shows a disabled lid switch and performs no native reads or writes', async () => {
+  native.isTauri.mockReturnValue(false);
+  const { adapter, container, toggle } = mount();
+
+  await settle();
+  expect(toggle.disabled).toBe(true);
+  expect(toggle.checked).toBe(false);
+  expect(container.textContent).toContain(en['settings.nativeOnlyReason']);
+  await fireEvent.click(toggle);
+  expect(adapter.getLidProtection).not.toHaveBeenCalled();
+  expect(adapter.setLidProtection).not.toHaveBeenCalled();
 });

@@ -7,19 +7,33 @@ const state = () => ({ providers: [], agents: [], groups: [], preferences: { the
 test('configuration boundaries reject invalid data and preserve failure ownership', async (t) => {
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
 
     await t.test('group decoding rejects unknown and non-wire types at receipt', async () => {
-      for (const type of ['native', 'omo', 'unknown-type', 'toString', null]) {
-        const adapter = createTauriAdapter(async () => ({ ...state(), groups: [{ id: 'group', type }] }));
-        await assert.rejects(adapter.loadAppState(), { code: 'configuration_failed' });
+      const saved = { isTauri: globalThis.isTauri, window: globalThis.window, fetch: globalThis.fetch };
+      globalThis.isTauri = false;
+      globalThis.window = { location: { origin: 'http://localhost:5173' } };
+      try {
+        const { createTransportBootstrap } = await vite.ssrLoadModule('/src/config/transport.ts');
+        for (const type of ['native', 'omo', 'unknown-type', 'toString', null]) {
+          globalThis.fetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, data: { ...state(), groups: [{ id: 'group', type }] } }),
+          });
+          await assert.rejects(createTransportBootstrap().adapter.loadAppState(), { code: 'configuration_failed' });
+        }
+      } finally {
+        for (const key of ['isTauri', 'window', 'fetch']) {
+          if (saved[key] === undefined) delete globalThis[key];
+          else globalThis[key] = saved[key];
+        }
       }
     });
 
     await t.test('failed full state reads reject without discarding recovery or resetting forms', async () => {
       const store = createConfigStore(
         {
-          createProvider: async () => {
+          createProviderFields: async () => {
             throw new Error('draft failed');
           },
           loadAppState: async () => {
@@ -30,7 +44,7 @@ test('configuration boundaries reject invalid data and preserve failure ownershi
         true,
         false,
       );
-      await assert.rejects(store.createProvider({ name: 'draft', models: {} }));
+      await assert.rejects(store.createProvider({ name: 'draft', fields: {} }));
       const recovery = store.draftRecovery;
       const version = store.formResetVersion;
       await assert.rejects(store.refreshAll(), { message: 'state unavailable' });
@@ -65,7 +79,7 @@ test('configuration boundaries reject invalid data and preserve failure ownershi
             new Promise((resolve) => {
               finishRead = resolve;
             }),
-          createProvider: async () => {
+          createProviderFields: async () => {
             throw new Error('new draft failed');
           },
         },
@@ -73,7 +87,7 @@ test('configuration boundaries reject invalid data and preserve failure ownershi
         false,
       );
       const reading = store.refreshAll();
-      await assert.rejects(store.createProvider({ name: 'new-draft', models: {} }));
+      await assert.rejects(store.createProvider({ name: 'new-draft', fields: {} }));
       const recovery = store.draftRecovery;
       finishRead(state());
       await reading;
@@ -82,9 +96,14 @@ test('configuration boundaries reject invalid data and preserve failure ownershi
     });
 
     await t.test('a committed mutation remains successful when its state readback fails', async () => {
+      let written;
       const store = createConfigStore(
         {
-          createProvider: async (value) => value,
+          // Only the committed field editor exists on the adapter surface.
+          createProviderFields: async (value) => {
+            written = value;
+            return { summary: { name: value.name }, revision: 'rev-1' };
+          },
           loadAppState: async () => {
             throw new Error('readback unavailable');
           },
@@ -92,7 +111,12 @@ test('configuration boundaries reject invalid data and preserve failure ownershi
         false,
         false,
       );
-      await assert.doesNotReject(store.createProvider({ name: 'saved', models: {} }));
+      const editor = await store.createProvider({
+        name: 'saved',
+        fields: { package: { op: 'replace', value: '@pkg/x' } },
+      });
+      assert.deepEqual(written, { name: 'saved', fields: { package: { op: 'replace', value: '@pkg/x' } } });
+      assert.deepEqual(editor, { summary: { name: 'saved' }, revision: 'rev-1' });
       assert.equal(store.error.message, 'readback unavailable');
       assert.equal(store.draftRecovery, null);
       assert.equal(store.saving, false);

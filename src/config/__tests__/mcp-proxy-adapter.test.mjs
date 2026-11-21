@@ -2,160 +2,145 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { withServer } from './vite-harness.mjs';
 
-test('MOM HTTP and MCP proxy adapter map separate commands and exact payloads to Tauri IPC', async () => {
+test('MOM HTTP and MCP proxy adapter use authenticated HTTP routes with exact payloads', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
+    const { createTransportBootstrap } = await vite.ssrLoadModule('/src/config/transport.ts');
+    const saved = {
+      isTauri: globalThis.isTauri,
+      window: globalThis.window,
+      fetch: globalThis.fetch,
+    };
+    globalThis.isTauri = false;
+    globalThis.window = { location: { origin: 'http://localhost:5173' } };
 
+    const state = {
+      actual: true,
+      desired: true,
+      actualState: 'running',
+      desiredState: true,
+      boundAddr: '127.0.0.1:23456',
+      port: 23456,
+      allowLan: false,
+      totalServices: 1,
+      enabledServices: 1,
+      activeUnits: 0,
+      activeSessions: 0,
+      availableUnits: 32,
+      maxUnits: 32,
+      securityErrors: [],
+      services: [],
+      revision: 1,
+      generation: 1,
+    };
+    const settings = { enabled: true, idleTimeout: 300, maxUnits: 32, revision: 1 };
+    const server = {
+      id: 'srv-1',
+      name: 'Test Server',
+      enabled: true,
+      command: ['echo', 'hello'],
+      cwd: '/tmp',
+      env: {},
+      protocol: 'auto',
+      startupTimeout: 30,
+      executionTimeout: 300,
+    };
     const calls = [];
-    const adapter = createTauriAdapter(async (command, args) => {
-      calls.push([command, args]);
-      if (command === 'get_mcp_proxy_state') {
-        return {
-          actual: true,
-          desired: true,
-          actualState: 'running',
-          desiredState: true,
-          boundAddr: '127.0.0.1:23456',
-          port: 23456,
-          allowLan: false,
-          totalServices: 1,
-          enabledServices: 1,
-          activeUnits: 0,
-          activeSessions: 0,
-          availableUnits: 32,
-          maxUnits: 32,
-          securityErrors: [],
-          services: [],
-          revision: 1,
-          generation: 1,
-        };
+    const endpointBase = 'http://localhost:5173/api/v1';
+    globalThis.fetch = async (url, init) => {
+      calls.push({ path: url.replace(endpointBase, ''), method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+      const pick = (value) => ({ ok: true, status: 200, json: async () => ({ ok: true, data: value }) });
+      if (url.endsWith('/proxy/state')) return pick(state);
+      if (url.endsWith('/external-http/settings')) {
+        return pick(init.method === 'PUT' ? undefined : { port: 18765, allowLan: false });
       }
-      if (command === 'get_mom_http_settings') {
-        return { port: 18765, allowLan: false };
+      if (url.endsWith('/proxy/settings')) {
+        return pick(init.method === 'PUT' ? undefined : settings);
       }
-      if (command === 'set_mom_http_settings') {
-        return undefined;
+      if (url.endsWith('/external-http/key/rotate')) return pick('test-secret-token-12345');
+      if (url.includes('/proxy/servers/import')) {
+        return pick({ ...server, id: 'imported', name: JSON.parse(init.body).serverName });
       }
-      if (command === 'get_mcp_proxy_settings') {
-        return {
-          enabled: true,
-          idleTimeout: 300,
-          maxUnits: 32,
-          revision: 1,
-        };
+      if (url.endsWith('/proxy/servers/create') || url.endsWith('/proxy/servers/update')) return pick(JSON.parse(init.body).server);
+      if (url.endsWith('/proxy/processes/close')) return pick(undefined);
+      if (url.includes('/proxy/servers/')) return pick({ ...server, id: url.slice(url.lastIndexOf('/') + 1) });
+      return pick(undefined);
+    };
+    try {
+      const { adapter } = createTransportBootstrap();
+
+      assert.deepEqual(await adapter.getMcpProxyState(), state);
+      assert.deepEqual(calls.at(-1), { path: '/proxy/state', method: 'GET', body: undefined });
+
+      assert.deepEqual(await adapter.getMomHttpSettings(), { port: 18765, allowLan: false });
+      assert.deepEqual(calls.at(-1), { path: '/external-http/settings', method: 'GET', body: undefined });
+      await adapter.setMomHttpSettings({ port: 23456, allowLan: true });
+      assert.deepEqual(calls.at(-1), {
+        path: '/external-http/settings',
+        method: 'PUT',
+        body: { port: 23456, allowLan: true },
+      });
+
+      assert.deepEqual(await adapter.getMcpProxySettings(), settings);
+      assert.deepEqual(calls.at(-1), { path: '/proxy/settings', method: 'GET', body: undefined });
+
+      await adapter.saveMcpProxySettings(settings, 1);
+      assert.deepEqual(calls.at(-1), {
+        path: '/proxy/settings',
+        method: 'PUT',
+        body: { settings, expectedRevision: 1 },
+      });
+
+      assert.equal(await adapter.rotateMomHttpKey(), 'test-secret-token-12345');
+      assert.deepEqual(calls.at(-1), { path: '/external-http/key/rotate', method: 'POST', body: {} });
+
+      assert.equal((await adapter.getMcpProxyServer('srv-1')).id, 'srv-1');
+      assert.deepEqual(calls.at(-1), { path: '/proxy/servers/srv-1', method: 'GET', body: undefined });
+
+      assert.equal((await adapter.createMcpProxyServer(server, 2)).id, 'srv-1');
+      assert.deepEqual(calls.at(-1), {
+        path: '/proxy/servers/create',
+        method: 'POST',
+        body: { server, expectedRevision: 2 },
+      });
+
+      assert.equal((await adapter.updateMcpProxyServer(server, 3)).id, 'srv-1');
+      assert.deepEqual(calls.at(-1), {
+        path: '/proxy/servers/update',
+        method: 'POST',
+        body: { server, expectedRevision: 3 },
+      });
+
+      await adapter.deleteMcpProxyServer('srv-1', 4);
+      assert.deepEqual(calls.at(-1), {
+        path: '/proxy/servers/delete',
+        method: 'POST',
+        body: { id: 'srv-1', expectedRevision: 4 },
+      });
+
+      const imported = await adapter.importMcpProxyServer({
+        sourceScope: 'global',
+        serverName: 'fs',
+        expectedSourcePath: '/tmp/opencode.json',
+      });
+      assert.equal(imported.name, 'fs');
+      assert.deepEqual(calls.at(-1), {
+        path: '/proxy/servers/import',
+        method: 'POST',
+        body: { sourceScope: 'global', serverName: 'fs', expectedSourcePath: '/tmp/opencode.json' },
+      });
+
+      await adapter.closeMcpProxyUnit({ unitId: 'unit-99', expectedGeneration: 5 });
+      assert.deepEqual(calls.at(-1), {
+        path: '/proxy/processes/close',
+        method: 'POST',
+        body: { unitId: 'unit-99', expectedGeneration: 5 },
+      });
+    } finally {
+      for (const key of ['isTauri', 'window', 'fetch']) {
+        if (saved[key] === undefined) delete globalThis[key];
+        else globalThis[key] = saved[key];
       }
-      if (command === 'save_mcp_proxy_settings') {
-        return undefined;
-      }
-      if (command === 'rotate_mom_http_key') {
-        return 'test-secret-token-12345';
-      }
-      if (command === 'get_mcp_proxy_server') {
-        return {
-          id: args.id,
-          name: 'Test Server',
-          enabled: true,
-          command: ['echo', 'hello'],
-          cwd: '/tmp',
-          env: {},
-          protocol: 'auto',
-          startupTimeout: 30,
-          executionTimeout: 300,
-        };
-      }
-      if (command === 'create_mcp_proxy_server' || command === 'update_mcp_proxy_server') {
-        return args.server;
-      }
-      if (command === 'delete_mcp_proxy_server') {
-        return undefined;
-      }
-      if (command === 'import_mcp_proxy_server') {
-        return {
-          id: 'imported',
-          name: args.request.serverName,
-          enabled: true,
-          command: ['npx', 'server'],
-          cwd: '',
-          env: {},
-          protocol: 'auto',
-          startupTimeout: 30,
-          executionTimeout: 300,
-        };
-      }
-      if (command === 'close_mcp_proxy_unit') {
-        return undefined;
-      }
-      throw new Error(`Unexpected command: ${command}`);
-    });
-
-    // 1. getMcpProxyState
-    const state = await adapter.getMcpProxyState();
-    assert.equal(state.actualState, 'running');
-    assert.equal(state.desiredState, true);
-    assert.equal(state.activeUnits, 0);
-    assert.equal(state.activeSessions, 0);
-    assert.deepEqual(calls.at(-1), ['get_mcp_proxy_state', undefined]);
-
-    const httpSettings = await adapter.getMomHttpSettings();
-    assert.deepEqual(httpSettings, { port: 18765, allowLan: false });
-    assert.deepEqual(calls.at(-1), ['get_mom_http_settings', undefined]);
-    await adapter.setMomHttpSettings({ port: 23456, allowLan: true });
-    assert.deepEqual(calls.at(-1), ['set_mom_http_settings', { settings: { port: 23456, allowLan: true } }]);
-
-    // 2. getMcpProxySettings
-    const settings = await adapter.getMcpProxySettings();
-    assert.equal(settings.idleTimeout, 300);
-    assert.equal('port' in settings, false);
-    assert.deepEqual(calls.at(-1), ['get_mcp_proxy_settings', undefined]);
-
-    // 3. saveMcpProxySettings
-    await adapter.saveMcpProxySettings(settings, 1);
-    assert.deepEqual(calls.at(-1), ['save_mcp_proxy_settings', { settings, expectedRevision: 1 }]);
-
-    const key = await adapter.rotateMomHttpKey();
-    assert.equal(key, 'test-secret-token-12345');
-    assert.deepEqual(calls.at(-1), ['rotate_mom_http_key', undefined]);
-
-    // 5. getMcpProxyServer
-    const srv = await adapter.getMcpProxyServer('srv-1');
-    assert.equal(srv.id, 'srv-1');
-    assert.deepEqual(calls.at(-1), ['get_mcp_proxy_server', { id: 'srv-1' }]);
-
-    // 6. createMcpProxyServer
-    const created = await adapter.createMcpProxyServer(srv, 2);
-    assert.equal(created.id, 'srv-1');
-    assert.deepEqual(calls.at(-1), ['create_mcp_proxy_server', { server: srv, expectedRevision: 2 }]);
-
-    // 7. updateMcpProxyServer
-    const updated = await adapter.updateMcpProxyServer(srv, 3);
-    assert.equal(updated.id, 'srv-1');
-    assert.deepEqual(calls.at(-1), ['update_mcp_proxy_server', { server: srv, expectedRevision: 3 }]);
-
-    // 8. deleteMcpProxyServer
-    await adapter.deleteMcpProxyServer('srv-1', 4);
-    assert.deepEqual(calls.at(-1), ['delete_mcp_proxy_server', { id: 'srv-1', expectedRevision: 4 }]);
-
-    // 9. importMcpProxyServer
-    const imported = await adapter.importMcpProxyServer({
-      sourceScope: 'global',
-      serverName: 'fs',
-      expectedSourcePath: '/tmp/opencode.json',
-    });
-    assert.equal(imported.name, 'fs');
-    assert.deepEqual(calls.at(-1), [
-      'import_mcp_proxy_server',
-      {
-        request: {
-          sourceScope: 'global',
-          serverName: 'fs',
-          expectedSourcePath: '/tmp/opencode.json',
-        },
-      },
-    ]);
-
-    // 10. closeMcpProxyUnit
-    await adapter.closeMcpProxyUnit({ unitId: 'unit-99', expectedGeneration: 5 });
-    assert.deepEqual(calls.at(-1), ['close_mcp_proxy_unit', { request: { unitId: 'unit-99', expectedGeneration: 5 } }]);
+    }
   });
 });
 
@@ -274,7 +259,6 @@ test('ConfigStore MCP proxy facades are lazy pass-throughs and do not trigger ru
 
 test('MOM HTTP token rotation stays lazy, untracked and secret-local without Proxy reads or global refresh', async () => {
   await withServer(async (vite) => {
-    const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     let finish;
@@ -282,17 +266,18 @@ test('MOM HTTP token rotation stays lazy, untracked and secret-local without Pro
     const pending = new Promise((resolve) => {
       finish = resolve;
     });
-    const adapter = createTauriAdapter(async (command, args) => {
-      calls.push([command, args]);
-      assert.equal(command, 'rotate_mom_http_key');
-      if (failure) throw failure;
-      return pending;
-    });
+    const adapter = {
+      rotateMomHttpKey: async () => {
+        calls.push(['rotateMomHttpKey']);
+        if (failure) throw failure;
+        return pending;
+      },
+    };
     const store = createConfigStore(adapter, false, false);
     assert.deepEqual(calls, []);
     const before = JSON.stringify(store);
     const rotating = store.rotateMomHttpKey();
-    assert.deepEqual(calls, [['rotate_mom_http_key', undefined]]);
+    assert.deepEqual(calls, [['rotateMomHttpKey']]);
     assert.equal(store.saving, false);
     assert.equal(store.loading, false);
     assert.equal(store.error, null);
@@ -304,9 +289,6 @@ test('MOM HTTP token rotation stays lazy, untracked and secret-local without Pro
     failure = { code: 'configuration_failed', message: 'private-rotation-failure', detail: 'private-detail' };
     await assert.rejects(store.rotateMomHttpKey(), (cause) => cause === failure);
     assert.equal(JSON.stringify(store), before);
-    assert.deepEqual(calls, [
-      ['rotate_mom_http_key', undefined],
-      ['rotate_mom_http_key', undefined],
-    ]);
+    assert.deepEqual(calls, [['rotateMomHttpKey'], ['rotateMomHttpKey']]);
   });
 });

@@ -159,6 +159,95 @@ fn service(engine: &Engine<Mock>) -> PowerService {
     }
 }
 
+fn service_with_completion(
+    engine: &Engine<Mock>,
+) -> (PowerService, mpsc::Sender<Result<(), AppError>>) {
+    let (wake, _events) = mpsc::channel();
+    let (finished, done) = mpsc::channel();
+    let service = PowerService {
+        directory: std::env::temp_dir().join(format!("mom-power-join-{}", uuid::Uuid::new_v4())),
+        shared: Arc::clone(&engine.shared),
+        effects: Arc::clone(&engine.effects),
+        wake,
+        done: Mutex::new(done),
+    };
+    (service, finished)
+}
+
+#[test]
+fn shutdown_uses_the_remaining_budget_without_restarting_cleanup() {
+    let engine = engine(false);
+    let service = service(&engine);
+    let started = Instant::now();
+    service.shutdown_with_timeout(Duration::ZERO);
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(engine.shared.lock().unwrap().desired.shutdown);
+    service.shutdown_with_timeout(Duration::ZERO);
+}
+
+#[test]
+fn zero_budget_shutdown_join_waits_for_delayed_completion_without_native_effects() {
+    let engine = engine(false);
+    let (service, finished) = service_with_completion(&engine);
+    let started = Instant::now();
+    service.shutdown_with_timeout(Duration::ZERO);
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(service.shared.lock().unwrap().desired.shutdown);
+    assert!(engine.controller.calls.is_empty());
+
+    let (returned, signal) = mpsc::channel();
+    let joiner = thread::spawn(move || {
+        service.join_shutdown();
+        returned.send(()).unwrap();
+    });
+    assert!(signal.recv_timeout(Duration::from_millis(100)).is_err());
+    finished.send(Ok(())).unwrap();
+    drop(finished);
+    signal.recv_timeout(Duration::from_secs(5)).unwrap();
+    joiner.join().unwrap();
+    assert!(engine.controller.calls.is_empty());
+}
+
+#[test]
+fn join_shutdown_exits_promptly_when_completion_was_already_consumed() {
+    let engine = engine(false);
+    let (service, finished) = service_with_completion(&engine);
+    finished
+        .send(Err(AppError::configuration("injected cleanup failure")))
+        .unwrap();
+    drop(finished);
+    service.shutdown_with_timeout(SHUTDOWN_WAIT);
+    assert!(service.done.lock().unwrap().try_recv().is_err());
+
+    let started = Instant::now();
+    service.join_shutdown();
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn final_worker_reports_failed_native_cleanup() {
+    struct Failing;
+    impl PowerController for Failing {
+        fn prepare(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn busy(&mut self, _: Duration) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn idle(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), AppError> {
+            Err(AppError::configuration("test cleanup failure"))
+        }
+    }
+    let fixture = engine(false);
+    let mut worker = Engine::new(Failing, fixture.shared.clone(), fixture.effects.clone());
+    let (finished, result) = mpsc::channel();
+    finish_worker(&mut worker, finished);
+    assert!(result.recv().unwrap().is_err());
+}
+
 fn state(engine: &Engine<Mock>) -> LidState {
     engine.shared.lock().unwrap().snapshot()
 }
@@ -308,7 +397,7 @@ fn disconnected_worker_final_cleanup_retries_before_completion_and_deduplicates_
         fail_initial: bool,
         stops: usize,
         effects: Arc<Mutex<()>>,
-        completion: mpsc::Receiver<()>,
+        completion: mpsc::Receiver<Result<(), AppError>>,
     }
 
     impl PowerController for StopMock {
@@ -360,7 +449,7 @@ fn disconnected_worker_final_cleanup_retries_before_completion_and_deduplicates_
         finish_worker(&mut worker, finished);
         assert_eq!(worker.controller.stops, if fail_initial { 2 } else { 1 });
         assert!(worker.stopped);
-        assert_eq!(worker.controller.completion.try_recv(), Ok(()));
+        assert_eq!(worker.controller.completion.try_recv(), Ok(Ok(())));
         assert!(fixture.effects.try_lock().is_ok());
     }
 }
@@ -604,6 +693,19 @@ fn preference_save_failure_does_not_block_disable_restore() {
     assert_eq!(service.get().unwrap().phase, LidPhase::Error);
     assert!(!engine.protection);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn committed_preference_reports_partial_if_monitor_stopped() {
+    let fixture = engine(false);
+    let service = service(&fixture);
+    let error = service.set(true).unwrap_err();
+    assert_eq!(
+        error.outcome.unwrap().disposition,
+        crate::error::MutationDisposition::Partial
+    );
+    assert!(settings::load(&service.directory).unwrap().enabled);
+    std::fs::remove_dir_all(&service.directory).unwrap();
 }
 
 #[test]

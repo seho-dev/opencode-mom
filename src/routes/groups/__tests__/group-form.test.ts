@@ -2,10 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import type { ConfigStore } from '$src/config/store.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
+import { required } from '$src/test-utils/required.js';
 import type { Group } from '$src/types/groups.js';
+import type { ProviderSummary } from '$src/types/providers.js';
 import GroupForm from '../GroupForm.svelte';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn().mockResolvedValue(undefined) }));
 
 const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
 
@@ -35,10 +37,20 @@ const catalog = [
     variants: [{ id: 'slow' }],
   },
 ];
-const config = (overrides: Record<string, unknown> = {}) =>
+const config = (overrides: Partial<ConfigStore> = {}) =>
   ({
     preferences: { locale: 'en' },
-    providers: [{ name: 'example', models: {} }],
+    providers: [
+      {
+        name: 'example',
+        package: null,
+        hasApiKey: false,
+        hasBaseUrl: false,
+        hasPackage: false,
+        hasHeaders: false,
+        models: {},
+      },
+    ] satisfies ProviderSummary[],
     agents: [
       { id: 'build', source: 'inline' },
       { id: 'plan', source: 'inline' },
@@ -113,7 +125,7 @@ test('editing a group preserves its identity while changing native agent, model,
   expect(screen.getByRole('button', { name: 'Mapping variant' }).textContent).toContain('fast');
   await fireEvent.click(screen.getByRole('button', { name: 'Add mapping' }));
   expect(screen.getAllByRole('button', { name: 'Remove mapping' })).toHaveLength(2);
-  await fireEvent.click(screen.getAllByRole('button', { name: 'Remove mapping' })[0]);
+  await fireEvent.click(required(screen.getAllByRole('button', { name: 'Remove mapping' }).at(0)));
   expect(screen.getAllByRole('button', { name: 'Remove mapping' })).toHaveLength(1);
   await fireEvent.focus(screen.getByRole('combobox', { name: 'Mapping name' }));
   await fireEvent.click(screen.getByRole('option', { name: /plan/ }));
@@ -168,7 +180,7 @@ test('OMO agent and category mappings support add, remove, model and variant sel
   await fireEvent.click(screen.getByRole('radio', { name: 'OMO' }));
   await fireEvent.click(screen.getByRole('button', { name: 'Add mapping' }));
   await fireEvent.focus(screen.getByRole('combobox', { name: 'Mapping name' }));
-  await fireEvent.click(screen.getAllByRole('option', { name: /sisyphus/ })[0]);
+  await fireEvent.click(required(screen.getAllByRole('option', { name: /sisyphus/ }).at(0)));
   await select('Mapping variant', 'fast');
 
   await fireEvent.click(screen.getByRole('tab', { name: 'OMO Categories' }));
@@ -197,7 +209,7 @@ test('OMO agent and category mappings support add, remove, model and variant sel
 
 test('copies all group settings with a safe fresh name and requires explicit Save', async () => {
   const saveGroup = vi.fn().mockResolvedValue(undefined);
-  const initialGroup = {
+  const initialGroup: Omit<Group, 'id' | 'updatedAt'> = {
     name: 'Production Lane (copy)',
     description: 'Copied lane description',
     type: 'omo' as const,

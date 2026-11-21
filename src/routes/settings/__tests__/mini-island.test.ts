@@ -1,21 +1,20 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { CommandAdapter } from '$src/config/adapter.js';
 import { type ConfigStore, createConfigStore } from '$src/config/store.svelte.js';
+import type { BrowserCapabilities } from '$src/config/transport.js';
+import { en } from '$src/i18n/dictionaries/en.js';
 import Harness from '$src/test-utils/harness.svelte';
 import type { IslandState } from '$src/types/island.js';
 import MiniIsland from '../MiniIsland.svelte';
-
-const native = vi.hoisted(() => ({ isTauri: vi.fn(() => true) }));
-
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: native.isTauri }));
 
 const initial: IslandState = {
   supported: true,
   enabled: false,
   connection: 'disabled',
   connectionGeneration: 0,
+  completionSequence: 0,
   sessions: [],
   permissions: [],
   questions: [],
@@ -24,7 +23,7 @@ const initial: IslandState = {
   topInset: 32,
 };
 
-function mount(overrides: Record<string, unknown> = {}, active = true) {
+function mount(overrides: Record<string, unknown> = {}, active = true, capabilities?: BrowserCapabilities) {
   const config = {
     preferences: { theme: 'dark', locale: 'en' },
     getAppInfo: vi.fn().mockResolvedValue({ version: '2.0.0', platform: 'macos' }),
@@ -35,7 +34,10 @@ function mount(overrides: Record<string, unknown> = {}, active = true) {
   const view = render(
     MiniIsland,
     { active },
-    { wrapper: Harness, wrapperProps: { config: config as unknown as ConfigStore } },
+    {
+      wrapper: Harness,
+      wrapperProps: { config: config as unknown as ConfigStore, capabilities: capabilities ?? { island: true } },
+    },
   );
 
   return { ...view, config };
@@ -51,74 +53,69 @@ function mountTarget(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
   const config = createConfigStore(adapter as unknown as CommandAdapter, false, false);
-  const view = render(MiniIsland, {}, { wrapper: Harness, wrapperProps: { config } });
+  const view = render(
+    MiniIsland,
+    {},
+    {
+      wrapper: Harness,
+      wrapperProps: { config, capabilities: { island: true } },
+    },
+  );
 
   return { ...view, config, adapter };
 }
 
-beforeEach(() => native.isTauri.mockReturnValue(true));
-
-test('inactive mount defers platform detection and a late macOS result waits until re-entry to read state', async () => {
-  let finish!: (info: { version: string; platform: string }) => void;
-  const getAppInfo = vi.fn().mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
+test('inactive mount defers native reads; a late result after going inactive is ignored until re-entry', async () => {
+  let finishState!: (value: IslandState) => void;
+  const getIslandState = vi.fn().mockReturnValue(
+    new Promise<IslandState>((resolve) => {
+      finishState = resolve;
     }),
   );
-  const view = mount({ getAppInfo }, false);
+  const view = mount({ getIslandState }, false);
 
   await tick();
-  expect(getAppInfo).not.toHaveBeenCalled();
+  expect(getIslandState).not.toHaveBeenCalled();
+  expect(view.config.getAppInfo).not.toHaveBeenCalled();
   await view.rerender({ active: true });
-  expect(getAppInfo).toHaveBeenCalledOnce();
+  expect(getIslandState).toHaveBeenCalledOnce();
   await view.rerender({ active: false });
-  finish({ version: '2.0.0', platform: 'macos' });
+  finishState({ ...initial, enabled: true });
   await tick();
-  expect(view.config.getIslandState).not.toHaveBeenCalled();
   await view.rerender({ active: true });
+
+  // Re-entry reads again; the response resolved while inactive is not applied.
+  await waitFor(() => expect(getIslandState).toHaveBeenCalledTimes(2));
   await waitFor(() => expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false));
-
-  const control = screen.getByRole('checkbox');
-
-  expect(view.config.getIslandState).toHaveBeenCalledOnce();
-  await view.rerender({ active: false });
-  await fireEvent.click(control);
-  await view.rerender({ active: true });
-  await waitFor(() => expect(view.config.getIslandState).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole('checkbox')).toBe(control);
-  expect(getAppInfo).toHaveBeenCalledOnce();
   expect(view.config.setIslandEnabled).not.toHaveBeenCalled();
 });
 
-test('platform failure retries only on re-entry and teardown prevents late platform readback', async () => {
-  const getAppInfo = vi.fn().mockRejectedValueOnce(new Error('Platform unavailable')).mockResolvedValueOnce({
-    version: '2.0.0',
-    platform: 'macos',
-  });
-  const view = mount({ getAppInfo });
+test('a read failure retries only on re-entry, and teardown prevents late readback', async () => {
+  const getIslandState = vi.fn().mockRejectedValueOnce(new Error('Read failed')).mockResolvedValueOnce(initial);
+  const view = mount({ getIslandState });
 
   await tick();
   await tick();
-  expect(getAppInfo).toHaveBeenCalledOnce();
-  expect(view.config.getIslandState).not.toHaveBeenCalled();
+  expect(getIslandState).toHaveBeenCalledOnce();
+  expect((await screen.findByRole('alert')).textContent).toContain('Read failed');
   await view.rerender({ active: false });
   await view.rerender({ active: true });
-  await waitFor(() => expect(view.config.getIslandState).toHaveBeenCalledOnce());
+  await waitFor(() => expect(getIslandState).toHaveBeenCalledTimes(2));
   view.unmount();
 
-  let finish!: (info: { version: string; platform: string }) => void;
+  let finish!: (value: IslandState) => void;
   const pending = mount({
-    getAppInfo: vi.fn().mockReturnValue(
-      new Promise((resolve) => {
+    getIslandState: vi.fn().mockReturnValue(
+      new Promise<IslandState>((resolve) => {
         finish = resolve;
       }),
     ),
   });
 
   pending.unmount();
-  finish({ version: '2.0.0', platform: 'macos' });
+  finish({ ...initial, enabled: true });
   await tick();
-  expect(pending.config.getIslandState).not.toHaveBeenCalled();
+  expect(pending.config.setIslandEnabled).not.toHaveBeenCalled();
 });
 
 test('macOS switch reads independently, defaults off, guards pending and uses native readback immediately', async () => {
@@ -147,31 +144,39 @@ test('macOS switch reads independently, defaults off, guards pending and uses na
   expect(view.config.getIslandState).toHaveBeenCalledOnce();
 });
 
-test.each(['windows', 'linux', 'other'])('native %s hides island and does not fetch state', async (platform) => {
-  const view = mount({ getAppInfo: vi.fn().mockResolvedValue({ version: '2.0.0', platform }) });
+test.each(['windows', 'linux', 'other'])(
+  'capability true on %s shows a disabled switch with platform-unavailable hint',
+  async (platform) => {
+    const view = mount({ getAppInfo: vi.fn().mockResolvedValue({ version: '2.0.0', platform }) });
 
-  await tick();
-  expect(screen.queryByRole('checkbox')).toBeNull();
-  expect(view.config.getIslandState).not.toHaveBeenCalled();
-});
+    const control = (await screen.findByRole('checkbox')) as HTMLInputElement;
+    await waitFor(() => expect(control.disabled).toBe(true));
+    expect(screen.getByText(en['island.desktopOnly'])).toBeTruthy();
+    // Capability is true, so the native readback runs; the platform hint comes
+    // from getAppInfo, not from a failed capability check.
+    expect(view.config.getIslandState).toHaveBeenCalledOnce();
+  },
+);
 
-test('browser and unsupported macOS do not show the switch', async () => {
-  native.isTauri.mockReturnValue(false);
+test('capability false shows unsupported with no native reads or writes', async () => {
+  const browser = mount({}, true, { island: false });
 
-  const browser = mount();
-
-  await tick();
-  expect(screen.queryByRole('checkbox')).toBeNull();
+  const control = (await screen.findByRole('checkbox')) as HTMLInputElement;
+  expect(control.disabled).toBe(true);
+  expect(control.checked).toBe(false);
+  expect(screen.getByText(en['settings.islandOwnerUnsupported'])).toBeTruthy();
+  await fireEvent.click(control);
   expect(browser.config.getAppInfo).not.toHaveBeenCalled();
   expect(browser.config.getIslandState).not.toHaveBeenCalled();
+  expect(browser.config.setIslandEnabled).not.toHaveBeenCalled();
   browser.unmount();
-  native.isTauri.mockReturnValue(true);
 
   const unsupported = mount({ getIslandState: vi.fn().mockResolvedValue({ ...initial, supported: false }) });
 
   await waitFor(() => expect(unsupported.config.getIslandState).toHaveBeenCalledOnce());
-  await tick();
-  expect(screen.queryByRole('checkbox')).toBeNull();
+  await waitFor(() => expect(screen.getByText(en['island.desktopOnly'])).toBeTruthy());
+  const nativeControl = screen.getByRole('checkbox') as HTMLInputElement;
+  expect(nativeControl.disabled).toBe(true);
 });
 
 test('disabling only writes the Island setting, never replies to pending requests or interrupts work', async () => {
@@ -319,4 +324,43 @@ test('target change during a preference save defers readback, ignores the old sa
   expect(screen.queryByText(/Old save result/)).toBeNull();
   expect(setIslandEnabled).toHaveBeenCalledExactlyOnceWith(true);
   expect(view.adapter.refreshIsland).not.toHaveBeenCalled();
+});
+
+test('capability true with a read failure shows the read error, never unsupported', async () => {
+  const view = mount({
+    getIslandState: vi.fn().mockRejectedValue(new Error('Read failed')),
+    getAppInfo: vi.fn().mockResolvedValue({ version: '2.0.0', platform: 'macos' }),
+  });
+
+  expect((await screen.findByRole('alert')).textContent).toContain('Read failed');
+  expect(screen.queryByText(en['settings.islandOwnerUnsupported'])).toBeNull();
+  expect(screen.queryByText(en['island.desktopOnly'])).toBeNull();
+  expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(true);
+  expect(view.config.getIslandState).toHaveBeenCalled();
+});
+
+test('missing capability context fails closed: unsupported, no native reads or writes', async () => {
+  const config = {
+    preferences: { theme: 'dark', locale: 'en' },
+    getAppInfo: vi.fn().mockResolvedValue({ version: '2.0.0', platform: 'macos' }),
+    getIslandState: vi.fn().mockResolvedValue(initial),
+    setIslandEnabled: vi.fn().mockResolvedValue(initial),
+  };
+  const view = render(
+    MiniIsland,
+    {},
+    {
+      wrapper: Harness,
+      wrapperProps: { config: config as unknown as ConfigStore },
+    },
+  );
+
+  const control = (await screen.findByRole('checkbox')) as HTMLInputElement;
+  expect(control.disabled).toBe(true);
+  expect(screen.getByText(en['settings.islandOwnerUnsupported'])).toBeTruthy();
+  await tick();
+  expect(config.getIslandState).not.toHaveBeenCalled();
+  expect(config.getAppInfo).not.toHaveBeenCalled();
+  expect(config.setIslandEnabled).not.toHaveBeenCalled();
+  view.unmount();
 });

@@ -9,10 +9,12 @@ setI18n(createI18n(() => 'en'));
 let {
   options = Array.from({ length: 20 }, (_, index) => ({ value: `Option ${index + 1}` })),
   onAgentChange,
+  onAgentBlur,
   onModelChange,
 }: {
   options?: SelectOption[];
   onAgentChange?: (value: string) => void;
+  onAgentBlur?: () => void;
   onModelChange?: (value: string) => void;
 } = $props();
 let agent = $state('');
@@ -24,7 +26,7 @@ let model = $state('');
     <div class="form-grid">
       <div class="spacer"></div>
       <label for="agent">Agent</label>
-      <Combobox id="agent" bind:value={agent} {options} onchange={onAgentChange} />
+      <Combobox id="agent" bind:value={agent} {options} onchange={onAgentChange} onblur={onAgentBlur} />
       <Select ariaLabel="Model" bind:value={model} {options} onchange={onModelChange} />
       <Combobox aria-label="Disabled agent" disabled {options} />
       <Select ariaLabel="Disabled model" disabled {options} />

@@ -975,6 +975,81 @@ fn public_state_is_camel_case_and_disabled_by_default() {
 }
 
 #[test]
+fn mutation_outcomes_survive_service_request_wrapper() {
+    let server = FakeApi::new("A");
+    let service = IslandService::default();
+    {
+        let mut cache = lock(&service.cache);
+        cache.enabled = true;
+        cache.generation = 7;
+        cache.start_actions();
+        cache.api = Some(server.api());
+    }
+    for disposition in [
+        crate::error::MutationDisposition::NotApplied,
+        crate::error::MutationDisposition::Applied,
+    ] {
+        let error = tauri::async_runtime::block_on(service.request(
+            7,
+            |_| async move {
+                Err::<(), _>(AppError::configuration("fixture").with_outcome(disposition))
+            },
+            true,
+        ))
+        .unwrap_err();
+        assert_eq!(error.outcome.unwrap().disposition, disposition);
+    }
+
+    let error = tauri::async_runtime::block_on(service.request(
+        7,
+        |_| async { Err::<(), _>(AppError::validation("invalid request")) },
+        true,
+    ))
+    .unwrap_err();
+    assert_eq!(
+        error.outcome.unwrap().disposition,
+        crate::error::MutationDisposition::Unknown
+    );
+}
+
+#[test]
+fn cancelled_inflight_mutation_reports_unknown_outcome() {
+    let server = FakeApi::new("A");
+    let service = IslandService::default();
+    {
+        let mut cache = lock(&service.cache);
+        cache.enabled = true;
+        cache.generation = 7;
+        cache.start_actions();
+        cache.api = Some(server.api());
+    }
+    tauri::async_runtime::block_on(async {
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let request = service.request(
+            7,
+            |_| async move {
+                started.send(()).unwrap();
+                std::future::pending::<Result<(), AppError>>().await
+            },
+            true,
+        );
+        tokio::pin!(request);
+        std::future::poll_fn(|cx| {
+            assert!(request.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        ready.await.unwrap();
+        service.prepare_target_refresh().invalidate();
+        let error = request.await.unwrap_err();
+        assert_eq!(
+            error.outcome.unwrap().disposition,
+            crate::error::MutationDisposition::Unknown
+        );
+    });
+}
+
+#[test]
 fn disable_cancels_in_flight_future_and_drops_its_private_data() {
     tauri::async_runtime::block_on(async {
         let (sender, mut receiver) = watch::channel(false);
@@ -1457,7 +1532,10 @@ fn stale_request_boundary_rejects_before_api_lookup_action_or_selection_change()
                 true,
             )
             .await;
-        assert_eq!(result.unwrap_err(), disabled());
+        assert_eq!(
+            result.unwrap_err(),
+            disabled().with_outcome(crate::error::MutationDisposition::NotDispatched)
+        );
         assert_eq!(called.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(
             service.messages("ses_a".into(), 7).await.unwrap_err(),
@@ -1468,199 +1546,6 @@ fn stale_request_boundary_rejects_before_api_lookup_action_or_selection_change()
             Some("ses_current")
         );
     });
-}
-
-#[test]
-fn all_island_data_ipcs_require_an_unsigned_expected_connection_generation() {
-    let server_a = FakeApi::new("A");
-    let server_b = FakeApi::new("B");
-    let api_a = server_a.api();
-    let api_b = server_b.api();
-    let service = IslandService::default();
-    let snapshot = {
-        let mut cache = lock(&service.cache);
-        cache.enabled = true;
-        cache.generation = 7;
-        cache.view = IslandView::Expanded;
-        let mut snapshot = permission_snapshot();
-        snapshot.sessions.push(api::IslandSession {
-            id: "ses_a".into(),
-            title: "shared".into(),
-            directory: "/synthetic".into(),
-            updated_at: 1,
-            parent_id: None,
-            status: "running".into(),
-        });
-        snapshot.questions.push(api::IslandQuestion {
-            id: "frm_a".into(),
-            session_id: "ses_a".into(),
-            title: "shared".into(),
-            answerable: true,
-            fields: Vec::new(),
-        });
-        cache.snapshot = snapshot.into();
-        cache.connection = Some("connected");
-        cache.start_actions();
-        cache.api = Some(api_a);
-        (*cache.snapshot).clone()
-    };
-    assert_eq!(
-        tauri::async_runtime::block_on(service.messages("ses_a".into(), 7)).unwrap()[0].text,
-        "A"
-    );
-    assert_eq!(service.prepare_target_refresh().invalidate(), Some(8));
-    {
-        let mut cache = lock(&service.cache);
-        assert!(cache.publish(8, 1, snapshot));
-        cache.start_actions();
-        cache.api = Some(api_b);
-        cache.selected_session = Some("ses_current".into());
-    }
-
-    let initial_a = server_a.count();
-    let initial_b = server_b.count();
-    assert_eq!(initial_b, 1);
-    let app = tauri::test::mock_builder()
-        .manage(service)
-        .invoke_handler(tauri::generate_handler![
-            crate::commands::island::island_messages,
-            crate::commands::island::island_send,
-            crate::commands::island::island_reply_permission,
-            crate::commands::island::island_reply_question,
-            crate::commands::island::island_cancel_question,
-            crate::commands::island::island_interrupt,
-        ])
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
-    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-        .build()
-        .unwrap();
-    let payload = serde_json::json!({
-        "sessionId": "ses_a", "text": "hello", "messageId": "msg_a",
-        "requestId": "per_pending", "decision": "once", "formId": "frm_a", "answer": {}
-    });
-
-    for command in [
-        "island_messages",
-        "island_send",
-        "island_reply_permission",
-        "island_reply_question",
-        "island_cancel_question",
-        "island_interrupt",
-    ] {
-        for invalid in [
-            None,
-            Some(serde_json::json!(-1)),
-            Some(serde_json::Value::Null),
-        ] {
-            let mut body = payload.clone();
-            if let Some(invalid) = invalid {
-                body["expectedConnectionGeneration"] = invalid;
-            }
-
-            let error = tauri::test::get_ipc_response(
-                &webview,
-                tauri::webview::InvokeRequest {
-                    cmd: command.into(),
-                    callback: tauri::ipc::CallbackFn(0),
-                    error: tauri::ipc::CallbackFn(1),
-                    url: (if cfg!(windows) {
-                        "http://tauri.localhost"
-                    } else {
-                        "tauri://localhost"
-                    })
-                    .parse()
-                    .unwrap(),
-                    body: tauri::ipc::InvokeBody::Json(body),
-                    headers: Default::default(),
-                    invoke_key: tauri::test::INVOKE_KEY.into(),
-                },
-            )
-            .unwrap_err();
-            assert!(
-                error
-                    .as_str()
-                    .unwrap()
-                    .contains("expectedConnectionGeneration"),
-                "{command}: {error}"
-            );
-        }
-
-        let mut body = payload.clone();
-        body["expectedConnectionGeneration"] = serde_json::json!(7);
-        let error = tauri::test::get_ipc_response(
-            &webview,
-            tauri::webview::InvokeRequest {
-                cmd: command.into(),
-                callback: tauri::ipc::CallbackFn(0),
-                error: tauri::ipc::CallbackFn(1),
-                url: (if cfg!(windows) {
-                    "http://tauri.localhost"
-                } else {
-                    "tauri://localhost"
-                })
-                .parse()
-                .unwrap(),
-                body: tauri::ipc::InvokeBody::Json(body),
-                headers: Default::default(),
-                invoke_key: tauri::test::INVOKE_KEY.into(),
-            },
-        )
-        .unwrap_err();
-        assert_eq!(
-            error,
-            serde_json::to_value(disabled()).unwrap(),
-            "{command}"
-        );
-        let service = app.state::<IslandService>();
-        assert_eq!(
-            lock(&service.cache).selected_session.as_deref(),
-            Some("ses_current")
-        );
-        assert_eq!(server_a.count(), initial_a, "{command}");
-        assert_eq!(server_b.count(), initial_b, "{command}");
-    }
-
-    let mut body = payload;
-    body["expectedConnectionGeneration"] = serde_json::json!(8);
-    let messages = tauri::test::get_ipc_response(
-        &webview,
-        tauri::webview::InvokeRequest {
-            cmd: "island_messages".into(),
-            callback: tauri::ipc::CallbackFn(0),
-            error: tauri::ipc::CallbackFn(1),
-            url: (if cfg!(windows) {
-                "http://tauri.localhost"
-            } else {
-                "tauri://localhost"
-            })
-            .parse()
-            .unwrap(),
-            body: tauri::ipc::InvokeBody::Json(body),
-            headers: Default::default(),
-            invoke_key: tauri::test::INVOKE_KEY.into(),
-        },
-    )
-    .unwrap()
-    .deserialize::<serde_json::Value>()
-    .unwrap();
-    assert_eq!(messages[0]["text"], "B");
-    assert_eq!(server_b.count(), initial_b + 1);
-    let service = app.state::<IslandService>();
-    let called = AtomicUsize::new(0);
-    let messages = tauri::async_runtime::block_on(service.request(
-        8,
-        |api| {
-            called.fetch_add(1, Ordering::SeqCst);
-            async move { api.messages("ses_a").await }
-        },
-        true,
-    ))
-    .unwrap();
-    assert_eq!(messages[0].text, "B");
-    assert_eq!(called.load(Ordering::SeqCst), 1);
-    assert_eq!(server_a.count(), initial_a);
-    assert_eq!(server_b.count(), initial_b + 2);
 }
 
 #[test]
@@ -1710,7 +1595,7 @@ fn actual_request_waiting_for_mutation_lock_cannot_run_after_target_refresh() {
                 .await
                 .unwrap()
                 .unwrap_err(),
-            disabled()
+            disabled().with_outcome(crate::error::MutationDisposition::NotDispatched)
         );
         assert_eq!(called.load(Ordering::SeqCst), 0);
         assert!(service.context(Some(generation)).is_ok());

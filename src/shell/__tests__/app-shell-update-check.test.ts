@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/svelte';
 import { createRawSnippet, flushSync } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { ConfigStore } from '$src/config/store.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
 import { createShellConfig } from '$src/test-utils/shell-config.svelte.js';
 import type { AppInfo, UpdateCheck } from '$src/types/app.js';
@@ -24,15 +25,21 @@ const interval = 2 * 60 * 60 * 1_000;
 
 const children = createRawSnippet(() => ({ render: () => '<span>shell child</span>' }));
 
-type ShellConfig = ReturnType<typeof createShellConfig>;
+type ShellConfig = ReturnType<typeof createShellConfig> & {
+  checkForUpdates: ConfigStore['checkForUpdates'];
+  getAppInfo: ConfigStore['getAppInfo'];
+  openProjectPage: ConfigStore['openProjectPage'];
+  reloadOpencode: ConfigStore['reloadOpencode'];
+};
 
 // The mock mirrors the real store: a resolved check publishes its result through `config.updateCheck`.
 function mount(outcomes: Array<UpdateCheck | Error> = [upToDate]) {
-  const config = createShellConfig() as ShellConfig & Record<string, unknown>;
+  const config = createShellConfig() as ShellConfig;
   let index = 0;
   const checkForUpdates = vi.fn(async () => {
     const outcome = outcomes[Math.min(index, outcomes.length - 1)];
     index += 1;
+    if (!outcome) throw new Error('Missing update-check outcome');
     if (outcome instanceof Error) throw outcome;
     (config as { updateCheck: UpdateCheck | null }).updateCheck = outcome;
     return outcome;
@@ -42,7 +49,11 @@ function mount(outcomes: Array<UpdateCheck | Error> = [upToDate]) {
   config.openProjectPage = vi.fn().mockResolvedValue(undefined);
   config.reloadOpencode = vi.fn().mockResolvedValue(undefined);
 
-  const view = render(AppShell, { children }, { wrapper: Harness, wrapperProps: { config } });
+  const view = render(
+    AppShell,
+    { children },
+    { wrapper: Harness, wrapperProps: { config: config as unknown as ConfigStore } },
+  );
   return { config, checkForUpdates, view };
 }
 
@@ -121,7 +132,7 @@ test('unmounting before launch clears the pending check so nothing fires afterwa
 
 test('in-flight check does not reschedule after unmount', async () => {
   let finish: (value: UpdateCheck) => void = () => {};
-  const config = createShellConfig() as ShellConfig & Record<string, unknown>;
+  const config = createShellConfig() as ShellConfig;
   const checkForUpdates = vi.fn(
     () =>
       new Promise<UpdateCheck>((resolve) => {
@@ -132,7 +143,11 @@ test('in-flight check does not reschedule after unmount', async () => {
   config.getAppInfo = vi.fn<() => Promise<AppInfo>>().mockResolvedValue({ version: '2.0.0', platform: 'macos' });
   config.openProjectPage = vi.fn().mockResolvedValue(undefined);
   config.reloadOpencode = vi.fn().mockResolvedValue(undefined);
-  const view = render(AppShell, { children }, { wrapper: Harness, wrapperProps: { config } });
+  const view = render(
+    AppShell,
+    { children },
+    { wrapper: Harness, wrapperProps: { config: config as unknown as ConfigStore } },
+  );
 
   await advance(5_000);
   expect(checkForUpdates).toHaveBeenCalledOnce();

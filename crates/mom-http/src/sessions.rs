@@ -26,7 +26,11 @@ struct Pairing {
 #[derive(Default)]
 struct State {
     closed: bool,
+    /// Bearer sessions: used by GUI WebView and CLI tooling.
     sessions: Vec<Session>,
+    /// Browser-only cookie sessions: issued only via the pairing flow in the
+    /// CLI `web` mode and authenticated via `x-mom-session: 1` + same-origin.
+    cookie_sessions: Vec<Session>,
     // Per-window verifier slot: a new bootstrap for the same label revokes the
     // previous session so repeated WebView reloads do not accumulate entries.
     window_verifiers: HashMap<String, [u8; 32]>,
@@ -72,12 +76,17 @@ impl Sessions {
         Some(code)
     }
 
+    /// Issue a Bearer session directly (GUI bootstrap, CLI doctor, tests).
     pub fn issue(&self) -> Option<String> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        issue(&mut state, Instant::now())
+        issue_bearer(&mut state, Instant::now())
     }
 
-    pub fn exchange(&self, code: &str) -> Option<String> {
+    /// Exchange a pairing code for a **cookie** session. The token is stored
+    /// in the cookie session pool and must be authenticated via
+    /// `authenticate_cookie`. The raw token value is set in an HttpOnly cookie
+    /// by the HTTP layer; it is never sent in the JSON body.
+    pub fn exchange_cookie(&self, code: &str) -> Option<String> {
         let now = Instant::now();
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         state
@@ -98,27 +107,17 @@ impl Sessions {
             return None;
         }
         state.pairing = None;
-        issue(&mut state, now)
+        issue_cookie(&mut state, now)
     }
 
-    pub fn authenticate(&self, token: &str) -> bool {
-        if token.len() != 64 {
-            return false;
-        }
-        let now = Instant::now();
-        let verifier = digest(token);
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.sessions.retain(|session| live(session, now));
-        if let Some(session) = state
-            .sessions
-            .iter_mut()
-            .find(|session| bool::from(verifier.ct_eq(&session.verifier)))
-        {
-            session.touched = now;
-            true
-        } else {
-            false
-        }
+    /// Authenticate a Bearer token (GUI / CLI tooling path).
+    pub fn authenticate_bearer(&self, token: &str) -> bool {
+        authenticate_in(&self.0, token, |state| &mut state.sessions)
+    }
+
+    /// Authenticate a cookie session token (browser path).
+    pub fn authenticate_cookie(&self, token: &str) -> bool {
+        authenticate_in(&self.0, token, |state| &mut state.cookie_sessions)
     }
 
     /// Issue a session tied to a named native window. If the same window label
@@ -133,15 +132,15 @@ impl Sessions {
                 .sessions
                 .retain(|s| !bool::from(prev.ct_eq(&s.verifier)));
         }
-        let token = issue(&mut state, now)?;
+        let token = issue_bearer(&mut state, now)?;
         state
             .window_verifiers
             .insert(label.to_owned(), digest(&token));
         Some(token)
     }
 
-    pub fn revoke(&self, token: &str) {
-        // Mirror the length guard in `authenticate` as defense in depth (R-025).
+    /// Revoke a Bearer session.
+    pub fn revoke_bearer(&self, token: &str) {
         if token.len() != 64 {
             return;
         }
@@ -150,10 +149,21 @@ impl Sessions {
         state
             .sessions
             .retain(|session| !bool::from(verifier.ct_eq(&session.verifier)));
-        // Also clear the window slot if it held this token.
         state
             .window_verifiers
             .retain(|_, v| !bool::from(verifier.ct_eq(v)));
+    }
+
+    /// Revoke a cookie session.
+    pub fn revoke_cookie(&self, token: &str) {
+        if token.len() != 64 {
+            return;
+        }
+        let verifier = digest(token);
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .cookie_sessions
+            .retain(|session| !bool::from(verifier.ct_eq(&session.verifier)));
     }
 
     pub fn close(&self) {
@@ -163,7 +173,7 @@ impl Sessions {
         };
     }
 
-    /// Number of live sessions. Exposed for integration-test assertions.
+    /// Number of live Bearer sessions. Exposed for integration-test assertions.
     #[cfg(any(test, feature = "native-safety-test"))]
     pub fn session_count(&self) -> usize {
         self.0
@@ -172,9 +182,42 @@ impl Sessions {
             .sessions
             .len()
     }
+
+    /// Number of live cookie sessions. Exposed for integration-test assertions.
+    #[cfg(any(test, feature = "native-safety-test"))]
+    pub fn cookie_session_count(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cookie_sessions
+            .len()
+    }
 }
 
-fn issue(state: &mut State, now: Instant) -> Option<String> {
+fn authenticate_in<F>(mutex: &Mutex<State>, token: &str, pool: F) -> bool
+where
+    F: FnOnce(&mut State) -> &mut Vec<Session>,
+{
+    if token.len() != 64 {
+        return false;
+    }
+    let now = Instant::now();
+    let verifier = digest(token);
+    let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+    let sessions = pool(&mut state);
+    sessions.retain(|session| live(session, now));
+    if let Some(session) = sessions
+        .iter_mut()
+        .find(|session| bool::from(verifier.ct_eq(&session.verifier)))
+    {
+        session.touched = now;
+        true
+    } else {
+        false
+    }
+}
+
+fn issue_bearer(state: &mut State, now: Instant) -> Option<String> {
     if state.closed {
         return None;
     }
@@ -184,6 +227,24 @@ fn issue(state: &mut State, now: Instant) -> Option<String> {
     }
     let token = secret::<32>();
     state.sessions.push(Session {
+        verifier: digest(&token),
+        created: now,
+        touched: now,
+    });
+    Some(token)
+}
+
+fn issue_cookie(state: &mut State, now: Instant) -> Option<String> {
+    if state.closed {
+        return None;
+    }
+    state.cookie_sessions.retain(|session| live(session, now));
+    // Cookie sessions share MAX_SESSIONS bound to avoid unbounded growth.
+    if state.cookie_sessions.len() >= MAX_SESSIONS {
+        return None;
+    }
+    let token = secret::<32>();
+    state.cookie_sessions.push(Session {
         verifier: digest(&token),
         created: now,
         touched: now,
@@ -201,19 +262,19 @@ mod tests {
         let code = sessions.new_pairing().unwrap();
         sessions.0.lock().unwrap().pairing.as_mut().unwrap().created =
             Instant::now() - PAIRING_LIFETIME;
-        assert!(sessions.exchange(&code).is_none());
+        assert!(sessions.exchange_cookie(&code).is_none());
         for _ in 0..20 {
             sessions.new_pairing();
-            assert!(sessions.exchange("wrong").is_none());
+            assert!(sessions.exchange_cookie("wrong").is_none());
         }
         let code = sessions.new_pairing().unwrap();
-        assert!(sessions.exchange(&code).is_none());
+        assert!(sessions.exchange_cookie(&code).is_none());
         let token = sessions.issue().unwrap();
         sessions.0.lock().unwrap().sessions[0].touched = Instant::now() - SESSION_IDLE;
-        assert!(!sessions.authenticate(&token));
+        assert!(!sessions.authenticate_bearer(&token));
         let token = sessions.issue().unwrap();
         sessions.0.lock().unwrap().sessions[0].created = Instant::now() - SESSION_LIFETIME;
-        assert!(!sessions.authenticate(&token));
+        assert!(!sessions.authenticate_bearer(&token));
     }
 
     #[test]
@@ -221,16 +282,16 @@ mod tests {
         let sessions = Sessions::default();
         let code = sessions.new_pairing().unwrap();
         assert_eq!(code.len(), 32);
-        let token = sessions.exchange(&code).unwrap();
-        assert!(sessions.exchange(&code).is_none());
-        assert!(sessions.authenticate(&token));
-        sessions.revoke(&token);
-        assert!(!sessions.authenticate(&token));
+        let token = sessions.exchange_cookie(&code).unwrap();
+        assert!(sessions.exchange_cookie(&code).is_none());
+        assert!(sessions.authenticate_cookie(&token));
+        sessions.revoke_cookie(&token);
+        assert!(!sessions.authenticate_cookie(&token));
         let code = sessions.new_pairing().unwrap();
         for _ in 0..5 {
-            assert!(sessions.exchange("incorrect").is_none());
+            assert!(sessions.exchange_cookie("incorrect").is_none());
         }
-        assert!(sessions.exchange(&code).is_none());
+        assert!(sessions.exchange_cookie(&code).is_none());
         for _ in 0..MAX_SESSIONS {
             assert!(sessions.issue().is_some());
         }
@@ -246,13 +307,13 @@ mod tests {
         let sessions = Sessions::default();
         let token = sessions.issue().unwrap();
         // These must not panic and must not revoke the real token.
-        sessions.revoke("");
-        sessions.revoke("tooshort");
-        sessions.revoke(&"x".repeat(63));
-        assert!(sessions.authenticate(&token), "real session must survive");
+        sessions.revoke_bearer("");
+        sessions.revoke_bearer("tooshort");
+        sessions.revoke_bearer(&"x".repeat(63));
+        assert!(sessions.authenticate_bearer(&token), "real session must survive");
         // Correct length still revokes.
-        sessions.revoke(&token);
-        assert!(!sessions.authenticate(&token));
+        sessions.revoke_bearer(&token);
+        assert!(!sessions.authenticate_bearer(&token));
     }
 
     // R-009: repeated bootstrap for the same window label supersedes the previous
@@ -266,10 +327,10 @@ mod tests {
 
         // Second bootstrap supersedes the first.
         assert!(
-            !sessions.authenticate(&t1),
+            !sessions.authenticate_bearer(&t1),
             "superseded token must be invalid"
         );
-        assert!(sessions.authenticate(&t2), "new token must be valid");
+        assert!(sessions.authenticate_bearer(&t2), "new token must be valid");
 
         // The table holds only one session for this label (not two).
         assert_eq!(
@@ -291,9 +352,9 @@ mod tests {
         // Reload main — only main's old session is superseded.
         let main2 = sessions.issue_for_window("main").unwrap();
 
-        assert!(!sessions.authenticate(&main1), "main old token superseded");
-        assert!(sessions.authenticate(&tray1), "tray session untouched");
-        assert!(sessions.authenticate(&main2), "main new token valid");
+        assert!(!sessions.authenticate_bearer(&main1), "main old token superseded");
+        assert!(sessions.authenticate_bearer(&tray1), "tray session untouched");
+        assert!(sessions.authenticate_bearer(&main2), "main new token valid");
         assert_eq!(
             sessions.0.lock().unwrap().sessions.len(),
             2,
@@ -327,10 +388,61 @@ mod tests {
     fn window_slot_cleared_by_revoke_allows_clean_reissue() {
         let sessions = Sessions::default();
         let token = sessions.issue_for_window("island").unwrap();
-        sessions.revoke(&token);
-        assert!(!sessions.authenticate(&token));
+        sessions.revoke_bearer(&token);
+        assert!(!sessions.authenticate_bearer(&token));
         // No stale slot: next bootstrap succeeds and returns a fresh token.
         let token2 = sessions.issue_for_window("island").unwrap();
-        assert!(sessions.authenticate(&token2));
+        assert!(sessions.authenticate_bearer(&token2));
+    }
+
+    // Cookie sessions are stored separately from Bearer sessions.
+    #[test]
+    fn cookie_and_bearer_sessions_are_independent() {
+        let sessions = Sessions::default();
+
+        // A cookie token must not authenticate as Bearer and vice versa.
+        let code = sessions.new_pairing().unwrap();
+        let cookie_token = sessions.exchange_cookie(&code).unwrap();
+        assert!(sessions.authenticate_cookie(&cookie_token));
+        assert!(!sessions.authenticate_bearer(&cookie_token));
+
+        let bearer_token = sessions.issue().unwrap();
+        assert!(sessions.authenticate_bearer(&bearer_token));
+        assert!(!sessions.authenticate_cookie(&bearer_token));
+
+        // Revoking cookie does not touch Bearer, and vice versa.
+        sessions.revoke_cookie(&cookie_token);
+        assert!(!sessions.authenticate_cookie(&cookie_token));
+        assert!(sessions.authenticate_bearer(&bearer_token));
+
+        sessions.revoke_bearer(&bearer_token);
+        assert!(!sessions.authenticate_bearer(&bearer_token));
+    }
+
+    // Cookie pool expiry follows the same rules as Bearer.
+    #[test]
+    fn cookie_session_expires_on_idle_and_lifetime() {
+        let sessions = Sessions::default();
+        let code = sessions.new_pairing().unwrap();
+        let token = sessions.exchange_cookie(&code).unwrap();
+        sessions.0.lock().unwrap().cookie_sessions[0].touched = Instant::now() - SESSION_IDLE;
+        assert!(!sessions.authenticate_cookie(&token));
+
+        let code = sessions.new_pairing().unwrap();
+        let token = sessions.exchange_cookie(&code).unwrap();
+        sessions.0.lock().unwrap().cookie_sessions[0].created = Instant::now() - SESSION_LIFETIME;
+        assert!(!sessions.authenticate_cookie(&token));
+    }
+
+    // close() must wipe cookie sessions along with Bearer sessions.
+    #[test]
+    fn close_invalidates_cookie_sessions() {
+        let sessions = Sessions::default();
+        let code = sessions.new_pairing().unwrap();
+        let token = sessions.exchange_cookie(&code).unwrap();
+        assert!(sessions.authenticate_cookie(&token));
+        sessions.close();
+        assert!(!sessions.authenticate_cookie(&token));
+        assert!(sessions.new_pairing().is_none());
     }
 }

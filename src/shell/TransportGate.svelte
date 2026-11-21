@@ -17,6 +17,7 @@ let capabilities = $state<BrowserCapabilities | null>(null);
 let store = $state.raw<ConfigStore | null>(null);
 let loading = $state(true);
 let error = $state(false);
+let sessionExpired = $state(false);
 let disposed = false;
 let request = 0;
 let logoutError = $state(false);
@@ -73,6 +74,7 @@ async function ready() {
   const seq = ++request;
   loading = true;
   error = false;
+  sessionExpired = false;
   try {
     const result = await bootstrap.ready();
     if (!disposed && seq === request) authenticated(result);
@@ -99,6 +101,9 @@ onMount(() => {
     loading = false;
     error = false;
     logoutError = false;
+    // A 401 mid-session means the existing session expired, not an initial auth failure.
+    // Show the session-expired banner only in browser mode where the user was already active.
+    sessionExpired = bootstrap.mode === 'browser';
   });
   void ready();
   return () => {
@@ -114,7 +119,12 @@ onMount(() => {
     {i18n.t('common.loading')}
   </div>
 {:else if capabilities && store}
-  <ReadyConsole {store} {capabilities} {logoutError} onLogout={bootstrap.mode === 'browser' ? logout : undefined}
+  <ReadyConsole
+    {store}
+    {capabilities}
+    {logoutError}
+    isNative={bootstrap.mode === 'native'}
+    onLogout={bootstrap.mode === 'browser' ? logout : undefined}
     >{@render children()}</ReadyConsole
   >
 {:else if bootstrap.mode === 'native'}
@@ -127,5 +137,5 @@ onMount(() => {
     </section>
   </main>
 {:else}
-  <PairingPanel {error} onPair={pair} onRetry={ready} />
+  <PairingPanel {error} {sessionExpired} onPair={pair} onRetry={ready} />
 {/if}

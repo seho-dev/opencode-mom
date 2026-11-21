@@ -11,6 +11,7 @@ export const en = {
   'transport.pairingWorking': 'Pairing…',
   'transport.pairingFailed': 'Pairing is unavailable or the code was rejected.',
   'transport.nativeConnectionFailed': 'Could not connect to the MOM local service.',
+  'transport.sessionExpired': 'Your browser session has expired. Enter a new pairing code to continue.',
   'transport.logout': 'Sign out browser',
   'transport.logoutWorking': 'Signing out…',
   'transport.logoutUnconfirmed':

@@ -36,7 +36,7 @@ impl Listener {
             paths.clone(),
             gui_origin,
             work,
-            crate::server::OwnerHooks::portable(paths.clone()),
+            crate::server::OwnerHooks::for_browser(paths.clone()),
         )
         .await
     }

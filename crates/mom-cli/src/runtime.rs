@@ -30,7 +30,7 @@ impl Runtime {
             logging: Some(logging.clone()),
             proxy: Some(proxy.clone()),
             http: http.clone(),
-            ..mom_http::server::OwnerHooks::portable(paths.clone())
+            ..mom_http::server::OwnerHooks::for_browser(paths.clone())
         };
         let listener = match Listener::bind_with_hooks(
             port,

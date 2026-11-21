@@ -1,6 +1,6 @@
 <script lang="ts">
 import { ExternalLink, Power, RefreshCw, Settings } from '@lucide/svelte';
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { onMount } from 'svelte';
 import { Button } from '$src/components/button/index.js';
@@ -168,7 +168,7 @@ async function dismiss(event: KeyboardEvent) {
   event.preventDefault();
 
   try {
-    await invoke('hide_tray_window');
+    await config.hideTrayWindow();
     hidden();
   } catch (cause) {
     actionError = { cause };
@@ -256,7 +256,7 @@ onMount(() => {
         size="sm"
         class="h-7 gap-1.5 rounded-lg px-2.5 shadow-[var(--focus-glow)]"
         disabled={!desktop || busy}
-        onclick={() => runAction('open', () => invoke('open_main_window', { section: null }))}
+        onclick={() => runAction('open', () => config.openMainWindow(null))}
         title={i18n.t('tray.openTitle')}
       >
         <ExternalLink size={14} aria-hidden="true" /><span>{i18n.t('tray.open')}</span>
@@ -303,7 +303,7 @@ onMount(() => {
             size="sm"
             class="rounded-lg"
             disabled={!desktop || busy}
-            onclick={() => runAction('open', () => invoke('open_main_window', { section: null }))}
+            onclick={() => runAction('open', () => config.openMainWindow(null))}
             >{i18n.t('tray.manageGroups')}</Button
           >
         </div>
@@ -389,7 +389,7 @@ onMount(() => {
       size="sm"
       class="gap-1.5 rounded px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
       disabled={!desktop || busy}
-      onclick={() => runAction('settings', () => invoke('open_main_window', { section: 'settings' }))}
+      onclick={() => runAction('settings', () => config.openMainWindow('settings'))}
       ><Settings size={14} aria-hidden="true" /><span>{i18n.t('nav.settings')}</span></Button
     >
     <Button
@@ -397,7 +397,7 @@ onMount(() => {
       size="sm"
       class="gap-1.5 rounded px-2 text-[var(--status-error)] hover:bg-[var(--status-error)]/10 hover:text-[var(--status-error)]"
       disabled={!desktop || busy}
-      onclick={() => runAction('quit', () => invoke('quit_app'))}
+      onclick={() => runAction('quit', () => config.quitApp())}
       ><Power size={14} aria-hidden="true" /><span>{i18n.t('tray.quit')}</span></Button
     >
   </footer>

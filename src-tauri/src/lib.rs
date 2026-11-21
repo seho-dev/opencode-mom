@@ -101,7 +101,7 @@ pub fn run() {
                             }
                         }
                     })),
-                    allow_browser_pairing: false,
+                    auth_mode: mom_http::server::AuthMode::Native,
                 },
             ))?;
             app.manage(tokio::sync::Mutex::new(management));

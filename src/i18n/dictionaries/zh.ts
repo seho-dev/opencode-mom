@@ -12,6 +12,7 @@ export const zh: Record<MessageKey, string> = {
   'transport.pairingWorking': '正在配对…',
   'transport.pairingFailed': '配对不可用，或配对码已被拒绝。',
   'transport.nativeConnectionFailed': '无法连接到 MOM 本地服务。',
+  'transport.sessionExpired': '浏览器会话已过期，请输入新的配对码以继续。',
   'transport.logout': '退出浏览器会话',
   'transport.logoutWorking': '正在退出…',
   'transport.logoutUnconfirmed': '无法确认退出结果，服务器会话可能仍然有效。请重试退出。',

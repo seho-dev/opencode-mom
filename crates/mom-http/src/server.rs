@@ -37,7 +37,27 @@ pub type TargetSetter = Arc<
         + Sync,
 >;
 
+/// Which authentication mode a listener accepts.
+///
+/// `Native` is the fail-closed default: Bearer tokens only, browser cookie
+/// pairing is blocked regardless of which runtime hooks are present.
+/// `Browser` enables the cookie pairing flow used by the CLI `web` mode.
+///
+/// This is a pure auth policy; it has no relation to `desktop_operation` or
+/// any other runtime hook.
 #[derive(Default)]
+pub enum AuthMode {
+    #[default]
+    Native,
+    Browser,
+}
+
+impl AuthMode {
+    fn allows_pairing(&self) -> bool {
+        matches!(self, AuthMode::Browser)
+    }
+}
+
 pub struct OwnerHooks {
     pub proxy: Option<Arc<mom_core::mcp_proxy::ProxyService>>,
     pub http: Option<Arc<mom_core::http_server::HttpServer>>,
@@ -46,7 +66,24 @@ pub struct OwnerHooks {
     pub preferences_saver: Option<PreferencesSaver>,
     pub desktop_operation: Option<DesktopOperation>,
     pub group_switched: Option<Arc<dyn Fn() + Send + Sync>>,
-    pub allow_browser_pairing: bool,
+    /// Auth policy for this listener. Defaults to `AuthMode::Native`
+    /// (fail-closed: Bearer only, no browser cookie pairing).
+    pub auth_mode: AuthMode,
+}
+
+impl Default for OwnerHooks {
+    fn default() -> Self {
+        Self {
+            proxy: None,
+            http: None,
+            logging: None,
+            target_setter: None,
+            preferences_saver: None,
+            desktop_operation: None,
+            group_switched: None,
+            auth_mode: AuthMode::Native,
+        }
+    }
 }
 
 pub type PreferencesSaver = Arc<
@@ -68,14 +105,32 @@ pub type DesktopOperation = Arc<
 >;
 
 impl OwnerHooks {
-    pub fn portable(paths: mom_core::paths::ConfigPaths) -> Self {
+    /// CLI `web` mode: cookie pairing enabled, standard portable hooks.
+    pub fn for_browser(paths: mom_core::paths::ConfigPaths) -> Self {
+        Self {
+            auth_mode: AuthMode::Browser,
+            ..Self::portable_hooks(paths)
+        }
+    }
+
+    /// Native/GUI mode: Bearer only, no browser pairing. Pass hooks via struct
+    /// update syntax on top of `OwnerHooks::default()`.
+    pub fn for_native() -> Self {
+        Self {
+            auth_mode: AuthMode::Native,
+            ..Default::default()
+        }
+    }
+
+    // Internal shared hook wiring used by for_browser.
+    fn portable_hooks(paths: mom_core::paths::ConfigPaths) -> Self {
         Self {
             logging: None,
             proxy: None,
             http: None,
             desktop_operation: None,
             group_switched: None,
-            allow_browser_pairing: true,
+            auth_mode: AuthMode::Native, // caller overrides
             target_setter: Some(Arc::new(|url, password| {
                 mom_core::opencode::target::set_target(url, password, || Ok(()), |()| (), |()| ())
             })),
@@ -87,6 +142,7 @@ impl OwnerHooks {
             })),
         }
     }
+
 }
 
 pub struct Management {
@@ -221,34 +277,99 @@ fn bearer(request: &Request) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
+/// Extract the cookie session token for the cookie-authenticated browser path.
+/// Cookie requests require the custom header and same-origin browser metadata.
+fn cookie_auth(owner: &Management, request: &Request) -> bool {
+    let headers = request.headers();
+    if headers.get_all("x-mom-session").iter().count() != 1
+        || headers
+            .get("x-mom-session")
+            .and_then(|v| v.to_str().ok())
+            != Some("1")
+    {
+        return false;
+    }
+    // Same-origin GET fetches normally omit Origin.
+    let same_origin_read = matches!(*request.method(), Method::GET | Method::HEAD)
+        && !headers.contains_key(header::ORIGIN)
+        && headers.get_all("sec-fetch-site").iter().count() == 1
+        && headers.get("sec-fetch-site").is_some_and(|value| value == "same-origin");
+    if !same_origin_read && !owner.boundary.same_origin(headers) {
+        return false;
+    }
+    let Some(token) = extract_session_cookie(owner.boundary.cookie_name(), headers) else {
+        return false;
+    };
+    owner.sessions.authenticate_cookie(token)
+}
+
+/// Parse the instance-specific session cookie value from the `Cookie` header.
+fn extract_session_cookie<'h>(name: &str, headers: &'h axum::http::HeaderMap) -> Option<&'h str> {
+    // Reject duplicate Cookie headers (defense against header injection).
+    if headers.get_all(header::COOKIE).iter().count() != 1 {
+        return None;
+    }
+    let cookie_hdr = headers.get(header::COOKIE)?.to_str().ok()?;
+    for pair in cookie_hdr.split(';') {
+        let pair = pair.trim();
+        if let Some(rest) = pair.strip_prefix(name) {
+            if let Some(value) = rest.strip_prefix('=') {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// POST routes that are reads, not mutations. Centralized so the boundary
+/// middleware and any future caller share one classification and mutations
+/// never accidentally inherit read semantics (or vice versa).
+const READ_STYLE_POST_ROUTES: &[&str] = &[
+    "/api/v1/pairing",
+    "/api/v1/models/editor",
+    "/api/v1/models/section",
+    "/api/v1/plugins/removal-preview",
+    "/api/v1/logging/query",
+    "/api/v1/opencode/usage/snapshot",
+    "/api/v1/proxy/servers/import",
+    "/api/v1/notifications/settings",
+    "/api/v1/notifications/permission",
+    "/api/v1/island/state",
+    "/api/v1/island/refresh",
+    "/api/v1/island/messages",
+];
+
+/// Classify a request as a mutation for outcome-reporting purposes. Mutations
+/// are non-read HTTP methods under `/api/v1/` that are not in the read-style
+/// POST allowlist and not a `*/section` sub-resource read.
+fn is_mutation(path: &str, method: &Method) -> bool {
+    if !path.starts_with("/api/v1/") {
+        return false;
+    }
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return false;
+    }
+    if READ_STYLE_POST_ROUTES.contains(&path) {
+        return false;
+    }
+    if path.ends_with("/section") {
+        return false;
+    }
+    true
+}
+
 async fn boundary(State(owner): State<Arc<Management>>, request: Request, next: Next) -> Response {
-    let mutation = request.uri().path().starts_with("/api/v1/")
-        && !matches!(
-            *request.method(),
-            Method::GET | Method::HEAD | Method::OPTIONS
-        )
-        && !matches!(
-            request.uri().path(),
-            "/api/v1/pairing"
-                | "/api/v1/models/editor"
-                | "/api/v1/models/section"
-                | "/api/v1/plugins/removal-preview"
-                | "/api/v1/logging/query"
-                | "/api/v1/opencode/usage/snapshot"
-                | "/api/v1/proxy/servers/import"
-                | "/api/v1/notifications/settings"
-                | "/api/v1/notifications/permission"
-                | "/api/v1/island/state"
-                | "/api/v1/island/refresh"
-                | "/api/v1/island/messages"
-        )
-        && !request.uri().path().ends_with("/section");
+    let mutation = is_mutation(request.uri().path(), request.method());
     let origin = request.headers().get(header::ORIGIN).cloned();
+    // CORS is emitted only when the Origin matches and the response does NOT
+    // set a cookie. Cookie responses must never carry Access-Control-Allow-Origin
+    // so a cross-origin page cannot use credentials:'include' to touch the cookie.
     let cors = owner.boundary.valid_host(request.headers())
         && owner.boundary.valid_origin(request.headers(), true);
     let mut response = authorize(&owner, request, next, mutation).await;
     let headers = response.headers_mut();
-    if cors {
+    let sets_cookie = headers.contains_key(header::SET_COOKIE);
+    if cors && !sets_cookie {
         if let Some(origin) = origin {
             headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
             headers.insert(header::VARY, HeaderValue::from_static("Origin"));
@@ -352,7 +473,7 @@ async fn authorize(owner: &Management, request: Request, next: Next, mutation: b
     }
     let pairing = request.uri().path() == "/api/v1/pairing";
     if pairing {
-        if !owner.hooks.allow_browser_pairing || owner.hooks.desktop_operation.is_some() {
+        if !owner.hooks.auth_mode.allows_pairing() {
             return failure(
                 StatusCode::FORBIDDEN,
                 "forbidden",
@@ -379,7 +500,9 @@ async fn authorize(owner: &Management, request: Request, next: Next, mutation: b
                 "Pairing requires the served origin",
             );
         }
-    } else if !bearer(&request).is_some_and(|token| owner.sessions.authenticate(token)) {
+    } else if !bearer(&request).is_some_and(|token| owner.sessions.authenticate_bearer(token))
+        && !cookie_auth(&owner, &request)
+    {
         return boundary_failure(
             StatusCode::UNAUTHORIZED,
             "unauthenticated",
@@ -429,8 +552,17 @@ async fn pair(
             "Invalid pairing request",
         );
     };
-    match owner.sessions.exchange(&body.code) {
-        Some(token) => Json(json!({"ok":true,"data":{"token":token}})).into_response(),
+    // Exchange the pairing code for a cookie session. The browser never receives
+    // the raw token; it is stored in an HttpOnly cookie so JS cannot read it.
+    match owner.sessions.exchange_cookie(&body.code) {
+        Some(token) => {
+            let cookie = owner.boundary.session_cookie(&token);
+            let mut response = Json(json!({"ok":true,"data":{}})).into_response();
+            if let Ok(value) = HeaderValue::from_str(&cookie) {
+                response.headers_mut().insert(header::SET_COOKIE, value);
+            }
+            response
+        }
         None => failure(
             StatusCode::UNAUTHORIZED,
             "unauthenticated",
@@ -440,10 +572,26 @@ async fn pair(
 }
 
 async fn logout(State(owner): State<Arc<Management>>, request: Request) -> Response {
+    // Bearer logout (CLI tooling / GUI).
     if let Some(token) = bearer(&request) {
-        owner.sessions.revoke(token);
+        owner.sessions.revoke_bearer(token);
     }
-    Json(json!({"ok":true,"data":null})).into_response()
+    // Cookie logout: revoke the session and expire the cookie.
+    if let Some(token) = extract_session_cookie(owner.boundary.cookie_name(), request.headers()) {
+        owner.sessions.revoke_cookie(token);
+    }
+    let mut response = Json(json!({"ok":true,"data":null})).into_response();
+    // Always send an expired cookie so the browser clears it on logout,
+    // regardless of whether a valid cookie session existed.
+    if cookie_auth(&owner, &request)
+        || extract_session_cookie(owner.boundary.cookie_name(), request.headers()).is_some()
+    {
+        let expired = owner.boundary.expired_session_cookie();
+        if let Ok(value) = HeaderValue::from_str(&expired) {
+            response.headers_mut().insert(header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 async fn capabilities(State(owner): State<Arc<Management>>) -> Json<serde_json::Value> {
@@ -539,7 +687,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let paths = mom_core::paths::ConfigPaths::for_home(home.path());
         let config_file = paths.config_file();
-        let hooks = OwnerHooks::portable(paths.clone());
+        let hooks = OwnerHooks::for_browser(paths.clone());
         let owner = Management::with_hooks(
             port,
             None,
@@ -594,7 +742,7 @@ mod tests {
                 .status(),
             403
         );
-        let response = client
+        let pair_response = client
             .post(format!("{origin}/api/v1/pairing"))
             .header("x-mom-pairing", "1")
             .header("origin", &origin)
@@ -602,22 +750,36 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.headers()["cache-control"], "no-store");
-        let body: serde_json::Value = response.json().await.unwrap();
-        let token = body["data"]["token"].as_str().unwrap();
-        let groups = client
-            .get(format!("{origin}/api/v1/groups"))
-            .bearer_auth(token)
+        assert_eq!(pair_response.status(), 200);
+        assert_eq!(pair_response.headers()["cache-control"], "no-store");
+        // Pairing now issues a cookie; token in JSON body must be null.
+        let cookie_hdr = pair_response.headers()["set-cookie"].to_str().unwrap().to_owned();
+        assert!(cookie_hdr.contains("HttpOnly"), "cookie must be HttpOnly");
+        assert!(cookie_hdr.contains("SameSite=Strict"), "cookie must be SameSite=Strict");
+        let pair_body: serde_json::Value = pair_response.json().await.unwrap();
+        assert_eq!(pair_body["data"], serde_json::Value::Object(Default::default()), "pairing data must be empty object");
+        // Extract `name=value` from the Set-Cookie header.
+        let cookie_pair = cookie_hdr.split(';').next().unwrap().trim().to_owned();
+        let cookie_name = cookie_pair.split('=').next().unwrap();
+        assert!(cookie_name.starts_with("mom-session-"), "cookie name must be port-scoped");
+
+        // Helper: authenticated cookie request builder.
+        let cookie_get = |url: &str| {
+            client
+                .get(url.to_owned())
+                .header("cookie", cookie_pair.clone())
+                .header("x-mom-session", "1")
+                .header("origin", origin.clone())
+        };
+
+        let groups = cookie_get(&format!("{origin}/api/v1/groups"))
             .send()
             .await
             .unwrap();
         assert_eq!(groups.status(), 200);
         let groups_body: serde_json::Value = groups.json().await.unwrap();
         assert_eq!(groups_body["data"], json!([]));
-        let current: serde_json::Value = client
-            .get(format!("{origin}/api/v1/groups/current"))
-            .bearer_auth(token)
+        let current: serde_json::Value = cookie_get(&format!("{origin}/api/v1/groups/current"))
             .send()
             .await
             .unwrap()
@@ -631,9 +793,7 @@ mod tests {
         );
         std::fs::create_dir_all(config_file.parent().unwrap()).unwrap();
         std::fs::write(&config_file, "not-json-secret-canary").unwrap();
-        let invalid = client
-            .get(format!("{origin}/api/v1/groups"))
-            .bearer_auth(token)
+        let invalid = cookie_get(&format!("{origin}/api/v1/groups"))
             .send()
             .await
             .unwrap();
@@ -643,20 +803,13 @@ mod tests {
             std::fs::read_to_string(&config_file).unwrap(),
             "not-json-secret-canary"
         );
+        assert_eq!(cookie_get(&url).send().await.unwrap().status(), 200);
+        // Wrong origin must be rejected even with a valid cookie.
         assert_eq!(
             client
                 .get(&url)
-                .bearer_auth(token)
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert_eq!(
-            client
-                .get(&url)
-                .bearer_auth(token)
+                .header("cookie", cookie_pair.clone())
+                .header("x-mom-session", "1")
                 .header("origin", "https://evil.example")
                 .send()
                 .await
@@ -664,10 +817,12 @@ mod tests {
                 .status(),
             403
         );
+        // Wrong host must be rejected.
         assert_eq!(
             client
                 .get(&url)
-                .bearer_auth(token)
+                .header("cookie", cookie_pair.clone())
+                .header("x-mom-session", "1")
                 .header("host", "evil.example")
                 .send()
                 .await
@@ -675,6 +830,7 @@ mod tests {
                 .status(),
             400
         );
+        // Pairing code is single-use; re-using it must return 401.
         assert_eq!(
             client
                 .post(format!("{origin}/api/v1/pairing"))
@@ -687,27 +843,22 @@ mod tests {
                 .status(),
             401
         );
-        assert_eq!(
-            client
-                .post(format!("{origin}/api/v1/session"))
-                .bearer_auth(token)
-                .json(&json!({}))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert_eq!(
-            client
-                .get(&url)
-                .bearer_auth(token)
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            401
-        );
+        // Logout via cookie path: must return expired Set-Cookie.
+        let logout_resp = client
+            .post(format!("{origin}/api/v1/session"))
+            .header("cookie", cookie_pair.clone())
+            .header("x-mom-session", "1")
+            .header("origin", &origin)
+            .header("content-type", "application/json")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(logout_resp.status(), 200);
+        let logout_cookie = logout_resp.headers()["set-cookie"].to_str().unwrap();
+        assert!(logout_cookie.contains("Max-Age=0"), "logout must expire the cookie");
+        // After logout the cookie must no longer authenticate.
+        assert_eq!(cookie_get(&url).send().await.unwrap().status(), 401);
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
         owner.shutdown().await;

@@ -5,9 +5,15 @@ import { getI18n } from '$src/i18n/context.js';
 
 let {
   error = false,
+  sessionExpired = false,
   onPair,
   onRetry,
-}: { error?: boolean; onPair: (code: string) => Promise<void>; onRetry: () => Promise<void> } = $props();
+}: {
+  error?: boolean;
+  sessionExpired?: boolean;
+  onPair: (code: string) => Promise<void>;
+  onRetry: () => Promise<void>;
+} = $props();
 const i18n = getI18n();
 let code = $state('');
 let pending = $state(false);
@@ -32,6 +38,9 @@ async function submit() {
     <h1 id="pairing-title" class="mt-0 text-lg font-semibold">{i18n.t('transport.pairingTitle')}</h1>
     <p class="field-hint mt-2">{i18n.t('transport.pairingDescription')}</p>
     <p class="state-banner warning mt-4 text-xs leading-5">{i18n.t('transport.pairingLimits')}</p>
+    {#if sessionExpired}
+      <p class="state-banner error mt-4" role="alert">{i18n.t('transport.sessionExpired')}</p>
+    {/if}
     {#if error || pairError}
       <p class="state-banner error mt-4" role="alert">{i18n.t('transport.pairingFailed')}</p>
       <Button class="mt-3" variant="outline" size="sm" onclick={onRetry}>{i18n.t('configuration.retry')}</Button>

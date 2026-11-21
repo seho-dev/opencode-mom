@@ -51,41 +51,67 @@ function readNotificationSettings(value: unknown): NotificationSettings {
   };
 }
 
+// Paths where a non-GET method is a read, not a mutation.
+const READ_EXEMPT = new Set([
+  '/models/editor',
+  '/models/section',
+  '/plugins/removal-preview',
+  '/logging/query',
+  '/opencode/usage/snapshot',
+  '/proxy/servers/import',
+  '/notifications/settings',
+  '/notifications/permission',
+  '/island/state',
+  '/island/refresh',
+  '/island/messages',
+  '/pairing',
+]);
+const isMutation = (method: string, path: string): boolean =>
+  method !== 'GET' && !READ_EXEMPT.has(path) && !path.endsWith('/section');
+
+function parseCapabilities(raw: unknown): BrowserCapabilities {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    !Object.values(raw).every((value) => typeof value === 'boolean')
+  ) {
+    throw { code: 'service_unavailable', message: 'Invalid management capabilities.' };
+  }
+  return raw as BrowserCapabilities;
+}
+
+// Strict loopback endpoint: http://127.0.0.1:<numeric-port>
+const LOOPBACK_ENDPOINT = /^http:\/\/127\.0\.0\.1:\d+$/;
+
 export function createTransportBootstrap() {
   const mode = isTauri() ? 'native' : 'browser';
   let endpoint = mode === 'browser' ? window.location.origin : '';
   let token = '';
+  // Generation increments on each successful ready()/pair() so concurrent in-flight
+  // requests from an old session cannot clear the token of a newer one (applies in both
+  // bearer and cookie mode; replaces the token-equality guard for cookie sessions).
+  let sessionGeneration = 0;
   const subscribers = new Set<() => void>();
   const request = async <T>(path: string, method = 'GET', body?: unknown): Promise<T> => {
     const requestToken = token;
-    const mutation =
-      method !== 'GET' &&
-      ![
-        '/models/editor',
-        '/models/section',
-        '/plugins/removal-preview',
-        '/logging/query',
-        '/opencode/usage/snapshot',
-        '/proxy/servers/import',
-        '/notifications/settings',
-        '/notifications/permission',
-        '/island/state',
-        '/island/refresh',
-        '/island/messages',
-        '/pairing',
-      ].includes(path) &&
-      !path.endsWith('/section');
+    const requestGeneration = sessionGeneration;
+    const mutation = isMutation(method, path);
     let response: Response;
     try {
       response = await fetch(`${endpoint}/api/v1${path}`, {
         method,
-        credentials: 'omit',
+        // Browser mode uses cookie-based sessions; native mode omits credentials (Bearer only).
+        credentials: mode === 'browser' ? 'same-origin' : 'omit',
         cache: 'no-store',
         redirect: 'error',
         headers: {
           ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}),
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(path === '/pairing' ? { 'x-mom-pairing': '1' } : {}),
+          // All browser API requests carry this header so the server can distinguish
+          // cookie-authenticated management sessions from unauthenticated browser requests.
+          ...(mode === 'browser' ? { 'x-mom-session': '1' } : {}),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -96,9 +122,16 @@ export function createTransportBootstrap() {
         ...(mutation ? { outcome: { disposition: 'unknown' } } : {}),
       };
     }
-    if (response.status === 401 && requestToken && token === requestToken) {
-      token = '';
-      for (const subscriber of subscribers) subscriber();
+    // Fire subscribers only when the request's session generation still matches the current one.
+    // This guards against stale concurrent requests (bearer or cookie mode) clearing a
+    // freshly re-paired session. Generation 0 means no session was ever established, so an
+    // initial unauthenticated ready() does not trigger the session-expired callback.
+    if (response.status === 401) {
+      if (requestGeneration > 0 && requestGeneration === sessionGeneration) {
+        token = '';
+        sessionGeneration = 0;
+        for (const subscriber of subscribers) subscriber();
+      }
     }
     let envelope: {
       ok?: boolean;
@@ -286,51 +319,52 @@ export function createTransportBootstrap() {
     async ready(): Promise<BrowserCapabilities> {
       if (mode === 'native') {
         const bootstrap = await invoke<{ endpoint: string; token: string }>('management_bootstrap');
-        if (bootstrap.endpoint !== 'http://127.0.0.1:18766' || typeof bootstrap.token !== 'string')
+        if (
+          typeof bootstrap.endpoint !== 'string' ||
+          !LOOPBACK_ENDPOINT.test(bootstrap.endpoint) ||
+          typeof bootstrap.token !== 'string'
+        )
           throw new Error('Invalid management bootstrap');
         endpoint = bootstrap.endpoint;
         token = bootstrap.token;
       }
-      const capabilities = await request<unknown>('/capabilities');
-      if (
-        !capabilities ||
-        typeof capabilities !== 'object' ||
-        Array.isArray(capabilities) ||
-        !Object.values(capabilities).every((value) => typeof value === 'boolean')
-      ) {
+      try {
+        const caps = parseCapabilities(await request<unknown>('/capabilities'));
+        sessionGeneration += 1;
+        return caps;
+      } catch (cause) {
         token = '';
-        throw { code: 'service_unavailable', message: 'Invalid management capabilities.' };
+        throw cause;
       }
-      return capabilities as BrowserCapabilities;
     },
     async pair(code: string): Promise<BrowserCapabilities> {
-      const session = await request<{ token: string }>('/pairing', 'POST', { code });
-      if (typeof session?.token !== 'string' || !session.token) {
-        throw { code: 'unauthenticated', message: 'Pairing response unavailable.' };
-      }
-      token = session.token;
-      const capabilities = await request<unknown>('/capabilities');
-      if (
-        !capabilities ||
-        typeof capabilities !== 'object' ||
-        Array.isArray(capabilities) ||
-        !Object.values(capabilities).every((value) => typeof value === 'boolean')
-      ) {
+      // Browser mode authenticates via Set-Cookie; no bearer token is returned.
+      await request<Record<string, never>>('/pairing', 'POST', { code });
+      try {
+        const caps = parseCapabilities(await request<unknown>('/capabilities'));
+        sessionGeneration += 1;
+        return caps;
+      } catch (cause) {
         token = '';
-        throw { code: 'service_unavailable', message: 'Invalid management capabilities.' };
+        throw cause;
       }
-      return capabilities as BrowserCapabilities;
     },
     async logout(): Promise<void> {
-      const session = token;
-      if (!session) return;
+      const requestToken = token;
+      const requestGeneration = sessionGeneration;
+      // Cookie mode: always POST to clear the server-side cookie even when local bearer is ''.
+      // Bearer mode: no-op when there is no session token to revoke.
+      if (mode === 'native' && !requestToken) return;
       try {
         await request('/session', 'POST', {});
       } catch (cause) {
         if (!(cause && typeof cause === 'object' && 'code' in cause && cause.code === 'unauthenticated')) throw cause;
       }
-      if (token === session) {
+      // Only clear the local session if no newer pair()/ready() superseded us while the
+      // /session POST was in flight (guards against a late logout clearing a re-paired session).
+      if (requestGeneration > 0 && requestGeneration === sessionGeneration) {
         token = '';
+        sessionGeneration = 0;
         for (const subscriber of subscribers) subscriber();
       }
     },

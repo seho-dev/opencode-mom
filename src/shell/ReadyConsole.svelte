@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { onMount, type Snippet, untrack } from 'svelte';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import { getConfig, setCapabilities, setConfig } from '$src/config/context.js';
+import { getConfig, setCapabilities, setConfig, setHostMode } from '$src/config/context.js';
 import type { ConfigStore } from '$src/config/store.svelte.js';
 import type { BrowserCapabilities } from '$src/config/transport.js';
 import { setI18n } from '$src/i18n/context.js';
@@ -18,14 +18,17 @@ let {
   capabilities,
   onLogout,
   logoutError = false,
+  isNative = false,
 }: {
   children: Snippet;
   store: ConfigStore;
   capabilities: BrowserCapabilities;
   onLogout?: () => Promise<void>;
   logoutError?: boolean;
+  isNative?: boolean;
 } = $props();
 setCapabilities(() => capabilities);
+setHostMode(isNative);
 const isTray = $derived(page.url.pathname === '/tray');
 const isIsland = $derived(page.url.pathname === '/island');
 

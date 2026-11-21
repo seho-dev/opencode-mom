@@ -1,16 +1,15 @@
 <script lang="ts">
-import { isTauri } from '@tauri-apps/api/core';
 import { onMount, tick, untrack } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { Switch } from '$src/components/switch/index.js';
-import { getCapabilities, getConfig } from '$src/config/context.js';
+import { getCapabilities, getConfig, getHostCapabilities } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
 import type { NotificationSettings } from '$src/types/notifications.js';
 
 let { active = true }: { active?: boolean } = $props();
 const config = getConfig();
 const capabilities = getCapabilities();
-const native = isTauri();
+const native = getHostCapabilities().canOpenNotificationSettings;
 const i18n = getI18n();
 const categories = [
   { key: 'agentCompleted', label: 'settings.notificationsAgentCompleted', hint: 'settings.notificationsMainOnly' },

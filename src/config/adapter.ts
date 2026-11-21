@@ -72,7 +72,8 @@ export const groupTypeFromWire = (value: unknown): GroupType => {
   }
 };
 
-export interface CommandAdapter {
+// Domain operations: business commands served by the authenticated management HTTP API.
+export interface DomainAdapter {
   loadAppState(): Result<AppState>;
   getAppInfo(): Result<AppInfo>;
   checkForUpdates(): Result<UpdateCheck>;
@@ -87,8 +88,6 @@ export interface CommandAdapter {
     targetVersion: string,
   ): Result<OpenCodeInstallation>;
 
-  openProjectPage(page: ProjectPage): Result<void>;
-  pickProjectFolder(): Result<string | null>;
   addProject(path: string): Result<ProjectFolder>;
   removeProject(id: string): Result<void>;
   selectProject(id: string | null): Result<void>;
@@ -139,19 +138,13 @@ export interface CommandAdapter {
   deleteSlashCommand(draft: SlashCommandDelete, projectId?: string | null): Result<void>;
   getGlobalBehavior(): Result<BehaviorDocument>;
   saveGlobalBehavior(draft: BehaviorUpdate): Result<BehaviorDocument>;
-  getAutostart(): Result<boolean>;
-  setAutostart(enabled: boolean): Result<boolean>;
-  getLidProtection(): Result<LidState>;
-  setLidProtection(enabled: boolean): Result<LidState>;
   getNotificationSettings(): Result<NotificationSettings>;
   getNotificationPermission(): Result<NotificationPermission>;
   requestNotificationPermission(): Result<NotificationPermission>;
-  openNotificationSettings(): Result<void>;
   setNotificationSettings(settings: NotificationSettings): Result<NotificationSettings>;
   getLoggingState(): Result<LoggingState>;
   setLoggingEnabled(enabled: boolean): Result<LoggingState>;
   queryLogs(query: LogQuery): Result<LogPage>;
-  openLogsDirectory(): Result<void>;
   clearLogs(): Result<LoggingState>;
   getIslandState(): Result<IslandState>;
   setIslandEnabled(enabled: boolean): Result<IslandState>;
@@ -199,21 +192,32 @@ export interface CommandAdapter {
   savePreferences(preferences: AppPreferences): Result<void>;
 }
 
+// Platform operations: the native-only desktop capabilities served by Tauri IPC.
+export interface PlatformAdapter {
+  openProjectPage(page: ProjectPage): Result<void>;
+  pickProjectFolder(): Result<string | null>;
+  openNotificationSettings(): Result<void>;
+  openLogsDirectory(): Result<void>;
+  getAutostart(): Result<boolean>;
+  setAutostart(enabled: boolean): Result<boolean>;
+  getLidProtection(): Result<LidState>;
+  setLidProtection(enabled: boolean): Result<LidState>;
+  /** Hide the tray popup window (tray window only). */
+  hideTrayWindow(): Result<void>;
+  /** Open the main window, optionally scrolled to a named section. */
+  openMainWindow(section: string | null): Result<void>;
+  /** Quit the application. */
+  quitApp(): Result<void>;
+}
+
+// Composed adapter consumed by the store and UI; keeps existing imports working.
+export type CommandAdapter = DomainAdapter & PlatformAdapter;
+
 export type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 // Only platform capabilities stay on the native adapter; all business commands
 // are overridden by the HTTP transport (see transport.ts).
-export type NativeAdapter = Pick<
-  CommandAdapter,
-  | 'openProjectPage'
-  | 'pickProjectFolder'
-  | 'openNotificationSettings'
-  | 'openLogsDirectory'
-  | 'getAutostart'
-  | 'setAutostart'
-  | 'getLidProtection'
-  | 'setLidProtection'
->;
+export type NativeAdapter = PlatformAdapter;
 
 // Persisted group.type uses frozen wire values; canonicalize at the IPC boundary only.
 const readGroup = (group: Group): Group => ({ ...group, type: groupTypeFromWire(group.type) });
@@ -230,5 +234,8 @@ export function createTauriAdapter(invoke: TauriInvoke): NativeAdapter {
     setLidProtection: (enabled) => invoke('set_lid_protection', { enabled }),
     openNotificationSettings: () => invoke('open_notification_settings'),
     openLogsDirectory: () => invoke('open_logs_directory'),
+    hideTrayWindow: () => invoke('hide_tray_window'),
+    openMainWindow: (section) => invoke('open_main_window', { section }),
+    quitApp: () => invoke('quit_app'),
   };
 }

@@ -6,7 +6,7 @@ import * as Dialog from '$src/components/dialog/index.js';
 import EmptyTableRow from '$src/components/EmptyTableRow.svelte';
 import PageHead from '$src/components/PageHead.svelte';
 import Select from '$src/components/Select.svelte';
-import { getConfig } from '$src/config/context.js';
+import { getConfig, getHostCapabilities } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
 import {
   LOG_TYPES,
@@ -21,6 +21,7 @@ import { logSummary } from './log-summary.js';
 
 const config = getConfig();
 const i18n = getI18n();
+const { canOpenLogsDirectory } = getHostCapabilities();
 const PAGE_SIZE = 50;
 let mounted = false;
 let type = $state<LogType | ''>('');
@@ -269,15 +270,17 @@ onMount(() => {
         <a class="text-xs" href="/settings?tab=general#settings-logging">{i18n.t('logs.settings')}</a>
       </div>
       <div class="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={opening || clearing || confirmOpen}
-          aria-busy={opening}
-          onclick={openDirectory}
-        >
-          <FolderOpen aria-hidden="true" /> {i18n.t('logs.openDirectory')}
-        </Button>
+        {#if canOpenLogsDirectory}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={opening || clearing || confirmOpen}
+            aria-busy={opening}
+            onclick={openDirectory}
+          >
+            <FolderOpen aria-hidden="true" /> {i18n.t('logs.openDirectory')}
+          </Button>
+        {/if}
         <Button
           bind:ref={clearTrigger}
           variant="destructive"

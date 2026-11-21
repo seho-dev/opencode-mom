@@ -1,0 +1,25 @@
+[package]
+name = "mom-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+
+[features]
+publication-test = ["mom-core/publication-test"]
+
+[[bin]]
+name = "opencode-mom-cli"
+path = "src/main.rs"
+
+[dependencies]
+mom-core = { path = "../mom-core" }
+mom-http = { path = "../mom-http", features = ["embedded-spa"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,336 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use rand::RngCore;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
+const SESSION_LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
+const PAIRING_LIFETIME: Duration = Duration::from_secs(5 * 60);
+const MAX_SESSIONS: usize = 32;
+
+struct Session {
+    verifier: [u8; 32],
+    created: Instant,
+    touched: Instant,
+}
+
+struct Pairing {
+    verifier: [u8; 32],
+    created: Instant,
+    attempts: u8,
+}
+
+#[derive(Default)]
+struct State {
+    closed: bool,
+    sessions: Vec<Session>,
+    // Per-window verifier slot: a new bootstrap for the same label revokes the
+    // previous session so repeated WebView reloads do not accumulate entries.
+    window_verifiers: HashMap<String, [u8; 32]>,
+    pairing: Option<Pairing>,
+    failures: Vec<Instant>,
+}
+
+#[derive(Default)]
+pub struct Sessions(Mutex<State>);
+
+fn secret<const N: usize>() -> String {
+    use std::fmt::Write;
+    let mut bytes = [0; N];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let mut value = String::with_capacity(N * 2);
+    for byte in bytes {
+        write!(&mut value, "{byte:02x}").expect("writing to String");
+    }
+    value
+}
+
+fn digest(value: &str) -> [u8; 32] {
+    Sha256::digest(value.as_bytes()).into()
+}
+
+fn live(session: &Session, now: Instant) -> bool {
+    now.duration_since(session.created) < SESSION_LIFETIME
+        && now.duration_since(session.touched) < SESSION_IDLE
+}
+
+impl Sessions {
+    pub fn new_pairing(&self) -> Option<String> {
+        let code = secret::<16>();
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.closed {
+            return None;
+        }
+        state.pairing = Some(Pairing {
+            verifier: digest(&code),
+            created: Instant::now(),
+            attempts: 0,
+        });
+        Some(code)
+    }
+
+    pub fn issue(&self) -> Option<String> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        issue(&mut state, Instant::now())
+    }
+
+    pub fn exchange(&self, code: &str) -> Option<String> {
+        let now = Instant::now();
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .failures
+            .retain(|time| now.duration_since(*time) < Duration::from_secs(60));
+        if state.failures.len() >= 20 {
+            return None;
+        }
+        let valid = state.pairing.as_mut().is_some_and(|pairing| {
+            if pairing.attempts >= 5 || now.duration_since(pairing.created) >= PAIRING_LIFETIME {
+                return false;
+            }
+            pairing.attempts += 1;
+            code.len() == 32 && bool::from(digest(code).ct_eq(&pairing.verifier))
+        });
+        if !valid {
+            state.failures.push(now);
+            return None;
+        }
+        state.pairing = None;
+        issue(&mut state, now)
+    }
+
+    pub fn authenticate(&self, token: &str) -> bool {
+        if token.len() != 64 {
+            return false;
+        }
+        let now = Instant::now();
+        let verifier = digest(token);
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.sessions.retain(|session| live(session, now));
+        if let Some(session) = state
+            .sessions
+            .iter_mut()
+            .find(|session| bool::from(verifier.ct_eq(&session.verifier)))
+        {
+            session.touched = now;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Issue a session tied to a named native window. If the same window label
+    /// already owns a live session, that session is revoked first so repeated
+    /// WebView reloads do not accumulate entries toward MAX_SESSIONS.
+    pub fn issue_for_window(&self, label: &str) -> Option<String> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        // Revoke the previous session for this window label if present.
+        if let Some(prev) = state.window_verifiers.remove(label) {
+            state
+                .sessions
+                .retain(|s| !bool::from(prev.ct_eq(&s.verifier)));
+        }
+        let token = issue(&mut state, now)?;
+        state
+            .window_verifiers
+            .insert(label.to_owned(), digest(&token));
+        Some(token)
+    }
+
+    pub fn revoke(&self, token: &str) {
+        // Mirror the length guard in `authenticate` as defense in depth (R-025).
+        if token.len() != 64 {
+            return;
+        }
+        let verifier = digest(token);
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .sessions
+            .retain(|session| !bool::from(verifier.ct_eq(&session.verifier)));
+        // Also clear the window slot if it held this token.
+        state
+            .window_verifiers
+            .retain(|_, v| !bool::from(verifier.ct_eq(v)));
+    }
+
+    pub fn close(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = State {
+            closed: true,
+            ..State::default()
+        };
+    }
+
+    /// Number of live sessions. Exposed for integration-test assertions.
+    #[cfg(any(test, feature = "native-safety-test"))]
+    pub fn session_count(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .len()
+    }
+}
+
+fn issue(state: &mut State, now: Instant) -> Option<String> {
+    if state.closed {
+        return None;
+    }
+    state.sessions.retain(|session| live(session, now));
+    if state.sessions.len() >= MAX_SESSIONS {
+        return None;
+    }
+    let token = secret::<32>();
+    state.sessions.push(Session {
+        verifier: digest(&token),
+        created: now,
+        touched: now,
+    });
+    Some(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expiry_and_listener_rate_limit_cannot_be_reset_by_replacing_pairing() {
+        let sessions = Sessions::default();
+        let code = sessions.new_pairing().unwrap();
+        sessions.0.lock().unwrap().pairing.as_mut().unwrap().created =
+            Instant::now() - PAIRING_LIFETIME;
+        assert!(sessions.exchange(&code).is_none());
+        for _ in 0..20 {
+            sessions.new_pairing();
+            assert!(sessions.exchange("wrong").is_none());
+        }
+        let code = sessions.new_pairing().unwrap();
+        assert!(sessions.exchange(&code).is_none());
+        let token = sessions.issue().unwrap();
+        sessions.0.lock().unwrap().sessions[0].touched = Instant::now() - SESSION_IDLE;
+        assert!(!sessions.authenticate(&token));
+        let token = sessions.issue().unwrap();
+        sessions.0.lock().unwrap().sessions[0].created = Instant::now() - SESSION_LIFETIME;
+        assert!(!sessions.authenticate(&token));
+    }
+
+    #[test]
+    fn pairing_is_single_use_bounded_and_independent_of_session_revocation() {
+        let sessions = Sessions::default();
+        let code = sessions.new_pairing().unwrap();
+        assert_eq!(code.len(), 32);
+        let token = sessions.exchange(&code).unwrap();
+        assert!(sessions.exchange(&code).is_none());
+        assert!(sessions.authenticate(&token));
+        sessions.revoke(&token);
+        assert!(!sessions.authenticate(&token));
+        let code = sessions.new_pairing().unwrap();
+        for _ in 0..5 {
+            assert!(sessions.exchange("incorrect").is_none());
+        }
+        assert!(sessions.exchange(&code).is_none());
+        for _ in 0..MAX_SESSIONS {
+            assert!(sessions.issue().is_some());
+        }
+        assert!(sessions.issue().is_none());
+        sessions.close();
+        assert!(sessions.issue().is_none());
+        assert!(sessions.new_pairing().is_none());
+    }
+
+    // R-025: revoke must silently ignore tokens that cannot match any real session.
+    #[test]
+    fn revoke_ignores_short_and_empty_tokens() {
+        let sessions = Sessions::default();
+        let token = sessions.issue().unwrap();
+        // These must not panic and must not revoke the real token.
+        sessions.revoke("");
+        sessions.revoke("tooshort");
+        sessions.revoke(&"x".repeat(63));
+        assert!(sessions.authenticate(&token), "real session must survive");
+        // Correct length still revokes.
+        sessions.revoke(&token);
+        assert!(!sessions.authenticate(&token));
+    }
+
+    // R-009: repeated bootstrap for the same window label supersedes the previous
+    // session so the table never accumulates stale native entries.
+    #[test]
+    fn window_bootstrap_supersedes_previous_session_for_same_label() {
+        let sessions = Sessions::default();
+
+        let t1 = sessions.issue_for_window("main").unwrap();
+        let t2 = sessions.issue_for_window("main").unwrap();
+
+        // Second bootstrap supersedes the first.
+        assert!(
+            !sessions.authenticate(&t1),
+            "superseded token must be invalid"
+        );
+        assert!(sessions.authenticate(&t2), "new token must be valid");
+
+        // The table holds only one session for this label (not two).
+        assert_eq!(
+            sessions.0.lock().unwrap().sessions.len(),
+            1,
+            "supersession must not accumulate entries"
+        );
+    }
+
+    // R-009: independent windows each hold their own slot; simultaneous sessions
+    // are both valid and each reload only supersedes its own label.
+    #[test]
+    fn window_bootstrap_keeps_independent_sessions_for_different_labels() {
+        let sessions = Sessions::default();
+
+        let main1 = sessions.issue_for_window("main").unwrap();
+        let tray1 = sessions.issue_for_window("tray").unwrap();
+
+        // Reload main — only main's old session is superseded.
+        let main2 = sessions.issue_for_window("main").unwrap();
+
+        assert!(!sessions.authenticate(&main1), "main old token superseded");
+        assert!(sessions.authenticate(&tray1), "tray session untouched");
+        assert!(sessions.authenticate(&main2), "main new token valid");
+        assert_eq!(
+            sessions.0.lock().unwrap().sessions.len(),
+            2,
+            "one slot per label"
+        );
+    }
+
+    // R-009: MAX_SESSIONS reload-storm guard: even 40 reloads on the same window
+    // never exhaust the pool, and issue() can still create new sessions.
+    #[test]
+    fn window_bootstrap_does_not_exhaust_session_pool_under_repeated_reloads() {
+        let sessions = Sessions::default();
+        for _ in 0..40 {
+            assert!(
+                sessions.issue_for_window("main").is_some(),
+                "each reload must succeed"
+            );
+        }
+        assert_eq!(
+            sessions.0.lock().unwrap().sessions.len(),
+            1,
+            "pool holds exactly one session after 40 reloads"
+        );
+        // Pool has 31 free slots; direct issue() still works.
+        assert!(sessions.issue().is_some());
+    }
+
+    // R-025 + R-009: revoke via window supersession clears the window slot so
+    // the next issue_for_window does not attempt to revoke an already-gone entry.
+    #[test]
+    fn window_slot_cleared_by_revoke_allows_clean_reissue() {
+        let sessions = Sessions::default();
+        let token = sessions.issue_for_window("island").unwrap();
+        sessions.revoke(&token);
+        assert!(!sessions.authenticate(&token));
+        // No stale slot: next bootstrap succeeds and returns a fresh token.
+        let token2 = sessions.issue_for_window("island").unwrap();
+        assert!(sessions.authenticate(&token2));
+    }
+}

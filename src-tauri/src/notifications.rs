@@ -10,8 +10,8 @@ use tokio_util::sync::CancellationToken;
 use crate::error::AppError;
 use crate::logging::{record, LogStatus, LogType};
 use crate::models::{self, LocalePreference, NotificationSettings};
-use crate::opencode::island::{self as api, IslandApi, IslandChange};
 use crate::paths::ConfigPaths;
+use mom_core::opencode::island::{self as api, IslandApi, IslandChange};
 
 #[cfg(target_os = "macos")]
 #[path = "notifications/native.rs"]
@@ -64,6 +64,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl NotificationService {
+    #[cfg(feature = "native-safety-test")]
+    pub(crate) fn for_safety_test() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(State::default())),
+            app: Weak::new(),
+        }
+    }
+    #[cfg(feature = "native-safety-test")]
+    pub(crate) fn generation_for_safety_test(&self) -> u64 {
+        lock(&self.state).generation
+    }
     pub(crate) fn settings(&self) -> NotificationSettings {
         lock(&self.state).settings
     }

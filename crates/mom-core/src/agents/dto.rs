@@ -1,0 +1,228 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::{
+    AgentDefinition, AgentFieldOverride, AgentMutation, AgentSource, AgentStorage,
+    InlineAgentSource, MarkdownAgentSource,
+};
+
+pub fn summary(agent: AgentDefinition) -> Value {
+    let mut summary =
+        serde_json::json!({"id":agent.id,"source":agent.source,"sources":[],"overrides":[]});
+    if let Some(fields) = agent.effective.as_object() {
+        for (wire, key) in [
+            ("modelRef", "model"),
+            ("mode", "mode"),
+            ("description", "description"),
+            ("color", "color"),
+        ] {
+            if let Some(value) = fields.get(key).and_then(Value::as_str) {
+                summary[wire] = Value::String(value.into());
+            }
+        }
+        for key in ["disabled", "hidden"] {
+            if let Some(value) = fields.get(key).and_then(Value::as_bool) {
+                summary[key] = Value::Bool(value);
+            }
+        }
+    }
+    summary
+}
+
+/// One V2 permission rule: ordered `{action, resource, effect}` entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPermissionRule {
+    pub action: String,
+    pub resource: String,
+    pub effect: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDefinitionDto {
+    pub id: String,
+    pub source: AgentSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<AgentStorageDto>,
+    #[serde(default)]
+    pub sources: Vec<AgentSourcePreviewDto>,
+    #[serde(default)]
+    pub overrides: Vec<AgentFieldOverride>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<AgentMutation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<AgentPermissionRule>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStorageDto {
+    Inline,
+    GlobalMarkdown,
+}
+
+impl From<AgentStorageDto> for AgentStorage {
+    fn from(storage: AgentStorageDto) -> Self {
+        match storage {
+            AgentStorageDto::Inline => Self::Inline,
+            AgentStorageDto::GlobalMarkdown => Self::GlobalMarkdown,
+        }
+    }
+}
+
+impl From<AgentStorage> for AgentStorageDto {
+    fn from(storage: AgentStorage) -> Self {
+        match storage {
+            AgentStorage::Inline => Self::Inline,
+            AgentStorage::GlobalMarkdown => Self::GlobalMarkdown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSourcePreviewDto {
+    pub storage: AgentStorageDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub resolved_path: String,
+    #[serde(default)]
+    pub content: String,
+    pub raw: Value,
+    pub fields: Map<String, Value>,
+    pub prompt: Option<String>,
+}
+
+impl From<AgentDefinition> for AgentDefinitionDto {
+    fn from(agent: AgentDefinition) -> Self {
+        let storage = match agent.source {
+            AgentSource::Inline => Some(AgentStorageDto::Inline),
+            AgentSource::Markdown => unique_markdown_storage(&agent),
+            AgentSource::Both => None,
+        };
+        let inline = agent.inline.and_then(|source| object(source.raw));
+        let markdown = markdown_fields(&agent.markdown);
+        let effective = object(agent.effective);
+        let fields = effective.as_ref();
+        Self {
+            id: agent.id,
+            source: agent.source,
+            storage,
+            sources: source_previews(&agent.inline_sources, &agent.markdown),
+            overrides: agent.overrides,
+            mutation: None,
+            inline,
+            markdown,
+            model_ref: string_field(fields, "model"),
+            mode: string_field(fields, "mode"),
+            description: string_field(fields, "description"),
+            disabled: bool_field(fields, "disabled"),
+            hidden: bool_field(fields, "hidden"),
+            color: string_field(fields, "color"),
+            prompt: string_field(fields, "system"),
+            steps: unsigned_field(fields, "steps"),
+            permissions: permission_rules(fields),
+            effective,
+        }
+    }
+}
+
+/// Reads a V2 `permissions` array; anything but well-formed rules yields `None`.
+fn permission_rules(fields: Option<&Map<String, Value>>) -> Option<Vec<AgentPermissionRule>> {
+    let rules = fields?.get("permissions")?.as_array()?.clone();
+    serde_json::from_value(Value::Array(rules)).ok()
+}
+
+fn source_previews(
+    inline: &[InlineAgentSource],
+    markdown: &[MarkdownAgentSource],
+) -> Vec<AgentSourcePreviewDto> {
+    let mut sources = Vec::new();
+    for inline in inline {
+        sources.push(AgentSourcePreviewDto {
+            storage: AgentStorageDto::Inline,
+            path: Some(inline.path.display().to_string()),
+            resolved_path: inline.resolved_path.display().to_string(),
+            // Generate before JavaScript can normalize floats or round large integers.
+            content: inline.raw.to_string(),
+            fields: inline.raw.as_object().cloned().unwrap_or_default(),
+            raw: inline.raw.clone(),
+            prompt: None,
+        });
+    }
+    sources.extend(markdown.iter().map(|source| {
+        let mut fields = source.frontmatter.clone();
+        fields.remove("prompt");
+        AgentSourcePreviewDto {
+            storage: source.storage.into(),
+            path: Some(source.path.display().to_string()),
+            resolved_path: source.resolved_path.display().to_string(),
+            content: source.raw.clone(),
+            raw: Value::String(source.raw.clone()),
+            fields,
+            prompt: Some(source.prompt.clone()),
+        }
+    }));
+    sources
+}
+
+fn unique_markdown_storage(agent: &AgentDefinition) -> Option<AgentStorageDto> {
+    let mut storages = agent.markdown.iter().map(|source| source.storage);
+    let storage = storages.next()?;
+    storages
+        .all(|candidate| candidate == storage)
+        .then_some(storage.into())
+}
+
+fn markdown_fields(markdown: &[MarkdownAgentSource]) -> Option<Map<String, Value>> {
+    let mut fields = Map::new();
+    for source in markdown {
+        fields.extend(source.frontmatter.clone());
+        // The Markdown body is the V2 system prompt.
+        fields.insert("system".to_owned(), Value::String(source.prompt.clone()));
+    }
+    (!fields.is_empty()).then_some(fields)
+}
+
+fn object(value: Value) -> Option<Map<String, Value>> {
+    match value {
+        Value::Object(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn string_field(fields: Option<&Map<String, Value>>, key: &str) -> Option<String> {
+    fields?.get(key)?.as_str().map(ToOwned::to_owned)
+}
+
+fn bool_field(fields: Option<&Map<String, Value>>, key: &str) -> Option<bool> {
+    fields?.get(key)?.as_bool()
+}
+
+fn unsigned_field(fields: Option<&Map<String, Value>>, key: &str) -> Option<u64> {
+    fields?.get(key)?.as_u64()
+}

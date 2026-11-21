@@ -32,34 +32,52 @@ fn applescript_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-fn random_token() -> Result<[u8; 32], AppError> {
-    let mut token = [0; 32];
+fn random_bytes<const N: usize>() -> Result<[u8; N], AppError> {
+    let mut buf = [0; N];
     File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut token))
-        .map_err(|_| error("Could not generate the helper authentication token"))?;
-
-    Ok(token)
+        .and_then(|mut file| file.read_exact(&mut buf))
+        .map_err(|_| error("Could not read random bytes"))?;
+    Ok(buf)
 }
 
-fn hex(token: &[u8; 32]) -> String {
-    token.iter().map(|byte| format!("{byte:02x}")).collect()
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 struct StagedSource {
     directory: PathBuf,
     helper: PathBuf,
+    // Token file: written mode 0600, removed on drop. Path passed to bootstrap
+    // so the token value never appears in process arguments.
+    token_file: PathBuf,
 }
 
 impl StagedSource {
     fn create(token: &[u8; 32]) -> Result<Self, AppError> {
-        let directory = std::env::temp_dir().join(format!("opencode-lid-{}", hex(token)));
+        // Use a separate random ID for the directory name so the auth token is
+        // not visible in the filesystem path.
+        let dir_id: [u8; 8] = random_bytes()?;
+        let directory = std::env::temp_dir().join(format!("opencode-lid-{}", hex(&dir_id)));
         std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700)
             .create(&directory)
             .map_err(|_| error("Could not create exclusive helper source staging"))?;
         let source = Self {
+            token_file: directory.join("token"),
             helper: directory.join("helper"),
             directory,
         };
+        // Write token to a file (not an argument) so it is not visible in ps output.
+        let mut tfile = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&source.token_file)
+            .map_err(|_| error("Could not create the token file"))?;
+        tfile
+            .write_all(hex(token).as_bytes())
+            .and_then(|_| tfile.sync_all())
+            .map_err(|_| error("Could not write the token file"))?;
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -77,6 +95,7 @@ impl StagedSource {
 
 impl Drop for StagedSource {
     fn drop(&mut self) {
+        let _ = fs::remove_file(&self.token_file);
         let _ = fs::remove_file(&self.helper);
         let _ = fs::remove_dir(&self.directory);
     }
@@ -93,20 +112,28 @@ impl Drop for Authorization {
     }
 }
 
-fn authorize(source: &Path, token: &[u8; 32], uid: u32, pid: u32) -> Result<(), AppError> {
+fn authorize(source: &Path, token_path: &Path, uid: u32, pid: u32) -> Result<(), AppError> {
     let source = source
         .to_str()
         .filter(|value| {
             value.starts_with('/') && value.len() <= 2048 && !value.chars().any(|c| c.is_control())
         })
         .ok_or_else(|| error("The helper source path cannot be represented safely"))?;
+    // Token file path (not the token value) is the only sensitive-adjacent arg here;
+    // the token value is read by the bootstrap from the file and piped to the helper.
+    let token_path = token_path
+        .to_str()
+        .filter(|value| {
+            value.starts_with('/') && value.len() <= 2048 && !value.chars().any(|c| c.is_control())
+        })
+        .ok_or_else(|| error("The token file path cannot be represented safely"))?;
     let command = format!(
         "/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=C LC_ALL=C /usr/bin/perl -T -e {} -- {} {} {} {} {}",
         shell_quote(BOOTSTRAP),
         shell_quote(source),
         uid,
         pid,
-        hex(token),
+        shell_quote(token_path),
         DIGEST,
     );
     let script = format!(
@@ -425,10 +452,10 @@ impl PowerController for NativeController {
             return Err(error("Run the desktop app as a regular user, not as root"));
         }
 
-        let token = random_token()?;
+        let token: [u8; 32] = random_bytes()?;
         let source = StagedSource::create(&token)?;
         self.restoration_unconfirmed = true;
-        authorize(&source.helper, &token, uid, std::process::id())?;
+        authorize(&source.helper, &source.token_file, uid, std::process::id())?;
         verify_socket_path(uid)?;
         let mut stream = connect_bounded()?;
         verify_root_peer(&stream)?;

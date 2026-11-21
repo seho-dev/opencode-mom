@@ -23,7 +23,14 @@ pub(super) fn load(directory: &Path) -> Result<Settings, AppError> {
 }
 
 pub(super) fn save(directory: &Path, enabled: bool) -> Result<(), AppError> {
-    durable_write(&directory.join("power.json"), &Settings { enabled })
+    durable_write(&directory.join("power.json"), &Settings { enabled }).map_err(|mut error| {
+        if error.outcome.as_ref().is_some_and(|outcome| {
+            outcome.disposition == crate::error::MutationDisposition::Applied
+        }) {
+            error = error.with_outcome(crate::error::MutationDisposition::Partial);
+        }
+        error
+    })
 }
 
 pub(super) fn durable_write(path: &Path, value: &impl Serialize) -> Result<(), AppError> {
@@ -71,7 +78,12 @@ pub(super) fn durable_write(path: &Path, value: &impl Serialize) -> Result<(), A
     #[cfg(not(target_os = "windows"))]
     {
         fs::rename(&temporary, path)?;
-        fs::File::open(directory)?.sync_all()?;
+        fs::File::open(directory)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| {
+                AppError::io("sync published power data directory", directory, error)
+                    .with_outcome(crate::error::MutationDisposition::Applied)
+            })?;
     }
 
     Ok(())

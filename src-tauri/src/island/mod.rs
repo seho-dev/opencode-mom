@@ -11,10 +11,10 @@ use tokio::sync::watch;
 use crate::error::AppError;
 use crate::logging::{record, LogStatus, LogType};
 use crate::models::{self, AppPreferences};
-#[cfg(any(target_os = "macos", test))]
-use crate::opencode::island::IslandChange;
-use crate::opencode::island::{self as api, IslandApi, IslandSnapshot};
 use crate::paths::ConfigPaths;
+#[cfg(any(target_os = "macos", test))]
+use mom_core::opencode::island::IslandChange;
+use mom_core::opencode::island::{self as api, IslandApi, IslandSnapshot};
 
 #[cfg(any(target_os = "macos", test))]
 const MAX_COMPLETIONS: usize = 256;
@@ -385,6 +385,15 @@ impl Default for IslandService {
 }
 
 impl IslandService {
+    #[cfg(feature = "native-safety-test")]
+    pub(crate) fn generation_for_safety_test(&self) -> u64 {
+        lock(&self.cache).generation
+    }
+
+    #[cfg(feature = "native-safety-test")]
+    pub(crate) fn enable_for_safety_test(&self) {
+        lock(&self.cache).enabled = true;
+    }
     #[cfg(test)]
     pub(crate) fn is_enabled(&self) -> bool {
         lock(&self.cache).enabled
@@ -433,7 +442,7 @@ impl IslandService {
         };
         on_main(app, move |app| {
             let service = app.state::<IslandService>();
-            let _transition = crate::opencode::target::transition()?;
+            let _transition = mom_core::opencode::target::transition()?;
             if !lock(&service.cache).current(generation) {
                 return Ok(());
             }
@@ -466,7 +475,7 @@ impl IslandService {
         paths: &ConfigPaths,
         enabled: bool,
     ) -> Result<(), AppError> {
-        let _transition = crate::opencode::target::transition()?;
+        let _transition = mom_core::opencode::target::transition()?;
         if enabled && !cfg!(target_os = "macos") {
             return Err(AppError::validation(
                 "Mini Island is only supported on macOS",
@@ -693,7 +702,15 @@ impl IslandService {
         F: FnOnce(IslandApi) -> Fut,
         Fut: Future<Output = Result<T, AppError>>,
     {
-        let context = self.context(Some(expected_connection_generation))?;
+        let context = self
+            .context(Some(expected_connection_generation))
+            .map_err(|error| {
+                if mutation {
+                    error.with_outcome(crate::error::MutationDisposition::NotDispatched)
+                } else {
+                    error
+                }
+            })?;
         self.request_with_context(context, action, mutation).await
     }
 
@@ -709,19 +726,54 @@ impl IslandService {
     {
         let mut cancel = context.3;
         let _mutation = if mutation {
-            Some(cancellable(&mut cancel, self.mutations.lock()).await?)
+            Some(
+                cancellable(&mut cancel, self.mutations.lock())
+                    .await
+                    .map_err(|error| {
+                        error.with_outcome(crate::error::MutationDisposition::NotDispatched)
+                    })?,
+            )
         } else {
             None
         };
         if !self.connected_generation(context.0, context.1) || *cancel.borrow() {
-            return Err(disabled());
+            let error = disabled();
+            return Err(if mutation {
+                error.with_outcome(crate::error::MutationDisposition::NotDispatched)
+            } else {
+                error
+            });
         }
 
-        let result = cancellable(&mut cancel, action(context.2)).await?;
+        let result = cancellable(&mut cancel, action(context.2))
+            .await
+            .map_err(|error| {
+                if mutation {
+                    error.with_outcome(crate::error::MutationDisposition::Unknown)
+                } else {
+                    error
+                }
+            })?;
         if !self.connected_generation(context.0, context.1) || *cancel.borrow() {
-            return Err(disabled());
+            return if mutation {
+                match result {
+                    Ok(value) => Ok(value),
+                    Err(error) if error.outcome.is_some() => Err(error),
+                    Err(error) => {
+                        Err(error.with_outcome(crate::error::MutationDisposition::Unknown))
+                    }
+                }
+            } else {
+                Err(disabled())
+            };
         }
-        result
+        result.map_err(|error| {
+            if mutation && error.outcome.is_none() {
+                error.with_outcome(crate::error::MutationDisposition::Unknown)
+            } else {
+                error
+            }
+        })
     }
 
     pub(crate) async fn messages(
@@ -760,7 +812,7 @@ impl IslandService {
     }
 
     fn retry_connection(&self, app: &AppHandle, generation: u64) -> Result<(), AppError> {
-        let _transition = crate::opencode::target::transition()?;
+        let _transition = mom_core::opencode::target::transition()?;
         if !lock(&self.cache).current(generation) {
             return Err(disabled());
         }
@@ -1056,7 +1108,7 @@ pub(crate) fn setup(
             service.update_preferences(config.state.preferences);
             #[cfg(target_os = "macos")]
             if config.state.island_enabled {
-                let _transition = crate::opencode::target::transition();
+                let _transition = mom_core::opencode::target::transition();
                 if service.apply_enabled(app, true).is_err()
                     && persist_enabled(paths, false).is_err()
                 {
@@ -1146,3 +1198,6 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod accepted_work_tests;

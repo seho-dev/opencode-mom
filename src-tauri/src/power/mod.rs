@@ -106,7 +106,7 @@ pub struct PowerService {
     shared: Arc<Mutex<Shared>>,
     effects: Arc<Mutex<()>>,
     wake: mpsc::Sender<()>,
-    done: Mutex<mpsc::Receiver<()>>,
+    done: Mutex<mpsc::Receiver<Result<(), AppError>>>,
 }
 
 pub struct TargetRefresh<'a> {
@@ -131,7 +131,24 @@ impl Drop for Preparation {
 }
 
 impl PowerService {
+    #[cfg(feature = "native-safety-test")]
+    pub(crate) fn set_preparing_for_safety_test(&self, preparing: bool) {
+        self.shared.lock().unwrap().preparing = preparing;
+    }
+
+    #[cfg(feature = "native-safety-test")]
+    pub(crate) fn target_generation_for_safety_test(&self) -> u64 {
+        self.shared.lock().unwrap().desired.generation
+    }
     pub fn new(directory: PathBuf) -> Result<Self, AppError> {
+        let controller = NativeController::new(directory.clone());
+        Self::with_controller(directory, controller)
+    }
+
+    fn with_controller<C: PowerController + 'static>(
+        directory: PathBuf,
+        controller: C,
+    ) -> Result<Self, AppError> {
         let preference = settings::load(&directory);
         let (enabled, error) = match preference {
             Ok(settings) => (settings.enabled, None),
@@ -164,15 +181,10 @@ impl PowerService {
         let (finished, done) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
         let worker_effects = Arc::clone(&effects);
-        let journal_dir = directory.clone();
         thread::Builder::new()
             .name("lid-controller".into())
             .spawn(move || {
-                let mut engine = Engine::new(
-                    NativeController::new(journal_dir),
-                    worker_shared,
-                    worker_effects,
-                );
+                let mut engine = Engine::new(controller, worker_shared, worker_effects);
                 run_worker(&mut engine, events);
                 finish_worker(&mut engine, finished);
             })
@@ -184,6 +196,26 @@ impl PowerService {
             wake,
             done: Mutex::new(done),
         })
+    }
+
+    #[cfg(feature = "native-safety-test")]
+    pub(crate) fn for_safety_test(directory: PathBuf) -> Result<Self, AppError> {
+        struct Mock;
+        impl PowerController for Mock {
+            fn prepare(&mut self) -> Result<(), AppError> {
+                Ok(())
+            }
+            fn busy(&mut self, _: Duration) -> Result<(), AppError> {
+                Ok(())
+            }
+            fn idle(&mut self) -> Result<(), AppError> {
+                Ok(())
+            }
+            fn stop(&mut self) -> Result<(), AppError> {
+                Ok(())
+            }
+        }
+        Self::with_controller(directory, Mock)
     }
 
     pub fn get(&self) -> Result<LidState, AppError> {
@@ -221,7 +253,7 @@ impl PowerService {
     }
 
     pub fn set(&self, enabled: bool) -> Result<LidState, AppError> {
-        let _transition = crate::opencode::target::transition()?;
+        let _transition = mom_core::opencode::target::transition()?;
         let mut shared = self
             .shared
             .lock()
@@ -242,15 +274,34 @@ impl PowerService {
         shared.desired.preference_error = saved.as_ref().err().map(ToString::to_string);
         let state = shared.snapshot();
         drop(shared);
-        self.wake
-            .send(())
-            .map_err(|_| AppError::configuration("Power monitor stopped"))?;
+        if self.wake.send(()).is_err() {
+            let error = AppError::configuration("Power monitor stopped");
+            return Err(error.with_outcome(
+                if saved.is_ok()
+                    || saved
+                        .as_ref()
+                        .err()
+                        .and_then(|error| error.outcome.as_ref())
+                        .is_some_and(|outcome| {
+                            outcome.disposition == crate::error::MutationDisposition::Partial
+                        })
+                {
+                    crate::error::MutationDisposition::Partial
+                } else {
+                    crate::error::MutationDisposition::Unknown
+                },
+            ));
+        }
         saved?;
 
         Ok(state)
     }
 
     pub fn shutdown(&self) {
+        self.shutdown_with_timeout(SHUTDOWN_WAIT);
+    }
+
+    pub(crate) fn shutdown_with_timeout(&self, timeout: Duration) {
         if let Ok(mut shared) = self.shared.lock() {
             if shared.desired.shutdown {
                 return;
@@ -263,14 +314,22 @@ impl PowerService {
 
         let _ = self.wake.send(());
         // Authorization cannot be interrupted safely; late results stop before publication.
-        if self
+        match self
             .done
             .lock()
-            .map_or(true, |done| done.recv_timeout(SHUTDOWN_WAIT).is_err())
+            .map(|done| done.recv_timeout(timeout))
         {
-            eprintln!(
-                "Lid protection shutdown timed out; native recovery/watchdog remains required"
-            );
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(_))) => eprintln!("shutdown_incomplete: lid protection cleanup failed; native recovery/watchdog remains required"),
+            _ => eprintln!("shutdown_incomplete: lid protection shutdown timed out; native recovery/watchdog remains required"),
+        }
+    }
+
+    pub(crate) fn join_shutdown(&self) {
+        match self.done.lock().map(|done| done.recv()) {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(_))) => eprintln!("shutdown_incomplete: lid protection cleanup failed; native recovery/watchdog remains required"),
+            _ => {}
         }
     }
 }
@@ -721,20 +780,18 @@ impl<C: PowerController> Engine<C> {
     }
 }
 
-fn finish_worker<C: PowerController>(engine: &mut Engine<C>, finished: mpsc::Sender<()>) {
+fn finish_worker<C: PowerController>(
+    engine: &mut Engine<C>,
+    finished: mpsc::Sender<Result<(), AppError>>,
+) {
     let effects = Arc::clone(&engine.effects);
-    match effects.lock() {
-        Ok(_guard) => {
-            if engine.stop().is_err() {
-                eprintln!("Lid controller final cleanup failed; native recovery remains required");
-            }
-        }
-        Err(_) => {
-            eprintln!("Lid controller final cleanup lock failed; native recovery remains required");
-        }
-    }
-
-    let _ = finished.send(());
+    let result = match effects.lock() {
+        Ok(_guard) => engine.stop(),
+        Err(_) => Err(AppError::configuration(
+            "Lid controller final cleanup lock failed",
+        )),
+    };
+    let _ = finished.send(result);
 }
 
 fn run_worker<C: PowerController>(engine: &mut Engine<C>, wake: mpsc::Receiver<()>) {
@@ -744,7 +801,7 @@ fn run_worker<C: PowerController>(engine: &mut Engine<C>, wake: mpsc::Receiver<(
         .name("lid-session-query".into())
         .spawn(move || {
             while let Ok(generation) = queries.recv() {
-                let result = crate::opencode::active_sessions_via_service();
+                let result = mom_core::opencode::active::active_sessions_via_service();
                 if results.send((generation, result)).is_err() {
                     break;
                 }

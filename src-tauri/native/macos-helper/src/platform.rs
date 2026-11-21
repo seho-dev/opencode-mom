@@ -417,6 +417,19 @@ fn serve<B: Backend>(
     }
 }
 
+fn read_token(mut fd: File) -> Result<[u8; 32]> {
+    let mut hex_buf = [0u8; 64];
+    fd.read_exact(&mut hex_buf)
+        .map_err(|_| "Could not read token")?;
+    // Confirm no extra bytes: a longer pipe write would indicate a tampered handoff.
+    let mut extra = [0u8; 1];
+    if fd.read(&mut extra).map_err(|_| "Could not check token length")? != 0 {
+        return Err("Token exceeded expected length");
+    }
+    let hex_str = std::str::from_utf8(&hex_buf).map_err(|_| "Invalid token encoding")?;
+    protocol::decode_token(hex_str)
+}
+
 fn run_inner(ready: &mut File) -> Result<()> {
     // SAFETY: geteuid has no pointer arguments or caller preconditions.
     if unsafe { libc::geteuid() } != 0 {
@@ -425,7 +438,7 @@ fn run_inner(ready: &mut File) -> Result<()> {
     // SAFETY: umask takes only mode bits; this helper is single-threaded before serve.
     unsafe { libc::umask(0o077) };
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() != 3 {
+    if args.len() != 2 {
         return Err("Invalid helper arguments");
     }
     let uid: u32 = args[0].parse().map_err(|_| "Invalid app user")?;
@@ -433,7 +446,13 @@ fn run_inner(ready: &mut File) -> Result<()> {
     if uid == 0 || pid <= 1 {
         return Err("Invalid app identity");
     }
-    let token = protocol::decode_token(&args[2])?;
+    // Token arrives on fd 5 (never in argv) to avoid ps/procfs exposure.
+    // SAFETY: fcntl accepts arbitrary fd numbers; EBADF if bootstrap did not provide it.
+    if unsafe { libc::fcntl(5, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return Err("Missing token descriptor");
+    }
+    // SAFETY: fd 5 verified open above; bootstrap transfers sole ownership; closed on drop.
+    let token = read_token(unsafe { File::from_raw_fd(5) })?;
     let metadata = fs::symlink_metadata(ROOT).map_err(|_| "Missing root directory")?;
     if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o7777 != 0o700 {
         return Err("Unsafe root directory");
@@ -520,6 +539,48 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn token_pipe_handoff_accepts_exact_token_and_rejects_short_long_and_invalid() {
+        let token = [0xcd; 32];
+        let hex: String = token.iter().map(|b| format!("{b:02x}")).collect();
+
+        // Helper: create a pipe pair as File objects.
+        fn pipe_pair() -> (File, File) {
+            let mut fds = [0i32; 2];
+            // SAFETY: fds is writable, two-element, and pipe2 fills both on success.
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            // SAFETY: pipe returned valid fds with no prior Rust owner; transfer once.
+            (unsafe { File::from_raw_fd(fds[0]) }, unsafe { File::from_raw_fd(fds[1]) })
+        }
+
+        // Exact token: write-end closed after 64 bytes → EOF on read.
+        let (read, mut write) = pipe_pair();
+        write.write_all(hex.as_bytes()).unwrap();
+        drop(write);
+        assert_eq!(read_token(read), Ok(token));
+
+        // One byte short: read_exact fails.
+        let (read, mut write) = pipe_pair();
+        write.write_all(&hex.as_bytes()[..63]).unwrap();
+        drop(write);
+        assert!(read_token(read).is_err());
+
+        // One extra byte: extra-bytes check fires.
+        let (read, mut write) = pipe_pair();
+        write.write_all(hex.as_bytes()).unwrap();
+        write.write_all(b"x").unwrap();
+        drop(write);
+        assert!(read_token(read).is_err());
+
+        // Invalid hex character: decode_token rejects it.
+        let (read, mut write) = pipe_pair();
+        let mut bad = hex.as_bytes().to_vec();
+        bad[0] = b'Z';
+        write.write_all(&bad).unwrap();
+        drop(write);
+        assert!(read_token(read).is_err());
+    }
 
     #[test]
     fn power_tool_owner_reaps_fake_child_during_unwind_without_running_pmset() {
@@ -678,16 +739,13 @@ mod tests {
 
     #[test]
     fn kernel_peer_auth_checks_uid_pid_and_return_length() {
-        let harness = Harness::new();
-        let stream = UnixStream::connect(&harness.path).unwrap();
+        let (_client, server) = UnixStream::pair().unwrap();
         // SAFETY: geteuid takes no pointers and has no preconditions.
         let uid = unsafe { libc::geteuid() };
         let pid = std::process::id() as i32;
-        assert!(peer(&stream, uid, pid).is_ok());
-        assert!(peer(&stream, uid.wrapping_add(1), pid).is_err());
-        assert!(peer(&stream, uid, pid + 1).is_err());
-        drop(stream);
-        let _ = harness.finish();
+        assert!(peer(&server, uid, pid).is_ok());
+        assert!(peer(&server, uid.wrapping_add(1), pid).is_err());
+        assert!(peer(&server, uid, pid + 1).is_err());
     }
 
     #[test]

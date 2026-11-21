@@ -91,9 +91,33 @@ MOM 将自身状态保存在 `~/.config/opencode-mom/config.json` 中，仅对�
 | `slim` | `~/.config/opencode/oh-my-opencode-slim.json` | Agent 模型绑定关系 |
 | `omo` | `~/.omo/omo.jsonc` | Category 分类与 Agent 覆盖项 |
 
+## 🖥️ CLI 与浏览器控制台
+
+`opencode-mom-cli` 是管理控制台的独立构建版本，在本地浏览器中运行，与桌面应用互不依赖。
+
+构建方式：
+
+```bash
+npm run build
+cargo build -p mom-cli --locked
+```
+
+生成的可执行文件位于 `target/opencode-mom-cli`，运行时无需 Node.js。
+
+```text
+opencode-mom-cli web [--port N]
+opencode-mom-cli doctor
+```
+
+- `web` 在 `127.0.0.1` 启动控制台并打开浏览器。使用终端打印的一次性配对码登录，配对码 5 分钟后过期。会话仅保存在内存中，刷新页面或打开新标签页都需要重新登录。
+- `doctor` 检查本地 MOM 路径后退出。
+- `--json` 输出机器可读格式；`--help` 列出全部选项。
+
+控制台仅限本地访问，不支持 LAN 或远程访问，也不会更改 MCP Proxy 设置。原生通知、Mini Island、托盘、窗口与电源控制等桌面功能在浏览器中不可用。
+
 ## 🛠️ 本地开发
 
-运行环境：Node.js 22.x、npm、Rust ≥ 1.77.2，以及 Tauri 2 平台依赖。
+运行环境：Node.js 22.x、npm、Rust ≥ 1.90，以及 Tauri 2 平台依赖。
 
 ```bash
 npm ci                 # 安装依赖
@@ -120,7 +144,7 @@ cargo test --manifest-path src-tauri/Cargo.toml    # Rust 后端测试
 - **更新检查机制**：MOM 会自动查询最新 stable 发布（启动后不久以及运行期间定期进行），并在左下角版本号旁显示新版本提示；该提示仅在浏览器中打开 release 页面，不会下载或安装任何内容。离线、限流或暂无发布等失败均静默处理。Beta 用户仅在对应的同版本或更新的 stable 发布时收到更新提示，不会提示后续 beta 版本。
 - **预演模式（Dry Run）**：手动触发时可设置 `dry_run: true`（默认为 `false`），仅预览计算后的版本号与发布说明，不会生成 commit、tag、推送、构建或发布。
 - **发布说明与安全提示**：GitHub Release 说明精准引用 `CHANGELOG.md` 中对应 tag 的章节内容（若缺失则回退到 commit 历史记录），并附带平台安全提示说明。直接推送版本匹配的 `vX.Y.Z` 或 `vX.Y.Z-beta.N` tag 会校验清单一致性并直接发布，不执行 changelog 回写。
-- **权限与重试保护**：工作流使用具备 `contents: write` 权限的内置 `GITHUB_TOKEN`；分支与 tag 规则必须允许 release bot 推送自动生成的 commit 与 tag，Token 写权限本身不会绕过分支保护。发布准备阶段向 `CHANGELOG.md` 顶部追加条目，同步 6 个清单文件（`package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/Info.plist`），保持 `macos-helper` 独立不被修改，并原子推送分支与 tag。所有平台构建成功后才发布；若构建或发布失败，重新运行原有失败工作流即可继续，无需再次递增版本。
+- **权限与重试保护**：工作流使用具备 `contents: write` 权限的内置 `GITHUB_TOKEN`；分支与 tag 规则必须允许 release bot 推送自动生成的 commit 与 tag。发布准备阶段向 `CHANGELOG.md` 顶部追加条目，同步版本相关的清单与锁文件，并原子推送分支与 tag。所有平台构建成功后才发布；若构建或发布失败，重新运行原有失败工作流即可，无需再次递增版本。
 
 ## 📄 开源许可证
 

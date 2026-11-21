@@ -28,7 +28,7 @@ Source-relative paths below are relative to `src/routes/`, not this docs directo
 | Dashboard | `+page.svelte` | Composes runtime selectors, Quick Actions, System Status, Heatmap, and Token Usage; refreshes config on entry and shares one forced activity snapshot between independent periods. |
 | Resource scope | `agents/+page.svelte`, `mcp/+page.svelte`, `skills/+page.svelte` | Local ResourceScope uses saved project roots; Global retains CRUD while project and Global comparison entries are read-only. |
 | Tray lifecycle | `tray/+page.svelte` | Coalesces focus/show events; refreshes config and health when shown. |
-| Cross-route tests | `__tests__/list-refresh.test.ts`, `__tests__/layout-preferences.test.ts` | Cover draft-preserving refresh and window-specific listener cleanup. |
+| Cross-route tests | `__tests__/list-refresh.test.ts` | Cover draft-preserving refresh; window-specific listener cleanup lives in `src/shell/__tests__/ready-console-listeners.test.ts`. |
 
 ## Independent native windows
 

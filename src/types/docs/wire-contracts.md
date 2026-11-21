@@ -4,22 +4,43 @@
 
 | Responsibility | File | Contract |
 | :--- | :--- | :--- |
-| App contract | `app.ts` | `AppState`, `ProjectFolder`, `AppPreferences`, `AppInfo`, `UpdateCheck`, `ProjectPage`, and `CommandError`; project folders, selections, and diagnostics are optional snapshot fields. |
+| App contract | `app.ts` | `AppState` (whose `providers` are `ProviderSummary[]`), `ProjectFolder`, `AppPreferences`, `AppInfo`, `UpdateCheck`, `ProjectPage`, and `CommandError` with optional mutation `outcome`; project folders, selections, and diagnostics are optional snapshot fields. |
 | OpenCode installation | `app.ts` | `OpenCodeInstallation` and `OpenCodeUpdateCheck`; exact nullable binary/version, backend-owned method/reason, manual command, and stable-update availability. |
 | Service target | `app.ts` | `OpenCodeServiceTarget` and `OpenCodeServiceStatus`; Shared/fixed mode, public password presence and nullable connected identity/error fields. |
 | Group contract | `groups.ts` | `Group`, `AgentModelBinding`, and `CategoryMapping`; preset-specific collections can be `null`. |
 | Model contract | `models.ts` | `ModelRef`, `ModelDef`, and `ModelCatalogEntry`; catalog limits and variants have distinct optional/nullable shapes. |
 | Agent contract | `agents.ts` | `AgentDefinition`, typed optional `AgentSourcePreview[]` and `AgentFieldOverride[]`, permissive source records, permission rules, and `AgentWrite` mutation metadata. |
+| Provider/model editors | `providers.ts`, `models.ts` | `Editor<T>`, `FieldOp<T>`, `ProviderSummary`/`ModelSummary`, `ProviderFields`/`ModelFields`, and the `ProviderSection`/`ModelSection` unions. |
 | Resource writes | `mcp.ts`, `skills.ts` | Separate saved entries, creation drafts, and updates carrying expected source/content snapshots. |
 | MCP Proxy contract | `mcp-proxy.ts` | Gateway state, proxy-only settings, MOM HTTP listener settings, proxy server DTOs, import request, and unit close request. |
 
 - **Constant-derived unions**: `agents.ts` and `groups.ts` import and re-export their domain unions from `src/utils/constants.ts`; extend those source constants rather than duplicating unions here.
 - **References and dictionaries**: Use `ModelRef` (`${string}/${string}`) for model bindings; `ProviderDef.models` is a `Record<string, ModelDef>`, while model variants are arrays.
-- **Optional versus null**: Preserve required nullable preset collections in `Group` and optional nullable catalog fields; `AppState.selectedGroupId` can be absent or `null`.
+- **Optional versus null**: Preserve required nullable preset collections in `Group` and optional nullable catalog fields; `AppState.selectedGroupId` can be absent or `null`. `ProviderSummary.package` is always `null` and is not a presence signal; use `hasPackage`.
 - **Project folders**: `ProjectFolder` stores only `id`/`path`; UI derives display names. Optional `AppState.projects`/`selectedProjectId` preserve older payload/mock compatibility.
 - **Open-ended data**: Retain `Record<string, unknown>` for raw/config/settings objects, `unknown` for variant bodies and error detail, and open strings for agent modes and permission effects.
 - **Permission results**: Preserve the `ok` discriminator in `PermissionParse` and `mode` discriminator in `PermissionView`; only successful/rules branches carry rules.
 - **Usage shapes**: Keep timestamped `TokenUsageRecord.time` separate from aggregated `DailyTokenUsage.date`; both retain numeric input/output counts.
+
+## Command errors and mutation outcomes
+
+`CommandError` keeps `code`, `message`, and optional `detail`, and adds optional `outcome` typed as an inline union on `outcome.disposition`. There is no exported TypeScript `MutationDisposition` type; the vocabulary is written once inline in `src/types/app.ts` and the Rust enum of that name in `crates/mom-core/src/error.rs` is the source of truth. Values are `not_dispatched | not_applied | applied | partial | unknown`, serialized snake_case; Rust omits `outcome` entirely when absent.
+
+- **Meaning**: `not_dispatched` — no request left the client. `not_applied` — part of the Rust enum but **no code emits it**; never present it as confirmed no-change. `applied` — acknowledged by the backend; never replay. `partial` — reserved, not emitted by the plugin/reload path. `unknown` — may have been applied; verify by read before deciding whether to retry.
+- **Preserved fields**: `outcome` is additive. Existing `code`/`message`/`detail` semantics, the `ipc_error` fallback, and `conflict`/`busy` codes are unchanged.
+- **Coverage**: Plugin update/removal and OpenCode reload use upstream dispatch evidence. Provider/model editor workers mark returned pre-commit failures `not_applied` and post-commit readback failures `applied`. Absence must not be read as either disposition.
+- **Applied versus readback**: `applied` describes the mutation, not the local state. `reloadOpencode` resolves phase 1 on a trusted adapter ACK (backend `204` or `applied` outcome) and then runs `refreshAll`; when that refresh fails, the promise still rejects with the refresh error plus `outcome: { disposition: 'applied' }`. UI keeps its existing error/recovery path but must offer refresh, not a second reload — replaying an acknowledged reload is the failure mode this field exists to prevent. Absence of `outcome` on a reload error means the reload itself is unresolved.
+- **Editor UI**: Provider/model forms treat `applied` as saved and prevent resubmission after `unknown`, `partial`, or an untagged error. They retain local drafts on failure without placing credentials into recovery state.
+
+## Provider and model editor contracts
+
+`src/types/providers.ts` owns `FieldOp<T>`, `Editor<T>`, `ProviderSummary`, `ProviderFields`, `ProviderSection`, and `ProviderEditor`; `src/types/models.ts` owns `ModelSummary`, `ModelFields`, `ModelSection`, and `ModelEditor`. The backend source is `crates/mom-core/src/providers/editor.rs`.
+
+- **Editor envelope**: `Editor<T>` is `{ summary: T; revision: string }`. `revision` is an opaque backend token compared by the backend; echo it unchanged and never parse or synthesize one.
+- **Field operations**: `FieldOp<T>` is `{ op: 'preserve' } | { op: 'replace'; value: T } | { op: 'clear' }`. Every field is optional, so omission means no change; `clear` removes the field and is decided per field, never blanket-approved.
+- **Summaries exclude values**: `ProviderSummary` carries `package: null` with `hasPackage`, plus `hasApiKey`/`hasBaseUrl`/`hasHeaders` presence booleans; no key, URL, header, or settings value appears. `ModelSummary` exposes metadata and `has_settings`/`has_headers`/`has_variants`, and its `variants` array holds only variant ids. `ModelCatalogEntry.variants` is likewise `Pick<ModelVariant, 'id'>[]`.
+- **Sections**: `ProviderSection` is `package | api_key | base_url | headers`; `ModelSection` is `settings | headers | variants`. Both reads require `expectedRevision`, so a value is fetched only on an explicit revision-matched request.
+- **Migration state**: `AppState.providers` is now `ProviderSummary[]`. Whole-object `ProviderDef`/`ModelDef` no longer cross the registered IPC surface; the types remain for in-process and persistence use. This is working-tree state with no completion claim.
 
 ## Native notification records
 

@@ -1,6 +1,6 @@
 # Local Service Target and Transport Lifetimes
 
-Paths in this table are relative to `src-tauri/src/opencode/`.
+Paths in this table are relative to `crates/mom-core/src/opencode/`.
 
 ## Key Files
 

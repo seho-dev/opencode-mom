@@ -32,7 +32,7 @@ src/routes/                         # SvelteKit page module
 | Dashboard | `+page.svelte` | Runtime actions, status, and shared activity reads. |
 | Agent drafts | `agents/agentForm.ts` | Validation, model selection, and permission editing. |
 | Document editors | `mcp/McpForm.svelte`, `skills/SkillForm.svelte` | Full-document editing with source snapshots. |
-| Cross-route checks | `__tests__/list-refresh.test.ts`, `__tests__/layout-preferences.test.ts` | Draft retention and listener cleanup. |
+| Cross-route checks | `__tests__/list-refresh.test.ts` | Draft retention. Window listener cleanup lives in `src/shell/__tests__/ready-console-listeners.test.ts`. |
 
 ## Conventions
 

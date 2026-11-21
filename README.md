@@ -92,9 +92,33 @@ Notification settings are stored as `state.notifications` (default disabled), in
 | `slim` | `~/.config/opencode/oh-my-opencode-slim.json` | Agent model bindings |
 | `omo` | `~/.omo/omo.jsonc` | Categories & agent overrides |
 
+## 🖥️ CLI and Browser Console
+
+`opencode-mom-cli` is a standalone build of the management console. It runs locally in your browser and is independent of the desktop app.
+
+Build it with:
+
+```bash
+npm run build
+cargo build -p mom-cli --locked
+```
+
+The executable is `target/opencode-mom-cli`; it needs no Node.js at runtime.
+
+```text
+opencode-mom-cli web [--port N]
+opencode-mom-cli doctor
+```
+
+- `web` starts the console on `127.0.0.1` and opens your browser. Sign in with the one-time code printed in the terminal; it expires after 5 minutes. Sessions are memory-only, so reloading or opening a new tab requires signing in again.
+- `doctor` checks local MOM paths and exits.
+- `--json` produces machine-readable output; `--help` lists all options.
+
+The console is local-only, with no LAN or remote access, and does not change MCP Proxy settings. Desktop features such as native notifications, Mini Island, tray, window and power controls are unavailable in the browser.
+
 ## 🛠️ Development
 
-Requirements: Node.js 22.x, npm, Rust ≥ 1.77.2, and Tauri 2 system prerequisites.
+Requirements: Node.js 22.x, npm, Rust ≥ 1.90, and Tauri 2 system prerequisites.
 
 ```bash
 npm ci                 # Install dependencies
@@ -121,7 +145,7 @@ The project uses the GitHub Actions **Release** workflow on the default branch:
 - **Update Checks**: MOM queries the latest stable release automatically (shortly after launch and periodically while running) and shows a new-version hint next to the version in the bottom-left corner; the hint only opens the release page, nothing is downloaded or installed. Offline, rate-limited, or missing-release failures are silent. Beta builds are notified only when the matching or newer stable release is published; they are never prompted for subsequent beta releases.
 - **Dry Run**: Pass `dry_run: true` on manual dispatch (defaults to `false`) to preview the resolved version and notes without committing, tagging, pushing, building, or publishing.
 - **Notes & Safety Notice**: GitHub Release notes use the exact tagged section from `CHANGELOG.md` (falling back to commit history if absent) with platform security notices appended. Pushing a version-matching `vX.Y.Z` or `vX.Y.Z-beta.N` tag directly verifies manifests and publishes without changelog writeback.
-- **Pipeline & Permissions**: The workflow uses the built-in `GITHUB_TOKEN` with `contents: write`; branch and tag rules must permit the release bot's generated commit and tag. Token write permission alone does not bypass branch protection. Release preparation prepends `CHANGELOG.md`, synchronizes 6 manifests (`package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/Info.plist`) while leaving `macos-helper` untouched, and pushes the branch and tag atomically. Publication waits for all platform builds. If build or publish fails, rerun the original failed workflow without another version bump.
+- **Pipeline & Permissions**: The workflow uses the built-in `GITHUB_TOKEN` with `contents: write`; branch and tag rules must permit the release bot's generated commit and tag. Release preparation prepends `CHANGELOG.md`, synchronizes version manifests and lockfiles, and pushes the branch and tag atomically. Publication waits for all platform builds. If build or publish fails, rerun the original failed workflow without another version bump.
 
 ## 📄 License
 

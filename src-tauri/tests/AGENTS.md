@@ -2,14 +2,17 @@
 
 ## Overview
 
-Public-crate integration tests cover configuration, projection, and resource workflows against real temporary filesystem fixtures without launching the Tauri shell. An optional smoke test reads existing machine configuration but never mutates it.
+Public-crate integration tests cover configuration, projection, and resource workflows against real temporary filesystem fixtures without launching the Tauri shell. An optional smoke test reads existing machine configuration but never mutates it. The opt-in Unix `publication-test` additionally launches a test-enabled desktop binary with an isolated home.
 
 ## Directory Structure
 
 ```text
 tests/
-├── app.rs        # App config, agents and group projection
-└── resources.rs  # Resource discovery, mutations and catalog fixtures
+├── app.rs          # App config, agents and group projection
+├── mcp_scope.rs    # Shared MCP scope and snapshot guards (project update/toggle/delete)
+├── path_domains.rs # Config path domains across command/agent sources
+├── publication_signal.rs # Opt-in real-process publication and shutdown test
+└── resources.rs    # Resource discovery, mutations and catalog fixtures
 ```
 
 ## Key Files
@@ -17,6 +20,8 @@ tests/
 | Responsibility | File | Description |
 | :--- | :--- | :--- |
 | App workflows | `app.rs` | Isolated app/group/agent fixtures and snapshot round-trips. |
+| Path domains | `path_domains.rs` | `ConfigPaths` domain boundaries for command/agent/behavior sources, including absolute and parent-relative overrides; thin integration layer over the `mom-core` unit tests. |
+| Publication and shutdown | `publication_signal.rs` | Unix test-feature binary, publication barriers, signals, listener release, and owned process termination; not a production release feature. |
 | Resource workflows | `resources.rs` | Scope, provenance, guarded writes, and loopback catalog fixtures. |
 | Real-home exception | `app.rs` | Optional read-only smoke coverage, never a source of mutation fixtures. |
 

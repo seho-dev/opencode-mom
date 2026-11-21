@@ -2,42 +2,33 @@
 
 ## Overview
 
-Domain-scoped Tauri handlers validate requests, adapt wire DTOs, and delegate backend operations. This directory owns IPC exposure and notifications, not persistence, native policy, or OpenCode transport implementations.
+Domain modules provide shared operations and a small set of Tauri handlers for bootstrap and native platform actions. Handlers validate requests, adapt wire DTOs, and delegate backend work. This directory owns those platform commands and desktop owner hooks, not business IPC exposure, persistence, native policy, or OpenCode transport implementations.
 
 ## Directory Structure
 
 ```text
 commands/
-├── mod.rs          # Domain exports and tray re-exports
-├── agent.rs        # Agent DTOs and mutations
-├── app.rs          # App state, projects and HTTP settings
-├── app/            # App command regression tests
+├── mod.rs          # Platform exports and blocking task boundary
+├── app.rs          # Folder picker and preferences owner hook
 ├── autostart.rs    # Platform autostart
-├── group.rs        # Group mutations
-├── island.rs       # Mini Island IPC
-├── mcp_proxy.rs    # Proxy configuration and runtime IPC
-├── mcp_proxy/      # Proxy command tests
-├── model.rs        # Model mutations and reference guards
-├── opencode.rs     # Local service and CLI operations
+├── logging.rs      # Native log-directory opener
+├── notifications.rs # Native notification settings opener
+├── opencode.rs     # Service-target owner hook
 ├── power.rs        # Managed power boundary
-├── provider.rs     # Provider mutations
-├── resources.rs    # MCP and skill operations
-└── updates.rs      # Manual checks and fixed project links
+└── updates.rs      # Fixed project-page opener
 ```
 
 ## Key Files
 
 | Responsibility | File | Description |
 | :--- | :--- | :--- |
-| Command exposure | `mod.rs` | Re-export handlers registered by the crate root. |
-| App boundary | `app.rs` | Return app state and manage preferences, projects, shared HTTP settings, and Bearer key rotation. |
-| Resource mutations | `agent.rs`, `resources.rs` | Enforce scope and source-snapshot guards before domain calls. |
-| Local service | `opencode.rs`, `island.rs` | Adapt service-target and generation-bound action requests. |
-| Proxy lifecycle | `mcp_proxy.rs` | Adapt revision-guarded saves, imports, and unit teardown. |
+| Command exposure | `mod.rs` | Re-export the small platform command set registered by the crate root and shared functions used by HTTP owner hooks and regression tests. |
+| App boundary | `app.rs` | Open the native folder picker and apply saved preferences to desktop services. |
+| Local service | `opencode.rs` | Reconcile native monitors after a service-target change. |
 
 ## Conventions
 
-- **Exposure**: Keep handlers in their domain module, re-export them through mod.rs, and register snake_case commands in the crate root without moving persistence into IPC code.
+- **Exposure**: The crate root registers 12 Tauri IPC commands: `management_bootstrap` plus open-notification-settings, open-logs-directory, pick-project-folder, open-project-page, lid-protection read/write, tray/window open/hide/quit, and autostart read/write. Everything else is exposed through the authenticated loopback management API with desktop owner hooks. Keep platform handlers in their domain module, re-export them through `mod.rs`, and register snake_case commands in the crate root without moving persistence into IPC code. Desktop owner hooks are ordinary Rust functions, not IPC handlers.
 - **Results**: Return the shared AppError contract and stable wire DTOs; validate inputs and referenced resources before invoking mutations, preserving missing, stale, and busy distinctions.
 - **Resource safety**: Reject project-scoped writes before filesystem access; existing agent updates must echo backend source/content snapshots unchanged rather than regenerating JSON through JavaScript.
 - **Blocking work**: Offload blocking filesystem, HTTP, chooser, and opener work through existing task helpers; retain owned publication and teardown inside the service that commits the mutation.

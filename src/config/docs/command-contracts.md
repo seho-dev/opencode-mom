@@ -8,7 +8,7 @@ This directory connects typed command calls to shared application state and Svel
 
 ## Command translation and lazy tools
 
-- **Adapter injection**: Keep command translation in `createTauriAdapter`; `createCommandAdapter` supplies the lazy Tauri import and normalizes unstructured failures to `ipc_error`.
+- **Adapter injection**: `createTauriAdapter` translates the native/platform command subset. The runtime adapter is `createTransportBootstrap`: business operations use the authenticated loopback management HTTP API, while only native/platform actions use Tauri IPC. Do not target the unregistered legacy command names for business operations.
 
 - **Manual updates**: `getAppInfo`, `checkForUpdates`, and `openProjectPage` pass through typed results/errors without tracked mutations, snapshot fields, refreshes, or startup prefetch; only `openProjectPage` carries `{ page }`.
 
@@ -16,7 +16,17 @@ This directory connects typed command calls to shared application state and Svel
 
 - **Prompt generation**: `generatePrompt(request)` forwards to `opencode_generate_prompt` through the service-target guard, without `run()`, refresh, retries, draft recovery or retained input/output. Rust owns preset instructions; applying generated text and saving remain separate form actions.
 
-- **Plugin package updates**: `updatePluginPackage(target)` forwards to backend `update_plugin_package` with Global-only scope. Updating validates Global eligibility and health before dispatch; HTTP 204 from the runtime confirms success and resolves void. The subsequent UI runtime list query is an independent read where status-unavailable warnings do not alter the confirmed update. On network timeout or bad HTTP status, the outcome is unknown without automatic retries. Safe diagnostic categories surface as `detail` strings on the existing `configuration_failed` code.
+- **Provider/model editors and sections**: `getProviderEditor(id)` → `get_provider_editor`, `getProviderSection(id, expectedRevision, section)` → `get_provider_section`, `getModelEditor(ref)` → `get_model_editor`, `getModelSection(ref, expectedRevision, section)` → `get_model_section`. Editors return `{ summary, revision }` with an opaque revision. Sections are `package | api_key | base_url | headers` for providers and `settings | headers | variants` for models; each requires the caller's `expectedRevision` and returns `Option<unknown>`. These are explicit revision-gated reads of local files, not an authenticated HTTP surface, and they do not refresh global config or enter mutation tracking.
+
+- **Provider/model field writes**: `createProviderFields({ name, fields })`, `updateProviderFields({ id, expectedRevision, fields })`, `createModelFields({ providerId, id, fields })`, `updateModelFields({ ref, expectedRevision, fields })` map to `create_provider_fields`, `update_provider_fields`, `create_model_fields`, `update_model_fields`; model wires are `modelRef`-cased. They run through `run()` because global state holds providers/models, return the resulting editor, and never send a whole `ProviderDef`/`ModelDef`. The legacy `create_provider`/`update_provider`/`create_model`/`update_model` commands still exist in the backend but are not registered, so the adapter must not target them.
+
+- **Field operations**: `FieldOp<T>` is `{ op: 'preserve' } | { op: 'replace', value: T } | { op: 'clear' }`. Omitted fields and `preserve` keep stored values; `clear` removes optional fields except for the documented model-name normalization. Returned pre-commit editor errors carry `not_applied`; post-commit readback failures carry `applied`. A lost worker result may have no outcome and must not be treated as a confirmed rejection.
+
+- **Plugin package updates**: `updatePluginPackage(target)` forwards to backend `update_plugin_package` with Global-only scope. Updating validates Global eligibility and health before dispatch; HTTP 204 from the runtime confirms success and resolves void. The subsequent UI runtime list query is an independent read where status-unavailable warnings do not alter the confirmed update. On network timeout or bad HTTP status, the outcome is unknown without automatic retries. Safe diagnostic categories surface as `detail` strings on the existing `configuration_failed` code. See [update and removal target generations](#update-and-removal-target-generations).
+
+- **Mutation outcome evidence**: Errors may carry optional `outcome: { disposition }`. The Rust enum is `MutationDisposition` (`not_dispatched | not_applied | applied | partial | unknown`); the frontend type is a plain inline string union on `CommandError.outcome`. The backend sets it from dispatch evidence, the store validates and preserves it, and secret-draft normalization keeps the disposition while dropping payload detail. Editor forms prevent resubmission after `unknown` or `partial` and treat `applied` as already saved; no automatic retry is performed.
+
+- **Editor versus upstream evidence**: Provider/model editor workers annotate returned pre-commit errors as `not_applied` and preserve existing outcomes. Plugin update/removal use their upstream dispatch evidence; an untagged error or lost worker result must not be treated as confirmed no-change.
 
 - **Native OS notifications**: `getNotificationSettings()` and `setNotificationSettings(settings)` lazily forward to backend `get_notification_settings` / `set_notification_settings` with typed `NotificationSettings` (`{ enabled, agentCompleted, approvalRequired, agentError }`). They are untracked pass-throughs without `AppState`, snapshots, recovery, prefetch, or `localStorage`; `enabled` defaults `false` and the three categories default `true` but have no effect when off. Failure surfaces as `CommandError`, matching the frontend type. OS notification settings and DND / Focus modes govern delivery; Windows requires the installed app.
 
@@ -46,16 +56,31 @@ This directory connects typed command calls to shared application state and Svel
 
 - **Island generation guard**: Messages/send/permission reply/question reply/cancel/interruption require the caller's displayed generation as the final numeric argument; forward exact `expectedConnectionGeneration` without defaults/current-state autofill. Backend rejects stale epochs before target reads/mutations; propagate conflicts without new-generation retries. Cache snapshot/refresh/view calls stay unchanged.
 
+## Update and removal target generations
+
+- **Committed upstream mutations**: `updatePluginPackage(target)` and `removePluginDeclaration(plan)` run through the service-target guard with `committedMutation` set. A validated generation snapshot is still required before dispatch, but the post-call check is skipped: an acknowledged runtime write stays committed even when the service target changes mid-flight.
+
+- **Reads stay strict**: Every other guarded call, including the plugin runtime list read that follows an update, still revalidates the generation and discards stale responses. Post-commit target movement never rewrites the confirmed write as failure.
+
+- **Reload ACK versus refresh failure**: `reloadOpencode` separates two phases. Phase 1 is `adapter.opencodeReload()`; a resolved promise is a trusted backend ACK (`204`, or `applied` outcome) and commits the reload. Phase 2 is `refreshAll()`. If phase 1 fails, the backend error is reported unchanged — including `not_dispatched` versus `unknown`. If phase 1 succeeds and phase 2 fails, the call still rejects and the normal readback/recovery UX still runs (the store keeps `config.error`, `reloading` clears in `finally`, and form/draft state is untouched by the `refresh` failure), but the reported error is the refresh error with `outcome: { disposition: 'applied' }`.
+
+- **No replay**: `applied` means the reload already landed on the service; the failed part is only the local reread. Retrying the reload would re-dispatch an acknowledged mutation. The correct user action is a plain refresh/readback (`refreshAll`, `reloadKeepingDraft`, or route-level refresh), never a second `reloadOpencode`. UI and future callers must treat `applied` as "do not replay this mutation", which is distinct from `unknown` (may have landed, verify by read before deciding) and `not_dispatched` (safe to re-attempt).
+
+- **Store-side evidence**: Plugin update/removal errors carry outcome only from the backend dispatch path (`not_dispatched`, `unknown`); their success resolves void and no `applied` is emitted for them. Removal has no outcome tagging at all beyond those inherited backend errors.
+
 ## Implementation references
 
 | Responsibility | File | Description |
 | --- | --- | --- |
-| Command boundary | `adapter.ts` | `CommandAdapter` defines IPC operations; `createTauriAdapter(invoke)` maps command names and arguments. |
+| Command boundary | `adapter.ts`, `transport.ts` | `CommandAdapter` defines operations; `createTauriAdapter(invoke)` maps the native/platform command subset, and `createTransportBootstrap` routes business operations to the authenticated loopback HTTP API. |
 | Compatibility | `adapter.ts` | `groupTypeToWire` writes `opencode`/`slim`/`oh-my-openagent`; `groupTypeFromWire` accepts only frozen wire types `opencode`/`slim`/`oh-my-openagent` and rejects unknown/legacy values (`native`/`omo`). |
+| Shared pure core | `crates/mom-core/` | `mom-core` crate re-exported through `src-tauri/src/lib.rs`: `error` (codes, `MutationDisposition`, `MutationOutcome`, `AppError`) plus `jsonc` and `agents_md`. No Tauri dependency, so its check/clippy/dependency tree run without the desktop crate. |
 
 ## Prompt regression coverage
 
 `__tests__/prompt-generation.test.mjs` covers one-shot generation IPC, private-state isolation and service-target guards.
+
+`__tests__/resources-bridge.test.mjs` covers resource-write refresh isolation and, separately, provider/model create/update recovery redaction: failed payloads set `draftRecovery.payload` to `null`, `error.detail` is undefined, the validated `outcome` survives, and the canaries never appear in serialized `[store.error, store.draftRecovery]`. That proves the store recovery path only; it is not evidence that provider/model handling is secret-safe end to end.
 
 ### Token usage snapshots
 

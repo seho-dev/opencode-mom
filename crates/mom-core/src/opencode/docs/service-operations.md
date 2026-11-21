@@ -4,7 +4,7 @@
 
 Integrates with the CLI for binary discovery, installation inspection and explicit stable V2 upgrades. One selected local service powers model catalogs, reload, active counts, usage and Mini Island: validated Shared Service by default, or an explicit fixed loopback V2 endpoint without fallback/bootstrap. Usage scans bounded HTTP pages with fork-aware attribution; Island uses the same pinned transport asynchronously.
 
-Paths in this table are relative to `src-tauri/src/opencode/`.
+Paths in this table are relative to `crates/mom-core/src/opencode/`.
 
 ## Key Files
 
@@ -16,7 +16,7 @@ Paths in this table are relative to `src-tauri/src/opencode/`.
 | Bounded collection | `command.rs` | `collect_output` drains stdout without blocking indefinitely and reaps only its direct child. |
 | Model catalog | `models.rs` | GET `/api/model` with captured `location[directory]`, enabled `providerID/modelID` refs plus configured models/metadata. |
 | Reload | `reload.rs` | `reload_via_service` uses POST `/api/location/reload`, bounded five-second dispatch, 204 success, no retry. |
-| Active work | `active.rs` | `active_sessions_via_service` uses GET `/api/session/active`, shared strict map/object parser and running-session count. |
+| Active work | `active.rs` | `active_sessions_via_service` uses GET `/api/session/active`; the strict map/object parser and running-session count live in `crates/mom-core/src/opencode/active.rs`. |
 | Mini Island | `island.rs`, `island/` | Async managed V2 requests, public camelCase DTOs, bounded snapshots/messages, guarded writes and live-only SSE. |
 | Usage attribution | `token_usage.rs` | `token_usage_records_via_service` scans timelines and returns only `{time, input, output}`. |
 | Prompt generation | `generate.rs`, `generate/tests.rs` | Bounded one-shot prompt assistance and mock-only transport checks. |
@@ -51,7 +51,7 @@ Paths in this table are relative to `src-tauri/src/`.
 
 | Responsibility | File | Description |
 | :--- | :--- | :--- |
-| OpenCode installation | `opencode/installation.rs` | Local exact-binary ownership inspection, explicit stable V2 checks and guarded Unix curl/npm/bun/pnpm/yarn native upgrades without OpenCode service lifecycle actions. |
+| OpenCode installation | `crates/mom-core/src/opencode/installation.rs` (workspace-relative) | Local exact-binary ownership inspection, explicit stable V2 checks and guarded Unix curl/npm/bun/pnpm/yarn native upgrades without OpenCode service lifecycle actions. The upgrade lock is owned by mom-core. |
 
 ### Publication and Lifecycle Rules
 

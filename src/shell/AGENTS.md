@@ -4,12 +4,14 @@
 
 Provides persistent application chrome, desktop/mobile navigation, appearance controls, feedback,
 and the loading overlay. `AppShell` renders route content; `src/routes/+layout.svelte` supplies
-config/i18n contexts and mounts shell and splash only outside `/tray`.
+the route content to `TransportGate`, which establishes the management session before mounting
+the console. Desktop connection failures retry native bootstrap. CLI browser sessions use pairing.
 
 ## Directory Structure
 
 ```text
 shell/
+├── TransportGate.svelte       # Management session and connection recovery
 ├── AppShell.svelte            # Chrome, route composition, update polling
 ├── AppHeader.svelte           # Mobile menu, appearance, GitHub
 ├── AppSidebar.svelte          # Desktop links, version, new-version hint

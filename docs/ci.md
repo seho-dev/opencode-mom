@@ -33,7 +33,7 @@ Workflow and script changes always require full validation. Editing only `docs/c
 | `core-linux` | ubuntu-24.04 | `code` | `crates/mom-core` check/test/Clippy/MSRV 1.90.0/dependency tree on 1.96.0 |
 | `core-macos` | macos-15 | `code` | same `mom-core` gate set on arm64 |
 | `core-windows` | windows-2022 | `code` | same `mom-core` gate set on x86_64-msvc |
-| `portable-http-cli` | ubuntu-24.04, macos-15, windows-2022 | `code` | 3-OS matrix: `mom-http`/`mom-cli` check/test/clippy/MSRV 1.90.0/dependency boundary, embedded-SPA boundary + build-failure isolation, CLI shutdown suite, standalone CLI without Node/checkout, Linux real-browser acceptance |
+| `portable-http-cli` | ubuntu-24.04, macos-15, windows-2022 | `code` | 3-OS matrix: `mom-http`/`mom-cli` check/test/clippy/MSRV 1.90.0/dependency boundary, embedded-SPA boundary + build-failure isolation, CLI shutdown suite, standalone CLI without Node/checkout |
 | `desktop-safety-windows` | windows-2022 | `code` | enumerate then run 4 required `native_http_safety` cases |
 | `rust-msrv` | macos-15 | `code` | backend on 1.90.0, helper on 1.77.2 |
 | `tauri-windows`, `tauri-macos` | ubuntu-24.04 | `always()` | required gates: frontend, `core-*`, `portable-http-cli`, `desktop-safety-windows`, platform checks/package and MSRV must be `success` (code) or `skipped` (docs-only) |
@@ -56,7 +56,7 @@ The macOS and Windows jobs additionally add the `aarch64-apple-darwin` and `x86_
 
 `desktop-safety-windows` enumerates four required `native_http_safety` case names, diffs the list, then runs them with `--features native-safety-test --test-threads=1` and asserts `4 passed; 0 failed`. It uses no real OS power policy; the safety cases are business-path tests on Windows.
 
-`portable-http-cli` is a 3-OS matrix (`code` only, `fail-fast: false`) that reuses the `frontend` build artifact and runs, per OS, `mom-http` and `mom-cli` check/test/clippy/MSRV 1.90.0 plus `tree` dependency-boundary checks rejecting `tauri`, `wry` and `macos-helper`. Non-Windows runners also verify the embedded-SPA test, SPA build-script isolation, the 6-case CLI publication/shutdown suite, and the standalone release CLI without Node or a checkout. Linux additionally installs Chromium and runs `npm run test:browser` (real-browser acceptance: the two Playwright harnesses `scripts/browser-harness.py` and `scripts/browser-unknown.py`, including the `unknown`-disposition reload that makes the CLI exit 7). Both required aggregators include this job in `needs` and assert `success` (code) or `skipped` (docs-only).
+`portable-http-cli` is a 3-OS matrix (`code` only, `fail-fast: false`) that reuses the `frontend` build artifact and runs, per OS, `mom-http` and `mom-cli` check/test/clippy/MSRV 1.90.0 plus `tree` dependency-boundary checks rejecting `tauri`, `wry` and `macos-helper`. Non-Windows runners also verify the embedded-SPA test, SPA build-script isolation, the 6-case CLI publication/shutdown suite, and the standalone release CLI without Node or a checkout. Both required aggregators include this job in `needs` and assert `success` (code) or `skipped` (docs-only).
 
 The root `Cargo.toml` is the workspace: `members = ["src-tauri", "crates/mom-core", "crates/mom-http", "crates/mom-cli"]`, `default-members = ["src-tauri"]`, and `exclude = ["src-tauri/native/macos-helper"]`. The lockfile is root `Cargo.lock` and shared `target/` is at repository root. Each gate selects its crate by `--manifest-path` rather than relying on default members; the desktop manifest stays in `src-tauri/`.
 

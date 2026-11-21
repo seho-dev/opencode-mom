@@ -46,12 +46,13 @@ flowchart LR
   B["CLI browser"] -->|POST pairing with terminal code| P["CLI mom-http · exchange one-time code"]
   C["One-shot CLI"] --> A["Issue token in process"]
   I --> S["Bearer token from the owning listener"]
-  P --> S
+  P --> H["HttpOnly session cookie from the CLI listener"]
   A --> S
   S --> R["Authenticated /api/v1 requests"]
+  H --> R
 ```
 
-GUI does not accept browser pairing. The CLI browser code expires after five minutes and can only be used once; the browser retains its session only in memory. One-shot CLI commands shut down their temporary listener after use.
+GUI does not accept browser pairing. The CLI browser code expires after five minutes and can only be used once. The browser uses an HttpOnly session cookie across reloads and tabs. The CLI listener retains the session verifier in memory. One-shot CLI commands shut down their temporary listener after use.
 
 ## Stack
 
@@ -84,7 +85,7 @@ The desktop manifest stays in `src-tauri/`; the Cargo workspace root and its `ta
 
 - **Documentation**: Write all repository documentation in English; `README.md` is the canonical README. This does not change the app's supported UI languages.
 - **Svelte 5 runes only**: `$state`/`$derived`/`$props`/`$effect`; no Svelte stores.
-- **Transport boundary**: Business operations go through the authenticated loopback management API (`mom-http`) via `src/config/transport.ts` (direct `fetch`, Bearer token). The frontend `CommandAdapter` maps typed calls onto those HTTP routes; Tauri IPC is reserved for the 12 bootstrap/platform commands (window, tray, power, autostart, folder picker, notification settings/logs openers). See `scripts/command-surface.test.mjs`.
+- **Transport boundary**: Business operations go through the authenticated loopback management API (`mom-http`) via `src/config/transport.ts` (Bearer for Tauri, session cookie for the CLI browser). The frontend `CommandAdapter` maps typed calls onto those HTTP routes; Tauri IPC is reserved for the 12 bootstrap/platform commands (window, tray, power, autostart, folder picker, notification settings/logs openers). See `scripts/command-surface.test.mjs`.
 - **i18n**: route every user-visible string through keys in `en.ts` and `zh.ts`; keep both dictionaries in sync. Code comments in English.
 - **Backend errors**: return `AppError` codes (`not_found`, `references_blocked`, `validation_failed`, `configuration_failed`); the frontend `CommandError` mirrors them.
 - **Tests**: `.test.ts` (Vitest + jsdom, `src/test-utils/`) for component behavior, `.test.mjs` (node `--test`) for pure logic; Rust tests live in module `tests.rs` files or `src-tauri/tests/`.
@@ -93,5 +94,7 @@ The desktop manifest stays in `src-tauri/`; the Cargo workspace root and its `ta
 
 ## Agent Team
 
-- @doc: Any document drafting or revision work
-- @test: Any test-related work
+Delegate through the `subagent` tool; do not perform these tasks directly:
+
+- Documentation drafting or revision (reports, guides, README updates) → launch agent `doc`.
+- Test design, authoring, execution, or review → launch agent `test`.

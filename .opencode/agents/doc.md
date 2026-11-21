@@ -2,11 +2,10 @@
 description: Documentation specialist for technical writing. Handles user feedback reports, review feedback reports, and general technical docs. Use when writing documentation, authoring markdown, generating reports, or updating module knowledge bases.
 mode: subagent
 model: main/mini#low
-temperature: 0.2
-tools:
-  write: true
-  edit: true
-  read: true
+permissions:
+  - action: bash
+    resource: "*"
+    effect: deny
 ---
 
 ## Scope

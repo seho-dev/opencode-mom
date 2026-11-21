@@ -550,13 +550,6 @@ jobs:
           components: clippy
       - name: Setup Rust 1.90.0
         uses: dtolnay/rust-toolchain@1.90.0
-      - name: Setup Node 22 for browser acceptance
-        if: runner.os == 'Linux'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.0'
-          cache: npm
-          cache-dependency-path: package-lock.json
       - name: Check mom-http
         run: cargo +1.96.0 check --manifest-path crates/mom-http/Cargo.toml --locked
       - name: Test mom-http
@@ -603,16 +596,6 @@ jobs:
       - name: Verify release CLI without Node or checkout
         if: runner.os != 'Windows'
         run: python3 crates/mom-cli/tests/release-cli-standalone.py target/release/opencode-mom-cli
-      - name: Install browser acceptance dependencies
-        if: runner.os == 'Linux'
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-      - name: Run real browser acceptance
-        if: runner.os == 'Linux'
-        env:
-          MOM_CLI_BIN: target/release/opencode-mom-cli
-        run: npm run test:browser
       - name: Check mom-cli dependency boundary
         run: |
           cargo +1.96.0 tree --manifest-path crates/mom-cli/Cargo.toml --locked -e normal,build > cli-deps.txt

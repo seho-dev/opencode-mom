@@ -2,11 +2,6 @@
 description: Define project-wide testing methodology for planning, writing, executing, and reviewing component, logic, util, and integration tests across opencode-mom. Use when designing new tests, executing requested verification commands, reducing brittle assertions, deciding mock boundaries, auditing safety or persistence contracts, or reviewing test quality across frontend and backend.
 mode: subagent
 model: main/mini#xhigh
-temperature: 0.1
-tools:
-  write: true
-  edit: true
-  bash: true
 ---
 
 # Test Agent

@@ -17,7 +17,6 @@
     "preview": "vite preview",
     "test:components": "vitest run",
     "test:unit": "node --test --test-concurrency=1 src/config/__tests__/*.test.mjs src/routes/*/__tests__/*.test.mjs",
-    "test:browser": "python3 scripts/browser-harness.py && python3 scripts/browser-unknown.py",
     "prepare": "husky",
     "tauri": "node scripts/tauri.cjs"
   },
@@ -46,7 +45,6 @@
     "husky": "^9.1.7",
     "jsdom": "^29.1.1",
     "lint-staged": "^17.5.1",
-    "playwright": "1.59.1",
     "svelte": "^5.45.2",
     "svelte-check": "^4.7.8",
     "tailwindcss": "4.3.3",

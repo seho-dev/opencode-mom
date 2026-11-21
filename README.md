@@ -110,11 +110,11 @@ opencode-mom-cli web [--port N]
 opencode-mom-cli doctor
 ```
 
-- `web` starts the console on `127.0.0.1` and opens your browser. Sign in with the one-time code printed in the terminal; it expires after 5 minutes. Sessions are memory-only, so reloading or opening a new tab requires signing in again.
+- `web` starts the console on `127.0.0.1` and opens your browser. Sign in with the one-time code printed in the terminal. The code expires after five minutes. An HttpOnly session cookie keeps you signed in across reloads and tabs at the same console address. The CLI keeps the session in memory, so restarting the CLI requires pairing again.
 - `doctor` checks local MOM paths and exits.
 - `--json` produces machine-readable output; `--help` lists all options.
 
-The console is local-only, with no LAN or remote access, and does not change MCP Proxy settings. Desktop features such as native notifications, Mini Island, tray, window and power controls are unavailable in the browser.
+The management console is local-only. It supports diagnostic logs, MCP Proxy management, and external MCP HTTP settings when the corresponding services are available. Those settings apply to a separate listener. Desktop features such as native notifications, Mini Island, tray, window and power controls are unavailable in the browser.
 
 ## 🛠️ Development
 

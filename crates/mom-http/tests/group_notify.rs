@@ -77,14 +77,16 @@ async fn pair(listener: &Listener, client: &Client) -> String {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    body["data"]["token"].as_str().unwrap().to_owned()
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    cookie_hdr.split(';').next().unwrap().trim().to_owned()
 }
 
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    token: String,
+    cookie: String,
     client: Client,
     origin: String,
 }
@@ -94,7 +96,7 @@ async fn start(hooks_for: impl FnOnce(&ConfigPaths) -> OwnerHooks) -> Harness {
     let paths = ConfigPaths::for_home(home.path());
     seed_opencode(&paths);
     let mut hooks = hooks_for(&paths);
-    hooks.allow_browser_pairing = true;
+    hooks.auth_mode = mom_http::server::AuthMode::Browser;
     let listener = Listener::bind_with_hooks(
         0,
         paths,
@@ -105,12 +107,12 @@ async fn start(hooks_for: impl FnOnce(&ConfigPaths) -> OwnerHooks) -> Harness {
     .await
     .unwrap();
     let client = client();
-    let token = pair(&listener, &client).await;
+    let cookie = pair(&listener, &client).await;
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
     Harness {
         _home: home,
         listener,
-        token,
+        cookie,
         client,
         origin,
     }
@@ -120,7 +122,9 @@ impl Harness {
     fn post(&self, suffix: &str, body: Value) -> reqwest::RequestBuilder {
         self.client
             .post(format!("{}{suffix}", self.origin))
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
+            .header("origin", &self.origin)
             .json(&body)
     }
 
@@ -244,12 +248,14 @@ async fn portable_owner_without_notification_hook_still_switches() {
     .await
     .unwrap();
     let client = client();
-    let token = pair(&listener, &client).await;
+    let cookie = pair(&listener, &client).await;
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
     let post = |suffix: &str, body: Value| {
         client
             .post(format!("{origin}{suffix}"))
-            .bearer_auth(&token)
+            .header("cookie", &cookie)
+            .header("x-mom-session", "1")
+            .header("origin", &origin)
             .json(&body)
     };
 

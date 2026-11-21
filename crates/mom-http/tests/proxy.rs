@@ -34,7 +34,7 @@ async fn unused_port() -> u16 {
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    token: String,
+    cookie: String,
     client: Client,
     origin: String,
     proxy: Option<Arc<ProxyService>>,
@@ -50,7 +50,8 @@ impl Harness {
 
     async fn get(&self, suffix: &str) -> Response {
         self.req(Method::GET, suffix)
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .send()
             .await
             .unwrap()
@@ -58,7 +59,8 @@ impl Harness {
 
     async fn post(&self, suffix: &str, body: Value) -> Response {
         self.req(Method::POST, suffix)
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .json(&body)
             .send()
             .await
@@ -67,7 +69,8 @@ impl Harness {
 
     async fn put(&self, suffix: &str, body: Value) -> Response {
         self.req(Method::PUT, suffix)
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .json(&body)
             .send()
             .await
@@ -77,7 +80,8 @@ impl Harness {
     /// PUT a pre-serialized body so tests can control exact byte size.
     async fn put_raw(&self, suffix: &str, body: String) -> Response {
         self.req(Method::PUT, suffix)
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .header("content-type", "application/json")
             .body(body)
             .send()
@@ -130,7 +134,7 @@ async fn start(inject: bool) -> Harness {
     } else {
         (OwnerHooks::default(), None, None)
     };
-    hooks.allow_browser_pairing = true;
+    hooks.auth_mode = mom_http::server::AuthMode::Browser;
     let listener = Listener::bind_with_hooks(
         0,
         paths,
@@ -156,12 +160,14 @@ async fn start(inject: bool) -> Harness {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
-        token,
+        cookie,
         client,
         origin,
         proxy,
@@ -448,7 +454,8 @@ async fn injected_management_token_does_not_authenticate_external_listener() {
     let response = harness
         .client
         .get(format!("http://{addr}/mcp-proxy?server=svc-1"))
-        .bearer_auth(&harness.token)
+        .header("cookie", &harness.cookie)
+        .header("x-mom-session", "1")
         .header("origin", format!("http://{addr}"))
         .send()
         .await

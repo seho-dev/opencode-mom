@@ -103,21 +103,27 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client) {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
-    (home, listener, token, client)
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
+    (home, listener, cookie, client)
 }
 
 async fn authed(
     method: reqwest::Method,
     listener: &Listener,
     client: &Client,
-    token: &str,
+    cookie: &str,
     suffix: &str,
     body: Option<Value>,
 ) -> reqwest::Response {
     let url = format!("http://127.0.0.1:{}{suffix}", listener.address.port());
-    let mut request = client.request(method, url).bearer_auth(token);
+    let mut request = client
+        .request(method, url)
+        .header("cookie", cookie)
+        .header("x-mom-session", "1")
+        .header("origin", format!("http://127.0.0.1:{}", listener.address.port()));
     if let Some(body) = body {
         request = request.json(&body);
     }
@@ -596,7 +602,9 @@ async fn malformed_and_oversized_bodies_are_rejected_without_echo_or_writes() {
             "http://127.0.0.1:{}/api/v1/groups/save",
             listener.address.port()
         ))
-        .bearer_auth(&token)
+        .header("cookie", &token)
+        .header("x-mom-session", "1")
+        .header("origin", format!("http://127.0.0.1:{}", listener.address.port()))
         .header("content-type", "application/json")
         .body(format!(r#"{{"group":{{"id":"{PROBE}""#))
         .send()
@@ -636,7 +644,9 @@ async fn malformed_and_oversized_bodies_are_rejected_without_echo_or_writes() {
                 "http://127.0.0.1:{}{suffix}",
                 listener.address.port()
             ))
-            .bearer_auth(&token)
+            .header("cookie", &token)
+            .header("x-mom-session", "1")
+            .header("origin", format!("http://127.0.0.1:{}", listener.address.port()))
             .header("content-type", "application/json")
             .body(body)
             .send()
@@ -686,13 +696,15 @@ async fn injected_closed_registry_closes_group_admission_only_in_its_listener() 
             .await
             .unwrap();
         assert_eq!(pairing.status(), 200, "{name} pairing");
+        let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
         let body: Value = pairing.json().await.unwrap();
-        let token = body["data"]["token"].as_str().unwrap();
+        assert!(body["data"]["token"].is_null(), "token must not appear in body");
+        let cookie = cookie_hdr.split(';').next().unwrap().trim();
         let response = authed(
             reqwest::Method::POST,
             listener,
             &client,
-            token,
+            cookie,
             "/api/v1/groups/use",
             Some(json!({ "id": ALPHA })),
         )

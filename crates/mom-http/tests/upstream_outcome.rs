@@ -137,12 +137,15 @@ async fn reload_upstream_disconnect_returns_full_http500_typed_unknown() {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
 
     let response = client
         .post(format!("{origin}/api/v1/opencode/reload"))
-        .bearer_auth(&token)
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
         .header("origin", &origin)
         .json(&json!({}))
         .send()

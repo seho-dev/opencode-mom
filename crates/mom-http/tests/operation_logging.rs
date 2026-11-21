@@ -21,7 +21,7 @@ struct Harness {
     listener: Listener,
     service: Arc<LoggingService>,
     work: Arc<AcceptedWork>,
-    token: String,
+    cookie: String,
     client: Client,
     origin: String,
 }
@@ -36,7 +36,8 @@ impl Harness {
     async fn post(&self, suffix: &str, body: Value) -> reqwest::Response {
         self.client
             .post(format!("{}{suffix}", self.origin))
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .header("origin", &self.origin)
             .json(&body)
             .send()
@@ -65,7 +66,7 @@ async fn start() -> Harness {
     service.set_enabled(true).unwrap();
     let hooks = OwnerHooks {
         logging: Some(service.clone()),
-        allow_browser_pairing: true,
+        auth_mode: mom_http::server::AuthMode::Browser,
         ..Default::default()
     };
     let work = Arc::new(AcceptedWork::default());
@@ -88,14 +89,16 @@ async fn start() -> Harness {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
         service,
         work,
-        token,
+        cookie,
         client,
         origin,
     }
@@ -162,7 +165,7 @@ async fn shutdown_after_write_records_correct_outcome() {
     service2.set_enabled(true).unwrap();
     let hooks = OwnerHooks {
         logging: Some(service2.clone()),
-        allow_browser_pairing: true,
+        auth_mode: mom_http::server::AuthMode::Browser,
         ..Default::default()
     };
     let work2 = Arc::new(AcceptedWork::default());
@@ -184,14 +187,16 @@ async fn shutdown_after_write_records_correct_outcome() {
         .send()
         .await
         .unwrap();
+    let cookie_hdr2 = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token2 = body["data"]["token"].as_str().unwrap().to_owned();
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie2 = cookie_hdr2.split(';').next().unwrap().trim().to_owned();
     let harness2 = Harness {
         _home,
         listener: listener2,
         service: service2,
         work: work2,
-        token: token2,
+        cookie: cookie2,
         client: client2,
         origin: origin2,
     };

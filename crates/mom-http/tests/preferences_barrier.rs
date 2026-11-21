@@ -73,8 +73,10 @@ async fn pair(listener: &Listener, client: &Client) -> String {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
+    let cookie_hdr = response.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = response.json().await.unwrap();
-    body["data"]["token"].as_str().unwrap().to_owned()
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    cookie_hdr.split(';').next().unwrap().trim().to_owned()
 }
 
 fn assert_preferences_allowlist(body: &Value) {
@@ -107,7 +109,7 @@ async fn preferences_get_waits_for_in_flight_write_and_returns_committed_value()
         None,
         std::sync::Arc::new(mom_core::accepted_work::AcceptedWork::default()),
         OwnerHooks {
-            allow_browser_pairing: true,
+            auth_mode: mom_http::server::AuthMode::Browser,
             ..Default::default()
         },
     )
@@ -135,7 +137,17 @@ async fn preferences_get_waits_for_in_flight_write_and_returns_committed_value()
         let client = client.clone();
         let url = format!("{origin}/api/v1/preferences");
         let token = token.clone();
-        async move { client.get(url).bearer_auth(token).send().await.unwrap() }
+        let origin = origin.clone();
+        async move {
+            client
+                .get(url)
+                .header("cookie", token)
+                .header("x-mom-session", "1")
+                .header("origin", origin)
+                .send()
+                .await
+                .unwrap()
+        }
     }));
     // The GET handler takes the process-wide config write lock in a blocking
     // worker. Once accepted work is active and the writer holds that lock, the
@@ -202,7 +214,7 @@ async fn cancelled_put_then_get_waits_for_commit_and_saver_runs_once() {
         None,
         std::sync::Arc::new(mom_core::accepted_work::AcceptedWork::default()),
         OwnerHooks {
-            allow_browser_pairing: true,
+            auth_mode: mom_http::server::AuthMode::Browser,
             preferences_saver: Some(saver),
             ..Default::default()
         },
@@ -220,7 +232,9 @@ async fn cancelled_put_then_get_waits_for_commit_and_saver_runs_once() {
     let put = tokio::spawn(async move {
         put_client
             .put(format!("{put_origin}/api/v1/preferences"))
-            .bearer_auth(&put_token)
+            .header("cookie", &put_token)
+            .header("x-mom-session", "1")
+            .header("origin", &put_origin)
             .json(&json!({
                 "theme": "dark",
                 "locale": "en",
@@ -239,7 +253,9 @@ async fn cancelled_put_then_get_waits_for_commit_and_saver_runs_once() {
     let mut get = Box::pin(
         client
             .get(format!("{origin}/api/v1/preferences"))
-            .bearer_auth(&token)
+            .header("cookie", &token)
+            .header("x-mom-session", "1")
+            .header("origin", &origin)
             .send(),
     );
     assert!(
@@ -259,7 +275,9 @@ async fn cancelled_put_then_get_waits_for_commit_and_saver_runs_once() {
 
     let response = client
         .get(format!("{origin}/api/v1/preferences"))
-        .bearer_auth(&token)
+        .header("cookie", &token)
+        .header("x-mom-session", "1")
+        .header("origin", &origin)
         .send()
         .await
         .unwrap();
@@ -283,7 +301,7 @@ async fn preferences_get_requires_auth_and_returns_only_allowlisted_fields() {
         None,
         std::sync::Arc::new(mom_core::accepted_work::AcceptedWork::default()),
         OwnerHooks {
-            allow_browser_pairing: true,
+            auth_mode: mom_http::server::AuthMode::Browser,
             ..Default::default()
         },
     )
@@ -303,7 +321,9 @@ async fn preferences_get_requires_auth_and_returns_only_allowlisted_fields() {
 
     let response = client
         .get(format!("{origin}/api/v1/preferences"))
-        .bearer_auth(&token)
+        .header("cookie", &token)
+        .header("x-mom-session", "1")
+        .header("origin", &origin)
         .send()
         .await
         .unwrap();

@@ -37,9 +37,12 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client, String) {
         .await
         .unwrap();
     assert_eq!(pairing.status(), StatusCode::OK);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
-    (home, listener, token, client, origin)
+    assert!(body["data"]["token"].is_null());
+    // Return the `name=value` cookie pair for use in Cookie headers.
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
+    (home, listener, cookie, client, origin)
 }
 
 fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -130,7 +133,8 @@ async fn mutation_foreign_origin_is_not_dispatched_and_writes_nothing() {
 
     let response = client
         .post(format!("{origin}/api/v1/groups/use"))
-        .bearer_auth(&token)
+        .header("cookie", &token)
+        .header("x-mom-session", "1")
         .header("origin", "https://evil.example")
         .json(&json!({ "id": "11111111-2222-3333-4444-555555555555" }))
         .send()

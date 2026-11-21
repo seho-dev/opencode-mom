@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    token: String,
+    cookie: String,
     client: Client,
     origin: String,
 }
@@ -30,7 +30,8 @@ impl Harness {
         self.client
             .get(format!("{}{path}", self.origin))
             .header("origin", &self.origin)
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
     }
 
     fn get_no_auth(&self, path: &str) -> reqwest::RequestBuilder {
@@ -69,12 +70,14 @@ async fn start() -> Harness {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
-        token,
+        cookie,
         client,
         origin,
     }

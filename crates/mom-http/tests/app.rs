@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    token: String,
+    cookie: String,
     client: Client,
     origin: String,
 }
@@ -40,7 +40,7 @@ async fn start() -> Harness {
         None,
         Arc::new(mom_core::accepted_work::AcceptedWork::default()),
         OwnerHooks {
-            allow_browser_pairing: true,
+            auth_mode: mom_http::server::AuthMode::Browser,
             ..OwnerHooks::default()
         },
     )
@@ -62,12 +62,14 @@ async fn start() -> Harness {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
-        token,
+        cookie,
         client,
         origin,
     }
@@ -92,7 +94,8 @@ async fn authenticated_app_info_returns_parent_version_and_stable_platform() {
 
     let response: Response = harness
         .get("/api/v1/app/info")
-        .bearer_auth(&harness.token)
+        .header("cookie", &harness.cookie)
+        .header("x-mom-session", "1")
         .send()
         .await
         .unwrap();

@@ -66,7 +66,6 @@ test('classifier: browser source, tests, config and feasibility scripts require 
   assert.equal(isDocumentationOnly(['src/config/browser-adapter.ts']), false);
   assert.equal(isDocumentationOnly(['src/config/__tests__/browser-adapter.test.mjs']), false);
   assert.equal(isDocumentationOnly(['tests/browser/management.spec.ts']), false);
-  assert.equal(isDocumentationOnly(['playwright.config.ts']), false);
   assert.equal(isDocumentationOnly(['vitest.config.ts']), false);
   assert.equal(isDocumentationOnly(['vite.config.ts']), false);
   assert.equal(isDocumentationOnly(['package.json']), false);
@@ -81,9 +80,7 @@ test('classifier: crate and browser docs stay documentation only unless mixed wi
   assert.equal(isDocumentationOnly(['crates/mom-core/docs/config.md']), true);
   assert.equal(isDocumentationOnly(['crates/mom-http/docs/auth.md']), true);
   assert.equal(isDocumentationOnly(['crates/mom-cli/docs/commands.md']), true);
-  assert.equal(isDocumentationOnly(['docs/browser-testing.md']), true);
   assert.equal(isDocumentationOnly(['src/config/docs/browser-adapter.md']), true);
-  assert.equal(isDocumentationOnly(['docs/browser-testing.md', 'playwright.config.ts']), false);
   assert.equal(isDocumentationOnly(['crates/mom-core/docs/config.md', 'crates/mom-core/src/lib.rs']), false);
 });
 

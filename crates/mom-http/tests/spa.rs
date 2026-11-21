@@ -62,9 +62,11 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client, String) {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
-    (home, listener, token, client, origin)
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
+    (home, listener, cookie, client, origin)
 }
 
 fn url(origin: &str, suffix: &str) -> String {
@@ -151,7 +153,7 @@ fn assert_csp(csp: &str, index: &str) {
 
 #[tokio::test]
 async fn documents_are_unauthenticated_with_hardened_headers_and_pinned_csp() {
-    let (_home, mut listener, _token, client, origin) = start().await;
+    let (_home, mut listener, _cookie, client, origin) = start().await;
 
     let index = get(&client, &origin, "/", true).await;
     assert_eq!(index.status(), StatusCode::OK);
@@ -194,7 +196,7 @@ async fn documents_are_unauthenticated_with_hardened_headers_and_pinned_csp() {
 
 #[tokio::test]
 async fn hashed_public_assets_and_fonts_are_served_without_auth() {
-    let (_home, mut listener, _token, client, origin) = start().await;
+    let (_home, mut listener, _cookie, client, origin) = start().await;
 
     let index = get(&client, &origin, "/", true).await.text().await.unwrap();
     let mut js = None;
@@ -237,7 +239,7 @@ async fn hashed_public_assets_and_fonts_are_served_without_auth() {
 
 #[tokio::test]
 async fn api_unknown_and_encoded_paths_never_fall_back_to_html() {
-    let (home, mut listener, token, client, origin) = start().await;
+    let (home, mut listener, cookie, client, origin) = start().await;
     let config = ConfigPaths::for_home(home.path()).opencode_file();
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     fs::write(&config, format!(r#"{{"plugins":["{DECLARED}"]}}"#)).unwrap();
@@ -251,7 +253,7 @@ async fn api_unknown_and_encoded_paths_never_fall_back_to_html() {
     // Authenticated but unrouted API request is a typed 404, still not HTML.
     let response = client
         .get(url(&origin, "/api/v1/unknown"))
-        .bearer_auth(&token)
+        .header("cookie", &cookie).header("x-mom-session", "1")
         .header("origin", &origin)
         .send()
         .await
@@ -288,7 +290,7 @@ async fn api_unknown_and_encoded_paths_never_fall_back_to_html() {
 
 #[tokio::test]
 async fn spa_fallback_guard_rejects_literal_traversal_and_backslash() {
-    let (_home, mut listener, _token, _client, _origin) = start().await;
+    let (_home, mut listener, _cookie, _client, _origin) = start().await;
 
     // Literal dot segments and backslash hit the guard directly (unlike the
     // percent-encoded forms above, which are caught by the '%' branch).
@@ -314,7 +316,7 @@ async fn spa_fallback_guard_rejects_literal_traversal_and_backslash() {
 
 #[tokio::test]
 async fn invalid_host_and_origin_are_rejected_and_api_requires_bearer() {
-    let (_home, mut listener, token, client, origin) = start().await;
+    let (_home, mut listener, cookie, client, origin) = start().await;
 
     // Bad authority is rejected even for an otherwise public document.
     let bad_host = client
@@ -362,7 +364,7 @@ async fn invalid_host_and_origin_are_rejected_and_api_requires_bearer() {
     assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
     let authorized = client
         .get(url(&origin, "/api/v1/groups"))
-        .bearer_auth(&token)
+        .header("cookie", &cookie).header("x-mom-session", "1")
         .header("origin", &origin)
         .send()
         .await
@@ -377,7 +379,7 @@ async fn invalid_host_and_origin_are_rejected_and_api_requires_bearer() {
 
 #[tokio::test]
 async fn non_document_methods_do_not_serve_spa() {
-    let (_home, mut listener, _token, client, origin) = start().await;
+    let (_home, mut listener, _cookie, client, origin) = start().await;
 
     // Non-document methods never fall back to SPA. Auth runs first: unauthenticated
     // POST gets 401; an authenticated unknown route is a typed 404.

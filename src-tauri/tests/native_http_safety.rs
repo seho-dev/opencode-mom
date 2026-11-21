@@ -192,7 +192,7 @@ fn bootstrap_accepts_native_labels_and_origins_but_rejects_foreign_port_and_user
                 format!("http://{}", listener.address)
             );
             assert!(
-                listener.owner.sessions.authenticate(token),
+                listener.owner.sessions.authenticate_bearer(token),
                 "issued token must authenticate"
             );
         }
@@ -269,12 +269,12 @@ fn repeated_bootstrap_for_same_window_does_not_exhaust_session_pool() {
         assert_eq!(token.len(), 64);
         if !last_token.is_empty() {
             assert!(
-                !listener.owner.sessions.authenticate(&last_token),
+                !listener.owner.sessions.authenticate_bearer(&last_token),
                 "previous token must be superseded"
             );
         }
         assert!(
-            listener.owner.sessions.authenticate(&token),
+            listener.owner.sessions.authenticate_bearer(&token),
             "current token must be valid"
         );
         last_token = token;
@@ -291,12 +291,12 @@ fn repeated_bootstrap_for_same_window_does_not_exhaust_session_pool() {
     assert!(listener
         .owner
         .sessions
-        .authenticate(tray["token"].as_str().unwrap()));
+        .authenticate_bearer(tray["token"].as_str().unwrap()));
     assert!(listener
         .owner
         .sessions
-        .authenticate(island["token"].as_str().unwrap()));
-    assert!(listener.owner.sessions.authenticate(&last_token));
+        .authenticate_bearer(island["token"].as_str().unwrap()));
+    assert!(listener.owner.sessions.authenticate_bearer(&last_token));
     assert_eq!(
         listener.owner.sessions.session_count(),
         3,

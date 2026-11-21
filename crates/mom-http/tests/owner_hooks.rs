@@ -17,7 +17,8 @@ use serde_json::{json, Value};
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    token: String,
+    /// `name=value` cookie pair extracted from the pairing Set-Cookie header.
+    cookie: String,
     client: Client,
     origin: String,
 }
@@ -25,7 +26,7 @@ struct Harness {
 async fn start(mut hooks: OwnerHooks) -> Harness {
     let home = tempfile::tempdir().unwrap();
     let paths = ConfigPaths::for_home(home.path());
-    hooks.allow_browser_pairing = true;
+    hooks.auth_mode = mom_http::server::AuthMode::Browser;
     let listener = Listener::bind_with_hooks(
         0,
         paths,
@@ -51,12 +52,14 @@ async fn start(mut hooks: OwnerHooks) -> Harness {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
+    assert!(body["data"]["token"].is_null());
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
-        token,
+        cookie,
         client,
         origin,
     }
@@ -66,7 +69,8 @@ impl Harness {
     fn put(&self, body: Value) -> reqwest::RequestBuilder {
         self.client
             .put(format!("{}/api/v1/opencode/target", self.origin))
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .header("origin", &self.origin)
             .json(&body)
     }
@@ -148,7 +152,8 @@ async fn malformed_json_target_put_never_calls_hook() {
     let response = harness
         .client
         .put(format!("{}/api/v1/opencode/target", harness.origin))
-        .bearer_auth(&harness.token)
+        .header("cookie", &harness.cookie)
+        .header("x-mom-session", "1")
         .header("origin", &harness.origin)
         .header("content-type", "application/json")
         .body("{not-json-canary")
@@ -249,7 +254,8 @@ async fn authenticated_preferences_put_injects_exact_preferences() {
     let response = harness
         .client
         .put(format!("{}/api/v1/preferences", harness.origin))
-        .bearer_auth(&harness.token)
+        .header("cookie", &harness.cookie)
+        .header("x-mom-session", "1")
         .header("origin", &harness.origin)
         .json(&json!({
             "theme": "light",

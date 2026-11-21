@@ -17,7 +17,7 @@ struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
     service: Option<Arc<LoggingService>>,
-    token: String,
+    cookie: String,
     client: Client,
     origin: String,
 }
@@ -40,7 +40,8 @@ impl Harness {
     async fn get(&self, suffix: &str) -> Response {
         self.client
             .get(self.url(suffix))
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .header("origin", &self.origin)
             .send()
             .await
@@ -50,7 +51,8 @@ impl Harness {
     async fn put(&self, suffix: &str, body: Value) -> Response {
         self.client
             .put(self.url(suffix))
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .header("origin", &self.origin)
             .json(&body)
             .send()
@@ -61,7 +63,8 @@ impl Harness {
     async fn post(&self, suffix: &str, body: Value) -> Response {
         self.client
             .post(self.url(suffix))
-            .bearer_auth(&self.token)
+            .header("cookie", &self.cookie)
+            .header("x-mom-session", "1")
             .header("origin", &self.origin)
             .json(&body)
             .send()
@@ -76,7 +79,7 @@ async fn start(with_logging: bool) -> Harness {
     let service = with_logging.then(|| LoggingService::new(&paths));
     let hooks = OwnerHooks {
         logging: service.clone(),
-        allow_browser_pairing: true,
+        auth_mode: mom_http::server::AuthMode::Browser,
         ..Default::default()
     };
     let listener = Listener::bind_with_hooks(
@@ -104,13 +107,15 @@ async fn start(with_logging: bool) -> Harness {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
         service,
-        token,
+        cookie,
         client,
         origin,
     }

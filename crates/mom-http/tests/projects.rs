@@ -30,24 +30,29 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client) {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
-    (home, listener, token, client)
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
+    (home, listener, cookie, client)
 }
 
 async fn post(
     listener: &Listener,
     client: &Client,
-    token: &str,
+    cookie: &str,
     suffix: &str,
     body: Value,
 ) -> Response {
+    let origin = format!("http://127.0.0.1:{}", listener.address.port());
     client
         .post(format!(
             "http://127.0.0.1:{}{suffix}",
             listener.address.port()
         ))
-        .bearer_auth(token)
+        .header("cookie", cookie)
+        .header("x-mom-session", "1")
+        .header("origin", &origin)
         .json(&body)
         .send()
         .await
@@ -67,14 +72,14 @@ fn valid_root(home: &Path) -> std::path::PathBuf {
 
 #[tokio::test]
 async fn add_project_validates_exact_canonical_root() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, cookie, client) = start().await;
     let root = valid_root(home.path());
     let path = root.to_str().unwrap().to_owned();
 
     let response = post(
         &listener,
         &client,
-        &token,
+        &cookie,
         "/api/v1/projects",
         json!({ "path": path }),
     )
@@ -102,7 +107,7 @@ async fn add_project_validates_exact_canonical_root() {
     let bad = post(
         &listener,
         &client,
-        &token,
+        &cookie,
         "/api/v1/projects",
         json!({ "path": "relative/path" }),
     )
@@ -115,13 +120,13 @@ async fn add_project_validates_exact_canonical_root() {
 
 #[tokio::test]
 async fn select_project_invalid_or_missing_leaves_bytes_unchanged() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, cookie, client) = start().await;
     let root = valid_root(home.path());
     let path = root.to_str().unwrap().to_owned();
     let added = post(
         &listener,
         &client,
-        &token,
+        &cookie,
         "/api/v1/projects",
         json!({ "path": path }),
     )
@@ -134,7 +139,7 @@ async fn select_project_invalid_or_missing_leaves_bytes_unchanged() {
         let response = post(
             &listener,
             &client,
-            &token,
+            &cookie,
             "/api/v1/projects/select",
             json!({ "id": id }),
         )
@@ -151,13 +156,13 @@ async fn select_project_invalid_or_missing_leaves_bytes_unchanged() {
 
 #[tokio::test]
 async fn remove_project_forgets_metadata_but_keeps_directory() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, cookie, client) = start().await;
     let root = valid_root(home.path());
     let path = root.to_str().unwrap().to_owned();
     let added = post(
         &listener,
         &client,
-        &token,
+        &cookie,
         "/api/v1/projects",
         json!({ "path": path }),
     )
@@ -169,7 +174,7 @@ async fn remove_project_forgets_metadata_but_keeps_directory() {
     let response = post(
         &listener,
         &client,
-        &token,
+        &cookie,
         "/api/v1/projects/remove",
         json!({ "id": id }),
     )

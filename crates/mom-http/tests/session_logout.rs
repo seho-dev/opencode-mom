@@ -12,6 +12,7 @@ use mom_http::listener::Listener;
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
+/// Pairs and returns the `name=value` portion of the Set-Cookie header.
 async fn pair(client: &Client, origin: &str, listener: &Listener) -> String {
     let code = listener.owner.sessions.new_pairing().unwrap();
     let response = client
@@ -23,8 +24,11 @@ async fn pair(client: &Client, origin: &str, listener: &Listener) -> String {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    let cookie_hdr = response.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = response.json().await.unwrap();
-    body["data"]["token"].as_str().unwrap().to_owned()
+    assert!(body["data"]["token"].is_null(), "pairing must not expose token in body");
+    // Extract `name=value` from the Set-Cookie header value.
+    cookie_hdr.split(';').next().unwrap().trim().to_owned()
 }
 
 fn snapshot(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
@@ -68,26 +72,32 @@ async fn logout_revokes_only_its_own_token_and_writes_no_config() {
         .build()
         .unwrap();
 
-    let token_a = pair(&client, &origin, &listener).await;
-    let token_b = pair(&client, &origin, &listener).await;
-    assert_ne!(token_a, token_b, "pairings must yield independent tokens");
+    let cookie_a = pair(&client, &origin, &listener).await;
+    let cookie_b = pair(&client, &origin, &listener).await;
+    assert_ne!(cookie_a, cookie_b, "pairings must yield independent cookies");
     let before = snapshot(home.path());
 
     let logout = client
         .post(format!("{origin}/api/v1/session"))
-        .bearer_auth(&token_a)
+        .header("cookie", &cookie_a)
+        .header("x-mom-session", "1")
         .header("origin", &origin)
-        .json(&json!({}))
+        .header("content-type", "application/json")
+        .body("{}")
         .send()
         .await
         .unwrap();
     assert_eq!(logout.status(), StatusCode::OK);
+    let logout_cookie = logout.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = logout.json().await.unwrap();
     assert_eq!(body["ok"], json!(true));
+    // Logout must expire the cookie.
+    assert!(logout_cookie.contains("Max-Age=0"), "logout must send expired cookie");
 
     let revoked = client
         .get(format!("{origin}/api/v1/capabilities"))
-        .bearer_auth(&token_a)
+        .header("cookie", &cookie_a)
+        .header("x-mom-session", "1")
         .header("origin", &origin)
         .send()
         .await
@@ -98,7 +108,8 @@ async fn logout_revokes_only_its_own_token_and_writes_no_config() {
 
     let survivor = client
         .get(format!("{origin}/api/v1/capabilities"))
-        .bearer_auth(&token_b)
+        .header("cookie", &cookie_b)
+        .header("x-mom-session", "1")
         .header("origin", &origin)
         .send()
         .await

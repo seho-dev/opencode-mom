@@ -88,10 +88,10 @@ function makeConfig(overrides: Record<string, unknown> = {}) {
   return { adapter, config };
 }
 
-function mountLogs(overrides: Record<string, unknown> = {}) {
+function mountLogs(overrides: Record<string, unknown> = {}, isNative = true) {
   const context = makeConfig(overrides);
 
-  return { ...context, ...render(Logs, {}, { wrapper: Harness, wrapperProps: { config: context.config } }) };
+  return { ...context, ...render(Logs, {}, { wrapper: Harness, wrapperProps: { config: context.config, isNative } }) };
 }
 
 function mountSettings(overrides: Record<string, unknown> = {}, active = true) {
@@ -993,6 +993,14 @@ test('clear and open failures retain history, remain retryable and never display
   expect(screen.getByText(record.event, { selector: 'p' })).toBeTruthy();
   expect((screen.getByRole('button', { name: en['logs.loadMore'] }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText(en['logs.retained'])).toBeTruthy();
+});
+
+test('browser mode hides the Open Directory button but keeps the directory path text', async () => {
+  mountLogs({}, false);
+  await settle();
+  expect(screen.queryByRole('button', { name: en['logs.openDirectory'] })).toBeNull();
+  // The directory path text is still rendered for manual reference.
+  expect(document.body.textContent).toContain('/Users/test/.config/opencode-mom/logs');
 });
 
 test('unmount drops pending native results and starts no follow-up reads', async () => {

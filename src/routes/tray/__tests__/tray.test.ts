@@ -119,6 +119,9 @@ function mount(
       opencodeActiveSessions: () => native.invoke('opencode_active_sessions') as Promise<number>,
       opencodeReload: () => native.invoke('opencode_reload') as Promise<void>,
       opencodeListModels: (provider?: string) => native.invoke('opencode_list_models', { provider }),
+      hideTrayWindow: () => native.invoke('hide_tray_window') as Promise<void>,
+      openMainWindow: (section: string | null) => native.invoke('open_main_window', { section }) as Promise<void>,
+      quitApp: () => native.invoke('quit_app') as Promise<void>,
     } as unknown as CommandAdapter,
     false,
   );

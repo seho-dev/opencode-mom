@@ -91,9 +91,11 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client, String) {
         .await
         .unwrap();
     assert_eq!(pairing.status(), 200);
+    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    let token = body["data"]["token"].as_str().unwrap().to_owned();
-    (home, listener, token, client, origin)
+    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
+    (home, listener, cookie, client, origin)
 }
 
 fn url(listener: &Listener, suffix: &str) -> String {
@@ -104,14 +106,15 @@ async fn send(
     method: Method,
     listener: &Listener,
     client: &Client,
-    token: &str,
+    cookie: &str,
     origin: &str,
     suffix: &str,
     body: Option<Value>,
 ) -> Response {
     let mut request = client
         .request(method, url(listener, suffix))
-        .bearer_auth(token)
+        .header("cookie", cookie)
+        .header("x-mom-session", "1")
         .header("origin", origin);
     if let Some(body) = body {
         request = request.json(&body);
@@ -243,10 +246,11 @@ async fn read_returns_exact_explicit_snapshot_and_requires_auth() {
         assert_eq!(response.status(), 401, "{suffix} must require auth");
     }
 
-    // Origin is verified even with a valid token.
+    // Origin is verified even with a valid cookie.
     let wrong = client
         .get(url(&listener, "/api/v1/agents/reviewer"))
-        .bearer_auth(&token)
+        .header("cookie", &token)
+        .header("x-mom-session", "1")
         .header("origin", "https://evil.example")
         .send()
         .await

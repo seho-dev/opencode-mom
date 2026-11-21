@@ -15,7 +15,7 @@ const group = (id, type) => ({
   updatedAt: '',
 });
 
-test('native adapter exposes only the eight platform-only methods with exact IPC names', async () => {
+test('native adapter exposes only the eleven platform-only methods with exact IPC names', async () => {
   await withServer(async (vite) => {
     const { createTauriAdapter } = await vite.ssrLoadModule('/src/config/adapter.ts');
     const calls = [];
@@ -26,10 +26,13 @@ test('native adapter exposes only the eight platform-only methods with exact IPC
     assert.deepEqual(Object.keys(adapter).sort(), [
       'getAutostart',
       'getLidProtection',
+      'hideTrayWindow',
       'openLogsDirectory',
+      'openMainWindow',
       'openNotificationSettings',
       'openProjectPage',
       'pickProjectFolder',
+      'quitApp',
       'setAutostart',
       'setLidProtection',
     ]);
@@ -41,6 +44,9 @@ test('native adapter exposes only the eight platform-only methods with exact IPC
     await adapter.setAutostart(true);
     await adapter.getLidProtection();
     await adapter.setLidProtection(false);
+    await adapter.hideTrayWindow();
+    await adapter.openMainWindow('models');
+    await adapter.quitApp();
     assert.deepEqual(calls, [
       ['open_project_page', { page: 'repository' }],
       ['pick_project_folder', undefined],
@@ -50,6 +56,9 @@ test('native adapter exposes only the eight platform-only methods with exact IPC
       ['set_autostart', { enabled: true }],
       ['get_lid_protection', undefined],
       ['set_lid_protection', { enabled: false }],
+      ['hide_tray_window', undefined],
+      ['open_main_window', { section: 'models' }],
+      ['quit_app', undefined],
     ]);
   });
 });

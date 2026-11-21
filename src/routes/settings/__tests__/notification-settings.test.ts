@@ -8,9 +8,6 @@ import Harness from '$src/test-utils/harness.svelte';
 import type { NotificationSettings as NotificationPreferences } from '$src/types/notifications.js';
 import NotificationSettings from '../NotificationSettings.svelte';
 
-const native = vi.hoisted(() => ({ isTauri: vi.fn(() => true) }));
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: native.isTauri }));
-
 const defaults: NotificationPreferences = {
   enabled: false,
   agentCompleted: true,
@@ -32,7 +29,12 @@ const copy = {
   saveFailed: en['settings.notificationsSaveFailed'],
 };
 
-function mount(overrides: Record<string, unknown> = {}, active = true, capabilities?: BrowserCapabilities) {
+function mount(
+  overrides: Record<string, unknown> = {},
+  active = true,
+  capabilities?: BrowserCapabilities,
+  isNative = true,
+) {
   const config = {
     preferences: { theme: 'dark', locale: 'en' },
     getAppInfo: vi.fn().mockResolvedValue({ version: '2.0.0', platform: 'macos' }),
@@ -51,6 +53,7 @@ function mount(overrides: Record<string, unknown> = {}, active = true, capabilit
       wrapperProps: {
         config: config as unknown as ConfigStore,
         capabilities: capabilities ?? { notifications: true },
+        isNative,
       },
     },
   );
@@ -95,8 +98,6 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-
-beforeEach(() => native.isTauri.mockReturnValue(true));
 
 test('active entry reads preference and permission without requesting authorization', async () => {
   const { config } = mount();
@@ -262,6 +263,7 @@ test('save completing after the panel goes inactive never requests authorization
       wrapperProps: {
         config: config as unknown as ConfigStore,
         capabilities: { notifications: true },
+        isNative: true,
       },
     },
   );

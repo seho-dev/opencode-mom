@@ -177,6 +177,150 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the get_autostart command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-autostart",
+          "markdownDescription": "Enables the get_autostart command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_lid_protection command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-lid-protection",
+          "markdownDescription": "Enables the get_lid_protection command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hide_tray_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hide-tray-window",
+          "markdownDescription": "Enables the hide_tray_window command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the management_bootstrap command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-management-bootstrap",
+          "markdownDescription": "Enables the management_bootstrap command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_logs_directory command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-logs-directory",
+          "markdownDescription": "Enables the open_logs_directory command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-main-window",
+          "markdownDescription": "Enables the open_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_notification_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-notification-settings",
+          "markdownDescription": "Enables the open_notification_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_project_page command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-project-page",
+          "markdownDescription": "Enables the open_project_page command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pick_project_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-project-folder",
+          "markdownDescription": "Enables the pick_project_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the quit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-quit-app",
+          "markdownDescription": "Enables the quit_app command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_autostart command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-autostart",
+          "markdownDescription": "Enables the set_autostart command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_lid_protection command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-lid-protection",
+          "markdownDescription": "Enables the set_lid_protection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_autostart command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-autostart",
+          "markdownDescription": "Denies the get_autostart command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_lid_protection command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-lid-protection",
+          "markdownDescription": "Denies the get_lid_protection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hide_tray_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hide-tray-window",
+          "markdownDescription": "Denies the hide_tray_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the management_bootstrap command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-management-bootstrap",
+          "markdownDescription": "Denies the management_bootstrap command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_logs_directory command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-logs-directory",
+          "markdownDescription": "Denies the open_logs_directory command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-main-window",
+          "markdownDescription": "Denies the open_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_notification_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-notification-settings",
+          "markdownDescription": "Denies the open_notification_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_project_page command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-project-page",
+          "markdownDescription": "Denies the open_project_page command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_project_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-project-folder",
+          "markdownDescription": "Denies the pick_project_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the quit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-quit-app",
+          "markdownDescription": "Denies the quit_app command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_autostart command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-autostart",
+          "markdownDescription": "Denies the set_autostart command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_lid_protection command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-lid-protection",
+          "markdownDescription": "Denies the set_lid_protection command without any pre-configured scope."
+        },
+        {
           "description": "This permission set configures if your\napplication can enable or disable auto\nstarting the application on boot.\n\n#### Granted Permissions\n\nIt allows all to check, enable and\ndisable the automatic start on boot.\n\n\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-is-enabled`",
           "type": "string",
           "const": "autostart:default",

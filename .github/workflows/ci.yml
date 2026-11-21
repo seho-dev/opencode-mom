@@ -76,7 +76,7 @@ jobs:
         run: npm ci
 
       - name: Test release version handling and CI change detection
-        run: node --test scripts/release-version.test.mjs scripts/ci-changes.test.mjs
+        run: node --test scripts/release-version.test.mjs scripts/ci-changes.test.mjs scripts/command-surface.test.mjs
 
       - name: Check app version sources
         id: version
@@ -86,6 +86,9 @@ jobs:
       - name: Check frontend format and lint
         run: npm run check
 
+      - name: Check frontend types
+        run: npm run check:types
+
       - name: Setup Rust 1.96.0 with rustfmt
         uses: dtolnay/rust-toolchain@1.96.0
         with:
@@ -93,6 +96,7 @@ jobs:
 
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
 
       - name: Check macOS helper formatting
         run: cargo fmt --manifest-path src-tauri/native/macos-helper/Cargo.toml --all -- --check
@@ -138,7 +142,7 @@ jobs:
       - name: Cache Rust check outputs
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
           shared-key: native-checks-x86_64-pc-windows-msvc
           cache-on-failure: true
           cache-bin: false
@@ -179,7 +183,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            src-tauri -> target
+            . -> target
             src-tauri/native/macos-helper -> target
           shared-key: native-checks-aarch64-apple-darwin
           cache-on-failure: true
@@ -203,6 +207,15 @@ jobs:
 
       - name: Run Rust backend tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Verify GUI publication and signal shutdown
+        run: |
+          tests=$(cargo test --manifest-path src-tauri/Cargo.toml --features publication-test --test publication_signal --locked -- --list)
+          printf '%s\n' "$tests"
+          test "$(printf '%s\n' "$tests" | grep -c ': test$')" -eq 2
+          printf '%s\n' "$tests" | grep -Fx 'real_process_joins_before_and_after_publication_on_signal: test'
+          printf '%s\n' "$tests" | grep -Fx 'clean_graceful_shutdown_reports_no_spurious_http_or_proxy_cleanup_failure: test'
+          cargo test --manifest-path src-tauri/Cargo.toml --features publication-test --test publication_signal --locked -- --test-threads=1
 
   native-package-windows:
     name: Windows Tauri package
@@ -236,7 +249,7 @@ jobs:
       - name: Cache Rust package outputs
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
           shared-key: native-package-x86_64-pc-windows-msvc
           cache-on-failure: true
           cache-bin: false
@@ -258,14 +271,14 @@ jobs:
         run: npm run tauri -- build --ci --target x86_64-pc-windows-msvc --bundles nsis --config '{"build":{"beforeBuildCommand":null}}' -- --locked
 
       - name: Ensure the build did not change app versions or locks
-        run: git diff --exit-code -- package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json src-tauri/Info.plist src-tauri/native/macos-helper/Cargo.toml src-tauri/native/macos-helper/Cargo.lock
+        run: git diff --exit-code -- package.json package-lock.json Cargo.toml Cargo.lock src-tauri/Cargo.toml crates/mom-core/Cargo.toml crates/mom-http/Cargo.toml crates/mom-cli/Cargo.toml src-tauri/tauri.conf.json src-tauri/Info.plist src-tauri/native/macos-helper/Cargo.toml src-tauri/native/macos-helper/Cargo.lock
 
       - name: Assert exact Windows NSIS artifact
         shell: pwsh
         env:
           APP_VERSION: ${{ needs.frontend.outputs.version }}
         run: |
-          $artifact = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/opencode-mom_$($env:APP_VERSION)_x64-setup.exe"
+          $artifact = "target/x86_64-pc-windows-msvc/release/bundle/nsis/opencode-mom_$($env:APP_VERSION)_x64-setup.exe"
           if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
             throw "Expected exact NSIS artifact: $artifact"
           }
@@ -277,7 +290,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: opencode-mom-tauri-windows-${{ needs.frontend.outputs.version }}
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/opencode-mom_${{ needs.frontend.outputs.version }}_x64-setup.exe
+          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/opencode-mom_${{ needs.frontend.outputs.version }}_x64-setup.exe
           if-no-files-found: error
           retention-days: ${{ inputs.ref != '' && 14 || 3 }}
           overwrite: true
@@ -314,7 +327,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            src-tauri -> target
+            . -> target
             src-tauri/native/macos-helper -> target
           shared-key: native-package-aarch64-apple-darwin
           cache-on-failure: true
@@ -340,26 +353,26 @@ jobs:
         run: npm run tauri -- build --ci --target aarch64-apple-darwin --bundles app,dmg --config '{"build":{"beforeBuildCommand":null}}' -- --locked
 
       - name: Ensure the build did not change app versions or locks
-        run: git diff --exit-code -- package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json src-tauri/Info.plist src-tauri/native/macos-helper/Cargo.toml src-tauri/native/macos-helper/Cargo.lock
+        run: git diff --exit-code -- package.json package-lock.json Cargo.toml Cargo.lock src-tauri/Cargo.toml crates/mom-core/Cargo.toml crates/mom-http/Cargo.toml crates/mom-cli/Cargo.toml src-tauri/tauri.conf.json src-tauri/Info.plist src-tauri/native/macos-helper/Cargo.toml src-tauri/native/macos-helper/Cargo.lock
 
       - name: Assert exact macOS app and DMG artifacts
         shell: bash
         run: |
           set -euo pipefail
-          test -d 'src-tauri/target/aarch64-apple-darwin/release/bundle/macos/opencode-mom.app'
-          plist='src-tauri/target/aarch64-apple-darwin/release/bundle/macos/opencode-mom.app/Contents/Info.plist'
+          test -d 'target/aarch64-apple-darwin/release/bundle/macos/opencode-mom.app'
+          plist='target/aarch64-apple-darwin/release/bundle/macos/opencode-mom.app/Contents/Info.plist'
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "${APP_VERSION%%-*}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "${APP_VERSION/-beta./b}"
-          test -f "src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/opencode-mom_${APP_VERSION}_aarch64.dmg"
+          test -f "target/aarch64-apple-darwin/release/bundle/dmg/opencode-mom_${APP_VERSION}_aarch64.dmg"
           mkdir -p release-assets
-          cp "src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/opencode-mom_${APP_VERSION}_aarch64.dmg" release-assets/
+          cp "target/aarch64-apple-darwin/release/bundle/dmg/opencode-mom_${APP_VERSION}_aarch64.dmg" release-assets/
 
       - name: Archive macOS app for release
         if: inputs.ref != ''
         shell: bash
         run: |
           tar -czf "release-assets/opencode-mom_${APP_VERSION}_aarch64.app.tar.gz" \
-            -C src-tauri/target/aarch64-apple-darwin/release/bundle/macos opencode-mom.app
+            -C target/aarch64-apple-darwin/release/bundle/macos opencode-mom.app
 
       - name: Upload macOS Tauri evidence
         uses: actions/upload-artifact@v4
@@ -370,9 +383,277 @@ jobs:
           retention-days: ${{ inputs.ref != '' && 14 || 3 }}
           overwrite: true
 
+  core-linux:
+    name: Linux mom-core checks
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Rust 1.96.0 with Clippy
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy
+
+      - name: Setup Rust 1.90.0 for MSRV
+        uses: dtolnay/rust-toolchain@1.90.0
+
+      - name: Cache mom-core outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          shared-key: core-linux
+          cache-on-failure: true
+          cache-bin: false
+          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
+
+      - name: Check mom-core
+        run: cargo +1.96.0 check --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Test mom-core
+        run: cargo +1.96.0 test --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Lint mom-core
+        run: cargo +1.96.0 clippy --manifest-path crates/mom-core/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Check mom-core MSRV
+        run: cargo +1.90.0 check --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Check mom-core dependency tree
+        run: cargo +1.96.0 tree --manifest-path crates/mom-core/Cargo.toml --locked -e normal,build
+
+  core-macos:
+    name: macOS mom-core checks
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Rust 1.96.0 with Clippy
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin
+
+      - name: Setup Rust 1.90.0 for MSRV
+        uses: dtolnay/rust-toolchain@1.90.0
+
+      - name: Cache mom-core outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          shared-key: core-macos
+          cache-on-failure: true
+          cache-bin: false
+          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
+
+      - name: Check mom-core
+        run: cargo +1.96.0 check --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Test mom-core
+        run: cargo +1.96.0 test --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Lint mom-core
+        run: cargo +1.96.0 clippy --manifest-path crates/mom-core/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Check mom-core MSRV
+        run: cargo +1.90.0 check --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Check mom-core dependency tree
+        run: cargo +1.96.0 tree --manifest-path crates/mom-core/Cargo.toml --locked -e normal,build
+
+  core-windows:
+    name: Windows mom-core checks
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Rust 1.96.0 with Clippy
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup Rust 1.90.0 for MSRV
+        uses: dtolnay/rust-toolchain@1.90.0
+
+      - name: Cache mom-core outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          shared-key: core-windows
+          cache-on-failure: true
+          cache-bin: false
+          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
+
+      - name: Check mom-core
+        run: cargo +1.96.0 check --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Test mom-core
+        run: cargo +1.96.0 test --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Lint mom-core
+        run: cargo +1.96.0 clippy --manifest-path crates/mom-core/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Check mom-core MSRV
+        run: cargo +1.90.0 check --manifest-path crates/mom-core/Cargo.toml --locked
+
+      - name: Check mom-core dependency tree
+        run: cargo +1.96.0 tree --manifest-path crates/mom-core/Cargo.toml --locked -e normal,build
+
+  portable-http-cli:
+    name: Portable HTTP and CLI (${{ matrix.os }})
+    needs: [changes, frontend]
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Download frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-${{ github.run_id }}
+          path: build
+      - name: Setup Rust 1.96.0
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy
+      - name: Setup Rust 1.90.0
+        uses: dtolnay/rust-toolchain@1.90.0
+      - name: Setup Node 22 for browser acceptance
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Check mom-http
+        run: cargo +1.96.0 check --manifest-path crates/mom-http/Cargo.toml --locked
+      - name: Test mom-http
+        run: cargo +1.96.0 test --manifest-path crates/mom-http/Cargo.toml --locked
+      - name: Test embedded SPA boundary
+        run: cargo +1.96.0 test --manifest-path crates/mom-http/Cargo.toml --features embedded-spa --test spa --locked
+      - name: Test embedded SPA build failures
+        if: runner.os != 'Windows'
+        run: bash crates/mom-http/tests/build-script-isolation.sh
+      - name: Lint mom-http
+        run: cargo +1.96.0 clippy --manifest-path crates/mom-http/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Check mom-http MSRV
+        run: cargo +1.90.0 check --manifest-path crates/mom-http/Cargo.toml --locked
+      - name: Check mom-http dependency boundary
+        run: |
+          cargo +1.96.0 tree --manifest-path crates/mom-http/Cargo.toml --locked -e normal,build > http-deps.txt
+          if grep -Ei '(^|[^[:alnum:]_-])(tauri|wry|macos-helper)([[:space:]]|$)' http-deps.txt; then exit 1; fi
+      - name: Check mom-cli
+        run: cargo +1.96.0 check --manifest-path crates/mom-cli/Cargo.toml --locked
+      - name: Test mom-cli
+        run: cargo +1.96.0 test --manifest-path crates/mom-cli/Cargo.toml --locked -- --test-threads=1
+      - name: Test CLI publication and shutdown
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          cargo +1.96.0 test --manifest-path crates/mom-cli/Cargo.toml --features publication-test --test shutdown --locked -- --list > cli-shutdown-list.txt
+          printf '%s\n' \
+            'pty::barrier::post_publication_barrier_preserves_committed_config_on_shutdown: test' \
+            'pty::barrier::publication_barrier_past_soft_deadline_joins_on_signal: test' \
+            'pty::barrier::repeated_signals_do_not_exit_before_barrier_release: test' \
+            'pty::peer::sigterm_owned_peer_processes_terminate_and_ports_release: test' \
+            'pty::sigint_closes_cleanly_and_releases_ports: test' \
+            'pty::sigterm_closes_cleanly_and_releases_ports: test' | sort > cli-shutdown-expected.txt
+          grep ': test$' cli-shutdown-list.txt | sort > cli-shutdown-actual.txt
+          diff -u cli-shutdown-expected.txt cli-shutdown-actual.txt
+          cargo +1.96.0 test --manifest-path crates/mom-cli/Cargo.toml --features publication-test --test shutdown --locked -- --test-threads=1 | tee cli-shutdown-results.txt
+          grep -E '^test result: ok\. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' cli-shutdown-results.txt
+      - name: Lint mom-cli
+        run: cargo +1.96.0 clippy --manifest-path crates/mom-cli/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Check mom-cli MSRV
+        run: cargo +1.90.0 check --manifest-path crates/mom-cli/Cargo.toml --locked
+      - name: Build standalone CLI
+        run: cargo +1.96.0 build --manifest-path crates/mom-cli/Cargo.toml --release --locked
+      - name: Verify release CLI without Node or checkout
+        if: runner.os != 'Windows'
+        run: python3 crates/mom-cli/tests/release-cli-standalone.py target/release/opencode-mom-cli
+      - name: Install browser acceptance dependencies
+        if: runner.os == 'Linux'
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run real browser acceptance
+        if: runner.os == 'Linux'
+        env:
+          MOM_CLI_BIN: target/release/opencode-mom-cli
+        run: npm run test:browser
+      - name: Check mom-cli dependency boundary
+        run: |
+          cargo +1.96.0 tree --manifest-path crates/mom-cli/Cargo.toml --locked -e normal,build > cli-deps.txt
+          if grep -Ei '(^|[^[:alnum:]_-])(tauri|wry|macos-helper)([[:space:]]|$)' cli-deps.txt; then exit 1; fi
+
+  desktop-safety-windows:
+    name: Windows desktop HTTP safety
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - name: Enumerate required native safety cases
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml --features native-safety-test --test native_http_safety --locked -- --list > native-safety-list.txt
+          printf '%s\n' \
+            'bootstrap_accepts_native_labels_and_origins_but_rejects_foreign_port_and_userinfo_then_closes: test' \
+            'persist_failure_with_parent_as_file_leaves_snapshot_and_generations_unchanged_without_finish: test' \
+            'preparation_busy_leaves_target_absent_snapshot_and_all_generations_unchanged_not_dispatched: test' \
+            'successful_target_commits_before_finish_with_generations_incremented_and_no_transition_lock: test' | sort > expected-safety-list.txt
+          grep ': test$' native-safety-list.txt | sort > actual-safety-list.txt
+          diff -u expected-safety-list.txt actual-safety-list.txt
+      - name: Run required native safety cases
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml --features native-safety-test --test native_http_safety --locked -- --test-threads=1 | tee native-safety-results.txt
+          grep -E '^test result: ok\. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' native-safety-results.txt
+
   tauri-windows:
     name: Tauri Windows required gate
-    needs: [changes, frontend, native-checks-windows, native-package-windows, rust-msrv]
+    needs: [changes, frontend, core-linux, core-macos, core-windows, portable-http-cli, desktop-safety-windows, native-checks-windows, native-package-windows,
+      rust-msrv]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -383,6 +664,11 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
+          CORE_LINUX_RESULT: ${{ needs.core-linux.result }}
+          CORE_MACOS_RESULT: ${{ needs.core-macos.result }}
+          CORE_WINDOWS_RESULT: ${{ needs.core-windows.result }}
+          PORTABLE_RESULT: ${{ needs.portable-http-cli.result }}
+          DESKTOP_SAFETY_RESULT: ${{ needs.desktop-safety-windows.result }}
           CHECKS_RESULT: ${{ needs.native-checks-windows.result }}
           PACKAGE_RESULT: ${{ needs.native-package-windows.result }}
           MSRV_RESULT: ${{ needs.rust-msrv.result }}
@@ -394,13 +680,17 @@ jobs:
             false) expected=skipped ;;
             *) echo 'Missing or invalid code-change output' >&2; exit 1 ;;
           esac
-          for result in "$FRONTEND_RESULT" "$CHECKS_RESULT" "$PACKAGE_RESULT" "$MSRV_RESULT"; do
+          for core in "$CORE_LINUX_RESULT" "$CORE_MACOS_RESULT" "$CORE_WINDOWS_RESULT"; do
+            test "$core" = "$expected"
+          done
+          for result in "$FRONTEND_RESULT" "$PORTABLE_RESULT" "$DESKTOP_SAFETY_RESULT" "$CHECKS_RESULT" "$PACKAGE_RESULT" "$MSRV_RESULT"; do
             test "$result" = "$expected"
           done
 
   tauri-macos:
     name: Tauri macOS required gate
-    needs: [changes, frontend, native-checks-macos, native-package-macos, rust-msrv]
+    needs: [changes, frontend, core-linux, core-macos, core-windows, portable-http-cli, desktop-safety-windows, native-checks-macos, native-package-macos,
+      rust-msrv]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -411,6 +701,11 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
+          CORE_LINUX_RESULT: ${{ needs.core-linux.result }}
+          CORE_MACOS_RESULT: ${{ needs.core-macos.result }}
+          CORE_WINDOWS_RESULT: ${{ needs.core-windows.result }}
+          PORTABLE_RESULT: ${{ needs.portable-http-cli.result }}
+          DESKTOP_SAFETY_RESULT: ${{ needs.desktop-safety-windows.result }}
           CHECKS_RESULT: ${{ needs.native-checks-macos.result }}
           PACKAGE_RESULT: ${{ needs.native-package-macos.result }}
           MSRV_RESULT: ${{ needs.rust-msrv.result }}
@@ -422,7 +717,10 @@ jobs:
             false) expected=skipped ;;
             *) echo 'Missing or invalid code-change output' >&2; exit 1 ;;
           esac
-          for result in "$FRONTEND_RESULT" "$CHECKS_RESULT" "$PACKAGE_RESULT" "$MSRV_RESULT"; do
+          for core in "$CORE_LINUX_RESULT" "$CORE_MACOS_RESULT" "$CORE_WINDOWS_RESULT"; do
+            test "$core" = "$expected"
+          done
+          for result in "$FRONTEND_RESULT" "$PORTABLE_RESULT" "$DESKTOP_SAFETY_RESULT" "$CHECKS_RESULT" "$PACKAGE_RESULT" "$MSRV_RESULT"; do
             test "$result" = "$expected"
           done
 
@@ -449,7 +747,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            src-tauri -> target
+            . -> target
             src-tauri/native/macos-helper -> target
           cache-on-failure: true
           cache-bin: false
@@ -463,6 +761,7 @@ jobs:
 
       - name: Check Rust backend MSRV
         run: cargo +1.90.0 check --manifest-path src-tauri/Cargo.toml --all-targets --locked
+
 
       - name: Check macOS helper MSRV
         run: cargo +1.77.2 check --manifest-path src-tauri/native/macos-helper/Cargo.toml --all-targets --offline --locked

@@ -8,6 +8,10 @@ edition = "2021"
 rust-version = "1.90"
 default-run = "opencode-mom"
 
+[features]
+publication-test = ["mom-core/publication-test"]
+native-safety-test = ["mom-http/native-safety-test"]
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
@@ -20,10 +24,6 @@ redundant_clone = "warn"
 name = "opencode-mom"
 path = "src/main.rs"
 
-[[example]]
-name = "mcp-test-peer"
-path = "src/mcp_proxy/test_peer.rs"
-
 [package.metadata]
 
 [lib]
@@ -35,6 +35,8 @@ path = "src/lib.rs"
 tauri-build = { version = "2.5.3", features = [] }
 
 [dependencies]
+mom-core = { path = "../crates/mom-core" }
+mom-http = { path = "../crates/mom-http" }
 tauri = { version = "2.10.2", default-features = false, features = ["wry", "macos-private-api"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -47,7 +49,7 @@ time = { version = "0.3", features = ["formatting", "parsing", "serde-well-known
 uuid = { version = "1.11", features = ["serde", "v4"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls"] }
 percent-encoding = "2"
-tokio = { version = "1", features = ["rt", "sync", "time", "process", "io-util", "net"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "process", "io-util", "net", "signal"] }
 process-wrap = { version = "=10.0.1", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
 rmcp = { version = "=3.6.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-server"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
@@ -65,6 +67,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNNotification"] }
 
 [dev-dependencies]
+mom-core = { path = "../crates/mom-core", features = ["test-support"] }
 tauri = { version = "2.10.2", default-features = false, features = ["test"] }
 tempfile = "3"
 sse-stream = "=0.2.6"

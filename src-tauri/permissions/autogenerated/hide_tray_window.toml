@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hide-tray-window"
+description = "Enables the hide_tray_window command without any pre-configured scope."
+commands.allow = ["hide_tray_window"]
+
+[[permission]]
+identifier = "deny-hide-tray-window"
+description = "Denies the hide_tray_window command without any pre-configured scope."
+commands.deny = ["hide_tray_window"]

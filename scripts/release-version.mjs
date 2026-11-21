@@ -7,7 +7,11 @@ export const VERSION_FILES = [
   'package.json',
   'package-lock.json',
   'src-tauri/Cargo.toml',
-  'src-tauri/Cargo.lock',
+  'Cargo.toml',
+  'Cargo.lock',
+  'crates/mom-core/Cargo.toml',
+  'crates/mom-http/Cargo.toml',
+  'crates/mom-cli/Cargo.toml',
   'src-tauri/tauri.conf.json',
   'src-tauri/Info.plist',
 ];
@@ -75,10 +79,17 @@ function manifestPackage(text) {
   return matches[0][0];
 }
 
-function lockPackage(text) {
+function workspacePackageSection(text) {
+  // Matches [workspace.package] through the next top-level section or end of file.
+  const matches = [...text.matchAll(/^\[workspace\.package\]\r?\n[\s\S]*?(?=^\[|$(?![\s\S]))/gm)];
+  if (matches.length !== 1) throw new Error('Expected exactly one [workspace.package] in Cargo.toml');
+  return matches[0][0];
+}
+
+function lockPackage(text, name = 'opencode-mom') {
   const blocks = text.match(/^\[\[package\]\]\r?\n[\s\S]*?(?=^\[\[package\]\]|$(?![\s\S]))/gm) ?? [];
-  const matches = blocks.filter((block) => tomlValue(block, 'name') === 'opencode-mom' && !/^source\s*=/m.test(block));
-  if (matches.length !== 1) throw new Error('Expected exactly one local opencode-mom Cargo.lock package');
+  const matches = blocks.filter((block) => tomlValue(block, 'name') === name && !/^source\s*=/m.test(block));
+  if (matches.length !== 1) throw new Error(`Expected exactly one local ${name} Cargo.lock package`);
   return matches[0];
 }
 
@@ -113,11 +124,20 @@ function sourceVersion(files, tag) {
     lock.packages?.['']?.version,
     config.version,
     tomlValue(manifest, 'version'),
-    tomlValue(lockPackage(files['src-tauri/Cargo.lock']), 'version'),
+    tomlValue(lockPackage(files['Cargo.lock']), 'version'),
+    tomlValue(workspacePackageSection(files['Cargo.toml']), 'version'),
   ];
   for (const version of versions) parseVersion(version);
   if (!versions.every((version) => version === pkg.version)) {
     throw new Error(`App versions are out of sync: ${versions.join(', ')}`);
+  }
+  for (const name of ['mom-core', 'mom-http', 'mom-cli']) {
+    const crate = manifestPackage(files[`crates/${name}/Cargo.toml`]);
+    const version = tomlValue(crate, 'version');
+    if (tomlValue(crate, 'name') !== name || version !== tomlValue(lockPackage(files['Cargo.lock'], name), 'version')) {
+      throw new Error(`${name} manifest and lock package are out of sync`);
+    }
+    parseVersion(version);
   }
   for (const [key, expected] of Object.entries(bundleVersions(pkg.version))) {
     if (plistValue(files['src-tauri/Info.plist'], key)[2] !== expected) {
@@ -145,7 +165,8 @@ function updatedSources(files, version) {
   updated['package-lock.json'] = `${JSON.stringify(lock, null, 2)}\n`;
   for (const [path, block] of [
     ['src-tauri/Cargo.toml', manifestPackage(files['src-tauri/Cargo.toml'])],
-    ['src-tauri/Cargo.lock', lockPackage(files['src-tauri/Cargo.lock'])],
+    ['Cargo.toml', workspacePackageSection(files['Cargo.toml'])],
+    ['Cargo.lock', lockPackage(files['Cargo.lock'])],
   ]) {
     updated[path] = files[path].replace(block, block.replace(/^(version\s*=\s*")[^"]+/m, `$1${version}`));
   }

@@ -10,7 +10,7 @@ export function isDocumentationOnly(paths) {
       (path) =>
         /^README(?:\.[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)?\.md$/.test(path) ||
         /(?:^|\/)AGENTS\.md$/.test(path) ||
-        (/^(?:docs\/|(?:src|src-tauri)\/(?:[^/]+\/)*docs\/)/.test(path) &&
+        (/^(?:docs\/|(?:src|src-tauri|crates)\/(?:[^/]+\/)*docs\/)/.test(path) &&
           /\.(?:md|markdown|png|jpe?g|gif|svg|webp|avif|ico|bmp|tiff?)$/i.test(path)),
     )
   );

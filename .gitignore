@@ -9,6 +9,7 @@ node_modules/
 build/
 dist/
 /test-results/
+/target/
 src-tauri/target/
 src-tauri/native/macos-helper/target/
 .graymatter/
@@ -19,3 +20,5 @@ src-tauri/native/macos-helper/target/
 .slim/worktrees.json
 # END oh-my-opencode-slim worktrees
 .codegraph/
+__pycache__/
+*.pyc

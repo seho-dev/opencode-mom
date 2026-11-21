@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "management-bootstrap",
+  "description": "Connection material for trusted local application windows only.",
+  "local": true,
+  "windows": ["main", "tray", "island"],
+  "permissions": ["allow-management-bootstrap"]
+}

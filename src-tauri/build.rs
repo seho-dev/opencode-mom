@@ -89,6 +89,12 @@ fn build_macos_helper(manifest: &Path, out: &Path, target: &str) {
 }
 
 fn main() {
+    if (std::env::var_os("CARGO_FEATURE_PUBLICATION_TEST").is_some()
+        || std::env::var_os("CARGO_FEATURE_NATIVE_SAFETY_TEST").is_some())
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+    {
+        panic!("test-only features must not be enabled in release builds");
+    }
     println!("cargo:rerun-if-changed=native/macos_bootstrap.pl");
     println!("cargo:rerun-if-changed=native/macos-helper/Cargo.toml");
     println!("cargo:rerun-if-changed=native/macos-helper/Cargo.lock");
@@ -101,5 +107,21 @@ fn main() {
             &target,
         );
     }
-    tauri_build::build()
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "management_bootstrap",
+            "open_notification_settings",
+            "open_logs_directory",
+            "pick_project_folder",
+            "open_project_page",
+            "get_lid_protection",
+            "set_lid_protection",
+            "open_main_window",
+            "hide_tray_window",
+            "quit_app",
+            "get_autostart",
+            "set_autostart",
+        ]),
+    ))
+    .expect("Build desktop application permissions")
 }

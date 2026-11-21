@@ -68,7 +68,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.sha }}
 
   build:
-    needs: prepare
+    needs: [prepare, validation]
     if: needs.prepare.outputs.release == 'true'
     permissions:
       contents: read
@@ -101,7 +101,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            src-tauri -> target
+            . -> target
             src-tauri/native/macos-helper -> target
           shared-key: native-package-x86_64-apple-darwin
           cache-on-failure: true
@@ -110,23 +110,30 @@ jobs:
       - name: Verify tagged app versions
         run: node scripts/release-version.mjs verify "$RELEASE_TAG"
       - run: npm ci
+      - name: Download validated frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-${{ github.run_id }}
+          path: build/
+      - name: Verify validated frontend build
+        run: test -f build/index.html
       - name: Prefetch standalone macOS helper dependencies
         run: cargo fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml --locked --target "$TARGET"
       - name: Build platform bundles (macOS ad-hoc signed, no notarization)
-        run: npm run tauri -- build --ci --target "$TARGET" --bundles "$BUNDLES" -- --locked
+        run: npm run tauri -- build --ci --target "$TARGET" --bundles "$BUNDLES" --config '{"build":{"beforeBuildCommand":null}}' -- --locked
       - name: Ensure the build did not change app versions or locks
-        run: git diff --exit-code -- package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json src-tauri/Info.plist src-tauri/native/macos-helper/Cargo.toml src-tauri/native/macos-helper/Cargo.lock
+        run: git diff --exit-code -- package.json package-lock.json Cargo.toml Cargo.lock src-tauri/Cargo.toml crates/mom-core/Cargo.toml crates/mom-http/Cargo.toml crates/mom-cli/Cargo.toml src-tauri/tauri.conf.json src-tauri/Info.plist src-tauri/native/macos-helper/Cargo.toml src-tauri/native/macos-helper/Cargo.lock
       - name: Collect macOS app and DMG
         run: |
-          test -d "src-tauri/target/$TARGET/release/bundle/macos/opencode-mom.app"
-          plist="src-tauri/target/$TARGET/release/bundle/macos/opencode-mom.app/Contents/Info.plist"
+          test -d "target/$TARGET/release/bundle/macos/opencode-mom.app"
+          plist="target/$TARGET/release/bundle/macos/opencode-mom.app/Contents/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "${RELEASE_VERSION%%-*}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "${RELEASE_VERSION/-beta./b}"
-          test -f "src-tauri/target/$TARGET/release/bundle/dmg/opencode-mom_${RELEASE_VERSION}_${ARCH}.dmg"
+          test -f "target/$TARGET/release/bundle/dmg/opencode-mom_${RELEASE_VERSION}_${ARCH}.dmg"
           mkdir -p release-assets
-          cp "src-tauri/target/$TARGET/release/bundle/dmg/opencode-mom_${RELEASE_VERSION}_${ARCH}.dmg" release-assets/
+          cp "target/$TARGET/release/bundle/dmg/opencode-mom_${RELEASE_VERSION}_${ARCH}.dmg" release-assets/
           tar -czf "release-assets/opencode-mom_${RELEASE_VERSION}_${ARCH}.app.tar.gz" \
-            -C "src-tauri/target/$TARGET/release/bundle/macos" opencode-mom.app
+            -C "target/$TARGET/release/bundle/macos" opencode-mom.app
       - uses: actions/upload-artifact@v4
         with:
           name: release-x86_64-apple-darwin
@@ -135,8 +142,87 @@ jobs:
           overwrite: true
           retention-days: 14
 
+  build-cli:
+    needs: [prepare, validation]
+    if: needs.prepare.outputs.release == 'true'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: ${{ matrix.target }}
+      - name: Verify tagged version and source
+        run: |
+          node scripts/release-version.mjs verify "$RELEASE_TAG"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(git rev-parse "${RELEASE_TAG}^{commit}")" = "$RELEASE_SHA"
+      - name: Download validated frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-${{ github.run_id }}
+          path: build/
+      - name: Verify validated frontend build
+        run: test -f build/index.html
+      - name: Build standalone CLI
+        run: cargo build --manifest-path crates/mom-cli/Cargo.toml --release --target "$TARGET" --locked
+      - name: Verify build did not change versions
+        run: git diff --exit-code -- package.json package-lock.json Cargo.toml Cargo.lock src-tauri/Cargo.toml crates/mom-core/Cargo.toml crates/mom-http/Cargo.toml crates/mom-cli/Cargo.toml
+      - name: Package CLI and provenance
+        run: |
+          set -euo pipefail
+          mkdir -p cli-artifacts cli-payload
+          if [[ "$TARGET" == *windows* ]]; then
+            cp "target/$TARGET/release/opencode-mom-cli.exe" cli-payload/
+            test "$(cli-payload/opencode-mom-cli.exe --version)" = "opencode-mom-cli ${RELEASE_VERSION}"
+            (cd cli-payload && 7z a "../cli-artifacts/opencode-mom-cli_${RELEASE_VERSION}_${TARGET}.zip" opencode-mom-cli.exe)
+          else
+            cp "target/$TARGET/release/opencode-mom-cli" cli-payload/
+            test "$(cli-payload/opencode-mom-cli --version)" = "opencode-mom-cli ${RELEASE_VERSION}"
+            tar -czf "cli-artifacts/opencode-mom-cli_${RELEASE_VERSION}_${TARGET}.tar.gz" -C cli-payload opencode-mom-cli
+          fi
+          printf '%s\n' "$RELEASE_SHA" > "cli-artifacts/${TARGET}.sha"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: cli-artifacts/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
   publish:
-    needs: [prepare, validation, build]
+    needs: [prepare, validation, build, build-cli]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -174,6 +260,11 @@ jobs:
         with:
           name: release-x86_64-apple-darwin
           path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: cli-assets
+          merge-multiple: true
       - name: Publish only after every platform succeeded
         shell: bash
         env:
@@ -192,6 +283,15 @@ jobs:
           test -f "release-assets/opencode-mom_${RELEASE_VERSION}_aarch64.app.tar.gz"
           test -f "release-assets/opencode-mom_${RELEASE_VERSION}_x64.app.tar.gz"
           test -f "release-assets/opencode-mom_${RELEASE_VERSION}_x64-setup.exe"
+          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc; do
+            test "$(< "cli-assets/${target}.sha")" = "$RELEASE_SHA"
+            ext=tar.gz
+            [[ "$target" != *windows* ]] || ext=zip
+            test -f "cli-assets/opencode-mom-cli_${RELEASE_VERSION}_${target}.${ext}"
+            cp "cli-assets/opencode-mom-cli_${RELEASE_VERSION}_${target}.${ext}" release-assets/
+          done
+          test "$(find release-assets -type f | wc -l)" -eq 9
+          (cd release-assets && sha256sum * > SHA256SUMS)
           notes_file="$(mktemp "$RUNNER_TEMP/release-notes.XXXXXX")"
           trap 'rm -f "$notes_file"' EXIT
           node scripts/release-version.mjs notes "$RELEASE_TAG" > "$notes_file"

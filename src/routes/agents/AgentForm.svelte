@@ -59,7 +59,7 @@ const formState = form.useSelector((state) => state.values);
 const values = $derived(formState.current);
 
 const snapshots = (value: AgentDefinition | undefined) => {
-  const raw = (value as (AgentDefinition & Record<string, unknown>) | undefined)?.['sources'];
+  const raw: unknown = value?.sources;
 
   if (!Array.isArray(raw)) return [] as SourceSnapshot[];
 

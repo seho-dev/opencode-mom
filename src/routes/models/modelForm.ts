@@ -1,5 +1,5 @@
-import type { ModelDef, ModelModality, ModelVariant } from '$src/types/models.js';
-import { prettyJson, safeParseJsonObject } from '$src/utils/index.js';
+import type { ModelFields, ModelModality, ModelSummary, ModelVariant } from '$src/types/models.js';
+import { safeParseJsonObject } from '$src/utils/index.js';
 
 export type VariantRow = { key: string; json: string };
 
@@ -26,7 +26,7 @@ export type ModelFormValues = {
 export const MODALITIES: ModelModality[] = ['text', 'audio', 'image', 'video', 'pdf'];
 export const emptyVariant = (): VariantRow => ({ key: '', json: '{}' });
 const numStr = (value: number | null | undefined) => (value == null ? '' : String(value));
-export const initMods = (values?: ModelModality[]) => {
+export const initMods = (values?: ModelModality[] | null) => {
   const selected: Record<ModelModality, boolean> = {
     text: false,
     audio: false,
@@ -44,9 +44,26 @@ export const parseObject = (text: string): Record<string, unknown> | undefined =
   !text.trim() ? {} : (safeParseJsonObject(text) ?? undefined);
 export const anyFilled = (...values: string[]) => values.some((value) => value.trim() !== '');
 
-export function modelToFormValues(initial: ModelDef, providerId: string, defaults: ModelFormValues): ModelFormValues {
-  const rows = initial.variants ?? [];
+export type MetadataField = 'family' | 'disabled' | 'capabilities' | 'cost' | 'limit';
+export type RuntimeField = 'settings' | 'headers' | 'variants';
+export type Intent = 'preserve' | 'replace' | 'clear';
+export type ModelIntents = Record<MetadataField | RuntimeField, Intent>;
+export const emptyIntents = (): ModelIntents => ({
+  family: 'preserve',
+  disabled: 'preserve',
+  capabilities: 'preserve',
+  cost: 'preserve',
+  limit: 'preserve',
+  settings: 'preserve',
+  headers: 'preserve',
+  variants: 'preserve',
+});
 
+export function modelToFormValues(
+  initial: ModelSummary,
+  providerId: string,
+  defaults: ModelFormValues,
+): ModelFormValues {
   return {
     ...defaults,
     providerId,
@@ -63,84 +80,125 @@ export function modelToFormValues(initial: ModelDef, providerId: string, default
     limitInput: numStr(initial.limit?.input),
     modalityInput: initMods(initial.capabilities?.input),
     modalityOutput: initMods(initial.capabilities?.output),
-    settings: prettyJson(initial.settings),
-    headers: prettyJson(initial.headers),
-    variants: rows.length
-      ? rows.map((entry) => {
-          const { id: variantId, ...rest } = entry ?? {};
-
-          return { key: variantId ?? '', json: prettyJson(rest) };
-        })
-      : [emptyVariant()],
+    settings: '',
+    headers: '',
+    variants: [],
   };
 }
 
-export function formValuesToModel(value: ModelFormValues, initial?: ModelDef): ModelDef {
-  const {
-    id,
-    family,
-    disabled,
-    tools,
-    costInput,
-    costOutput,
-    costCacheRead,
-    costCacheWrite,
-    limitContext,
-    limitOutput,
-    limitInput,
-    modalityInput,
-    modalityOutput,
-    settings,
-    headers,
-    variants,
-  } = value;
-  const settingsValue = parseObject(settings);
-  const headersValue = parseObject(headers);
-  const variantEntries = variants
-    .filter((row) => row.key.trim())
-    .map((row) => ({ key: row.key.trim(), entry: parseObject(row.json) ?? {} }));
-  const costUsed = anyFilled(costInput, costOutput, costCacheRead, costCacheWrite);
-  const limitUsed = anyFilled(limitContext, limitOutput, limitInput);
-  const inputModalities = MODALITIES.filter((modality) => modalityInput[modality]);
-  const outputModalities = MODALITIES.filter((modality) => modalityOutput[modality]);
-  const cacheUsed = anyFilled(costCacheRead, costCacheWrite);
-  const capabilitiesNeeded =
-    initial?.capabilities != null || tools || inputModalities.length > 0 || outputModalities.length > 0;
+export function formValuesToFields(
+  value: ModelFormValues,
+  baseline: ModelFormValues,
+  initial: ModelSummary | undefined,
+  intent: ModelIntents,
+  create: boolean,
+): ModelFields {
+  const fields: ModelFields = {};
+  const changed = (keys: (keyof ModelFormValues)[]) =>
+    keys.some((key) => JSON.stringify(value[key]) !== JSON.stringify(baseline[key]));
+  const costChanged = changed(['costInput', 'costOutput', 'costCacheRead', 'costCacheWrite']);
+  const limitChanged = changed(['limitContext', 'limitOutput', 'limitInput']);
+  const capabilitiesChanged = changed(['tools', 'modalityInput', 'modalityOutput']);
 
-  return {
-    id: id.trim(),
-    ...(family.trim() && { family: family.trim() }),
-    ...((disabled || initial?.disabled != null) && { disabled }),
-    ...(capabilitiesNeeded && {
-      capabilities: {
-        tools,
-        ...((inputModalities.length || initial?.capabilities?.input != null) && { input: inputModalities }),
-        ...((outputModalities.length || initial?.capabilities?.output != null) && { output: outputModalities }),
-      },
-    }),
-    ...(costUsed && {
-      cost: {
-        ...(costInput.trim() && { input: Number(costInput) }),
-        ...(costOutput.trim() && { output: Number(costOutput) }),
-        ...(cacheUsed && {
-          cache: {
-            ...(costCacheRead.trim() && { read: Number(costCacheRead) }),
-            ...(costCacheWrite.trim() && { write: Number(costCacheWrite) }),
-          },
-        }),
-      },
-    }),
-    ...(limitUsed && {
-      limit: {
-        ...(limitContext.trim() && { context: Number(limitContext) }),
-        ...(limitOutput.trim() && { output: Number(limitOutput) }),
-        ...(limitInput.trim() && { input: Number(limitInput) }),
-      },
-    }),
-    ...(settingsValue && Object.keys(settingsValue).length && { settings: settingsValue }),
-    ...(headersValue && Object.keys(headersValue).length && { headers: headersValue as Record<string, string> }),
-    ...(variantEntries.length && {
-      variants: variantEntries.map(({ key, entry }) => ({ id: key, ...entry }) as ModelVariant),
-    }),
-  };
+  if (intent.family === 'clear') fields.family = { op: 'clear' };
+  else if (create && initial?.family != null && value.family === baseline.family)
+    fields.family = { op: 'replace', value: initial.family };
+  else if ((create || value.family !== baseline.family) && value.family.trim())
+    fields.family = { op: 'replace', value: value.family.trim() };
+  if (intent.disabled === 'clear') fields.disabled = { op: 'clear' };
+  else if (value.disabled !== baseline.disabled || (create && (value.disabled || initial?.disabled != null)))
+    fields.disabled = { op: 'replace', value: value.disabled };
+
+  if (intent.capabilities === 'clear') fields.capabilities = { op: 'clear' };
+  else if (capabilitiesChanged || (create && (initial?.capabilities != null || !initial))) {
+    const capabilities = { ...initial?.capabilities };
+    if (!initial || value.tools !== baseline.tools) capabilities.tools = value.tools;
+    for (const side of ['input', 'output'] as const) {
+      const key = side === 'input' ? 'modalityInput' : 'modalityOutput';
+      if (!initial || changed([key])) {
+        const existing: ModelModality[] = initial?.capabilities?.[side] ?? [];
+        capabilities[side] = [
+          ...existing.filter((modality) => !MODALITIES.includes(modality)),
+          ...MODALITIES.filter((modality) => value[key][modality]),
+        ];
+      }
+    }
+    fields.capabilities = { op: 'replace', value: capabilities };
+  }
+
+  if (intent.cost === 'clear') fields.cost = { op: 'clear' };
+  else if (
+    (create || costChanged) &&
+    ((create && initial?.cost != null) ||
+      anyFilled(value.costInput, value.costOutput, value.costCacheRead, value.costCacheWrite))
+  ) {
+    const cost = { ...initial?.cost };
+    for (const [field, key] of [
+      ['costInput', 'input'],
+      ['costOutput', 'output'],
+    ] as const) {
+      if (value[field] === baseline[field] && initial) continue;
+      if (value[field].trim()) cost[key] = Number(value[field]);
+      else delete cost[key];
+    }
+    if (changed(['costCacheRead', 'costCacheWrite']) || !initial) {
+      const cache = { ...initial?.cost?.cache };
+      for (const [field, key] of [
+        ['costCacheRead', 'read'],
+        ['costCacheWrite', 'write'],
+      ] as const) {
+        if (value[field] === baseline[field] && initial) continue;
+        if (value[field].trim()) cache[key] = Number(value[field]);
+        else delete cache[key];
+      }
+      if (Object.keys(cache).length) cost.cache = cache;
+      else delete cost.cache;
+    }
+    fields.cost = { op: 'replace', value: cost };
+  }
+
+  if (intent.limit === 'clear') fields.limit = { op: 'clear' };
+  else if (
+    (create || limitChanged) &&
+    ((create && initial?.limit != null) || anyFilled(value.limitContext, value.limitOutput, value.limitInput))
+  ) {
+    const limit = { ...initial?.limit };
+    for (const [field, key] of [
+      ['limitContext', 'context'],
+      ['limitOutput', 'output'],
+      ['limitInput', 'input'],
+    ] as const) {
+      if (value[field] === baseline[field] && initial) continue;
+      if (value[field].trim()) limit[key] = Number(value[field]);
+      else delete limit[key];
+    }
+    fields.limit = { op: 'replace', value: limit };
+  }
+
+  for (const field of ['settings', 'headers'] as const) {
+    if (intent[field] === 'clear') fields[field] = { op: 'clear' };
+    else if (intent[field] === 'replace' && value[field].trim()) {
+      const object = parseObject(value[field]);
+      if (object !== undefined) {
+        if (field === 'headers') fields.headers = { op: 'replace', value: object as Record<string, string> };
+        else fields.settings = { op: 'replace', value: object };
+      }
+    }
+  }
+  if (intent.variants === 'clear') fields.variants = { op: 'clear' };
+  else if (intent.variants === 'replace') {
+    fields.variants = {
+      op: 'replace',
+      value: value.variants
+        .filter((row) => row.key.trim())
+        .map(
+          (row) =>
+            ({
+              id: row.key.trim(),
+              ...parseObject(row.json),
+            }) as ModelVariant,
+        ),
+    };
+  }
+  return fields;
 }

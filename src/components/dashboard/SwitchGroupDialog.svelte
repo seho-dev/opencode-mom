@@ -5,16 +5,18 @@ import { Button } from '$src/components/button/index.js';
 import * as Dialog from '$src/components/dialog/index.js';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
+import type { CommandError } from '$src/types/app.js';
 import { GROUP_TYPE_LABELS, type GroupType } from '$src/utils/constants.js';
 import { groupBindings } from '$src/utils/dashboard.js';
 
-let { runtime = $bindable(null), trigger }: { runtime: GroupType | null; trigger: HTMLButtonElement | null } = $props();
+let { runtime = $bindable(null), trigger }: { runtime: GroupType | null; trigger: HTMLElement | null } = $props();
 const config = getConfig();
 const i18n = getI18n();
 let query = $state('');
 let selected = $state('');
 let submitting = $state(false);
 let failed = $state(false);
+let writeWarning = $state<'applied' | 'partial' | 'unknown' | null>(null);
 let switchedGroup = $state<string | null>(null);
 let search = $state<HTMLInputElement | null>(null);
 const isBusy = () => submitting || config.switching || config.saving || config.loading || config.reloading;
@@ -25,6 +27,14 @@ const filtered = $derived(
 );
 const selectedGroup = $derived(groups.find((group) => group.id === selected));
 const label = $derived(runtime ? i18n.t(GROUP_TYPE_LABELS[runtime]) : '');
+
+$effect(() => {
+  const recovery = config.draftRecovery;
+  if (recovery?.operation !== 'saveGroup' && recovery?.operation !== 'switchGroup') return;
+  const disposition = recovery.error.outcome?.disposition;
+  if (disposition === 'applied' || disposition === 'partial') writeWarning = disposition;
+  else if (disposition === 'unknown' || !disposition) writeWarning = 'unknown';
+});
 
 $effect(() => {
   const type = runtime;
@@ -38,7 +48,7 @@ $effect(() => {
 });
 
 async function confirm() {
-  if (isBusy() || !selectedGroup?.isEnabled || selectedGroup.id === config.selectedGroupId) return;
+  if (isBusy() || writeWarning || !selectedGroup?.isEnabled || selectedGroup.id === config.selectedGroupId) return;
 
   const target = selectedGroup;
 
@@ -49,15 +59,18 @@ async function confirm() {
     await config.switchGroup(target.id);
     runtime = null;
     if (target.type !== 'native') switchedGroup = target.name;
-  } catch {
-    failed = true;
+  } catch (cause) {
+    const disposition = (cause as CommandError)?.outcome?.disposition;
+    if (disposition === 'applied' || disposition === 'partial') writeWarning = disposition;
+    else if (disposition === 'unknown' || !disposition) writeWarning = 'unknown';
+    else failed = true;
   } finally {
     submitting = false;
   }
 }
 
 async function reloadNow() {
-  if (busy) return;
+  if (busy || writeWarning) return;
 
   submitting = true;
 
@@ -184,7 +197,17 @@ async function reloadNow() {
         </p>
       {/each}
     </fieldset>
-    {#if failed}
+    {#if writeWarning}
+      <div class="state-banner error mx-5" role="alert">
+        <p>
+          {i18n.t(writeWarning === 'applied' ? 'groups.appliedWarning' : writeWarning === 'partial' ? 'groups.partialWarning' : 'groups.unknownWarning')}
+        </p>
+        <p>{i18n.t('groups.verifyStateHint')}</p>
+        <Button variant="outline" size="sm" disabled={busy} onclick={() => config.refresh(true)}>
+          {i18n.t('groups.refreshConfiguration')}
+        </Button>
+      </div>
+    {:else if failed}
       <p role="alert" class="px-5 pb-4 text-[11px] text-[var(--status-error)]">{i18n.t('dashboard.switchFailed')}</p>
     {/if}
     <div
@@ -196,7 +219,7 @@ async function reloadNow() {
       <div class="flex gap-2">
         <Button variant="secondary" disabled={busy} onclick={() => (runtime = null)}>{i18n.t('common.cancel')}</Button>
         <Button
-          disabled={busy || !selectedGroup?.isEnabled || selectedGroup.id === config.selectedGroupId}
+          disabled={busy || writeWarning !== null || !selectedGroup?.isEnabled || selectedGroup.id === config.selectedGroupId}
           onclick={confirm}
           ><Check size={13} />
           {i18n.t(submitting || config.switching ? 'dashboard.switching' : 'dashboard.confirmSwitch')}</Button

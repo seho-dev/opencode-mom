@@ -113,7 +113,9 @@ export function agentMutationFields(values: AgentFormValues): Record<string, unk
 const isRule = (value: unknown): value is PermissionRule => {
   if (!isJsonObject(value)) return false;
 
-  return typeof value.action === 'string' && typeof value.resource === 'string' && typeof value.effect === 'string';
+  return (
+    typeof value['action'] === 'string' && typeof value['resource'] === 'string' && typeof value['effect'] === 'string'
+  );
 };
 
 // Parses the V2 `permissions` array: `{action, resource, effect}` entries in order.

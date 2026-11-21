@@ -1,4 +1,20 @@
 export const en = {
+  'scope.pathLabel': 'Project folder path',
+  'scope.pathHint':
+    'Enter an absolute folder path on the computer running MOM. The server validates the folder; your browser cannot browse it.',
+  'settings.nativeOnlyReason': 'Desktop only. This browser cannot control native MOM services or system settings.',
+  'transport.pairingTitle': 'Connect this browser',
+  'transport.pairingDescription': 'Enter the one-time pairing code shown by MOM to continue.',
+  'transport.pairingLimits': 'Pairing codes are single-use and rate-limited. Do not share them.',
+  'transport.pairingCode': 'Pairing code',
+  'transport.pair': 'Pair browser',
+  'transport.pairingWorking': 'Pairing…',
+  'transport.pairingFailed': 'Pairing is unavailable or the code was rejected.',
+  'transport.nativeConnectionFailed': 'Could not connect to the MOM local service.',
+  'transport.logout': 'Sign out browser',
+  'transport.logoutWorking': 'Signing out…',
+  'transport.logoutUnconfirmed':
+    'Could not confirm sign-out. The server session may still be active. Retry signing out.',
   'nav.logs': 'Logs',
   'settings.notifications': 'System notifications',
   'settings.notificationsHint':
@@ -12,6 +28,11 @@ export const en = {
     'Allow MOM in OS notification settings; check Focus / Do Not Disturb. On Windows, use the installed MOM app.',
   'settings.notificationsPrivacy': 'Conversation content and commands are never included in notifications.',
   'settings.notificationsNativeOnly': 'Available in the MOM desktop app on macOS and Windows.',
+  'settings.notificationsOwnerUnsupported':
+    'This backend does not support native notifications. Use the MOM desktop app on macOS or Windows.',
+  'settings.notificationsPermissionNativeOnly':
+    'Manage notification permissions in the MOM desktop app on this backend’s computer.',
+  'settings.islandOwnerUnsupported': 'This backend does not support the island. Use the MOM desktop app on macOS.',
   'settings.notificationsDisabledHint':
     'Turn on system notifications to use these categories. Your category choices are kept.',
   'settings.notificationsLoadFailed':
@@ -480,6 +501,16 @@ export const en = {
   'tray.active': 'ACTIVE',
   'tray.switching': 'Switching group…',
   'tray.reloading': 'Reloading OpenCode…',
+  'tray.switchApplied': 'The switch was saved, but a follow-up step failed.',
+  'tray.switchPartial': 'Some group configuration changed, but switching did not finish.',
+  'tray.switchUnknown': 'The switch result is unknown. Configuration may have changed.',
+  'tray.switchReviewHint':
+    'Switching and reloading are paused here. Open MOM to inspect the group, selection, and target files. Refresh or online status does not prove the files agree.',
+  'tray.switchSaved': 'The group switch was saved.',
+  'tray.reloadApplied': 'OpenCode reloaded, but a follow-up step failed. Do not reload again.',
+  'tray.reloadNotApplied': 'OpenCode reload was not applied. Review the current state before retrying.',
+  'tray.reloadPartial': 'OpenCode reload only partly completed. Inspect its state before another action.',
+  'tray.reloadUnknown': 'The OpenCode reload result is unknown. Inspect its state before reloading again.',
 
   // dashboard
   'dashboard.metaTitle': 'Dashboard · opencode-mom',
@@ -604,7 +635,7 @@ export const en = {
   'providers.hideApiKey': 'Hide API key',
   'providers.headersLabel': 'Headers',
   'providers.headersHint': 'Optional request headers (JSON object).',
-  'providers.keepKeyHint': 'Leave empty to clear the saved key.',
+  'providers.keepKeyHint': 'Blank leaves the saved key unchanged. Use Clear to remove it.',
   'providers.saveProvider': 'Save provider',
   'providers.saveChanges': 'Save changes',
   'providers.notFound': 'The provider does not exist or has not been loaded yet.',
@@ -669,10 +700,11 @@ export const en = {
   'modelForm.limitsHint': 'When setting token limits, context and output are required; input is optional.',
   'modelForm.runtime': 'Runtime',
   'modelForm.options': 'Options',
-  'modelForm.optionsHint': 'Provider settings as a JSON object, e.g. {"reasoningEffort":"high"}. Leave blank to omit.',
+  'modelForm.optionsHint':
+    'Provider settings as a JSON object, e.g. {"reasoningEffort":"high"}. Blank keeps the existing value.',
   'modelForm.headers': 'Headers',
   'modelForm.headersHint':
-    'Extra HTTP headers as a JSON object with string values, e.g. {"x-api-key":"value"}. Leave blank to omit.',
+    'Extra HTTP headers as a JSON object with string values, e.g. {"x-api-key":"value"}. Blank keeps the existing value.',
   'modelForm.variants': 'Variants',
   'modelForm.variantName': 'Variant name',
   'modelForm.variantNamePlaceholder': 'variant-name',
@@ -683,6 +715,37 @@ export const en = {
     'Name each variant separately. Enter its fields as one JSON object, e.g. {"settings":{"reasoningEffort":"high"}}. Use double quotes, omit id, and do not wrap in an array. Fields may include settings, headers, or body. Rows without a name are ignored.',
   'modelForm.jsonObjectError': '{field}: use a valid JSON object with double quotes, not an array, null, or scalar.',
   'modelForm.variantIdError': 'Set the variant name in the name field; remove id from the JSON object.',
+
+  'editor.configured': 'Configured',
+  'editor.notSet': 'Not set',
+  'editor.preserved': 'Existing value kept',
+  'editor.willReplace': 'Will replace on save',
+  'editor.willClear': 'Will remove on save',
+  'editor.loadField': 'Load existing {field}',
+  'editor.clear': 'Clear',
+  'editor.clearField': 'Clear {field}',
+  'editor.keepExisting': 'Keep existing',
+  'editor.reset': 'Reset',
+  'editor.blankPreserves':
+    'Unchanged or blank optional fields keep existing values. Use Clear to remove a field. Nothing is saved until you submit.',
+  'editor.savedNavigationFailed':
+    'Saved, but the directory could not be opened. Return to the directory; do not save again.',
+  'editor.replaceMetadataHint':
+    'Changes replace this block. Use Clear to remove the whole block, or Keep existing to discard changes.',
+  'editor.loadFailed': 'Could not load this editor. Retry to read the current configuration.',
+  'editor.sectionFailed':
+    'Could not load the saved value. Your draft is unchanged. If the source changed, leave and reopen the editor.',
+  'editor.saveFailed':
+    'Save failed. Your draft is kept in this form. If the source changed, leave and reopen the editor; it is not merged automatically.',
+  'editor.uncertainSave':
+    'The save result could not be confirmed. Your draft is kept here. Inspect the configuration before saving again; this form will not resubmit.',
+  'editor.replaceObjectHint':
+    'Editing replaces this entire object, including removal of keys you leave out. {} saves an empty object; Clear removes the field.',
+  'editor.replaceVariantsHint':
+    'Editing replaces the entire variants list. Omitted rows are removed. Clear removes the variants field.',
+  'editor.copyRuntimeHint':
+    'Load the source runtime values before copying, or use Clear for each section you do not want to copy. Saving stays unavailable until every existing section is resolved.',
+  'editor.loadCopyRuntime': 'Load source runtime values to copy',
 
   // agents
   'agents.metaTitle': 'Agents · opencode-mom',
@@ -811,6 +874,16 @@ export const en = {
   'groups.directoryButton': 'Group Directory',
   'groups.newMetaTitle': 'New group · opencode-mom',
   'groups.editMetaTitle': 'Edit group · opencode-mom',
+  'groups.appliedWarning':
+    'The operation was saved, but a follow-up step failed. Do not submit it again. Further writes are blocked here; you can keep editing or leave.',
+  'groups.partialWarning':
+    'Some configuration changes were saved, but the operation did not finish. Further writes are blocked here; you can keep editing or leave without submitting again.',
+  'groups.unknownWarning':
+    'The result could not be confirmed. Changes may have been saved. Further writes are blocked here; you can keep editing or leave without submitting again.',
+  'groups.verifyStateHint':
+    'Check the saved group, current selection, and target configuration files before deciding what to do next. Refresh reads configuration without retrying the operation; it does not verify that all target files agree.',
+  'groups.refreshConfiguration': 'Refresh configuration',
+  'groups.writesFenced': 'Further writes are blocked here. Check the notification for details, then refresh or leave.',
 
   // groupForm
   'groupForm.groupName': 'Group name',
@@ -851,6 +924,21 @@ export const en = {
   'feedback.backToDraft': 'Back to draft',
   'feedback.preservedDescription': 'Content kept without auto-merge. Review in the original form and retry.',
   'feedback.retryDescription': 'Review the current page and retry.',
+  'feedback.mutationOutcomeTitle': 'Check the operation result',
+  'feedback.refreshPreferences': 'Read saved preferences',
+  'feedback.refreshPreferencesInspect': 'Read saved preferences (observation only)',
+  'feedback.preferencesUncertainHint':
+    'For an uncertain or partially completed preference change, reading saved preferences only shows an observation; it cannot confirm that the write has finished or show its final value. Changes remain locked even after a successful read. Close the current MOM management process, confirm that it has exited, then restart it before changing preferences again.',
+  'feedback.preferencesReadFailed':
+    'Could not read saved preferences. Preference changes remain blocked. Try reading them again.',
+  'feedback.mutationUnknown':
+    'The result of this operation is uncertain. Check the current state before deciding what to do next. Do not retry blindly.',
+  'feedback.mutationPartial':
+    'This operation may have completed only partially. Check the current state before deciding what to do next. Do not retry blindly.',
+  'feedback.mutationApplied':
+    'This operation was applied, but a subsequent step or state read failed. Check the current state before submitting again.',
+  'header.reloadInspectBeforeRetry':
+    ' Close this dialog and check the OpenCode service status. Reopen it only after checking to decide whether another reload is needed.',
 
   // toast
   'toast.groupSwitched': 'Group switched; configuration saved.',

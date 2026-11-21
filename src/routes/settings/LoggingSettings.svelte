@@ -9,14 +9,16 @@ import type { LoggingState } from '$src/types/logging.js';
 let { active = true }: { active?: boolean } = $props();
 const config = getConfig();
 const i18n = getI18n();
-let state = $state.raw<LoggingState | null>(null);
+let loggingState = $state.raw<LoggingState | null>(null);
 let pending = $state<'read' | 'save' | null>(null);
 let error = $state<'read' | 'save' | null>(null);
 let mounted = $state(false);
 let section = $state<HTMLDivElement | null>(null);
 let generation = 0;
 let reloadQueued = false;
-const needsAttention = $derived(!!state && (!!state.error || (state.enabled && !state.recording)));
+const needsAttention = $derived(
+  !!loggingState && (!!loggingState.error || (loggingState.enabled && !loggingState.recording)),
+);
 
 export async function refresh() {
   if (!mounted || !active || pending) return;
@@ -30,7 +32,7 @@ export async function refresh() {
   try {
     const result = await config.getLoggingState();
 
-    if (mounted && active && version === generation) state = result;
+    if (mounted && active && version === generation) loggingState = result;
   } catch {
     if (mounted && active && version === generation) error = 'read';
   } finally {
@@ -42,7 +44,7 @@ export async function refresh() {
 }
 
 async function setEnabled(next: boolean, control: HTMLElement) {
-  if (!mounted || !active || !state || pending) return;
+  if (!mounted || !active || !loggingState || pending) return;
 
   const version = generation;
   const restoreFocus = document.activeElement === control;
@@ -54,7 +56,7 @@ async function setEnabled(next: boolean, control: HTMLElement) {
     const result = await config.setLoggingEnabled(next);
 
     if (mounted && active && version === generation) {
-      state = result;
+      loggingState = result;
       if (result.enabled !== next) error = 'save';
     }
   } catch {
@@ -113,12 +115,12 @@ $effect(() => {
     <Switch
       id="diagnostic-logging"
       name="diagnostic-logging"
-      checked={state?.enabled ?? false}
-      disabled={!active || !state || pending !== null}
+      checked={loggingState?.enabled ?? false}
+      disabled={!active || !loggingState || pending !== null}
       aria-describedby="logging-description logging-privacy logging-state"
       aria-busy={pending !== null}
       class="mt-0.5"
-      onclick={(event) => { event.preventDefault(); if (state) void setEnabled(!state.enabled, event.currentTarget); }}
+      onclick={(event) => { event.preventDefault(); if (loggingState) void setEnabled(!loggingState.enabled, event.currentTarget); }}
     />
   </div>
   <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
@@ -126,7 +128,7 @@ $effect(() => {
       {#if pending}
         {i18n.t(pending === 'save' ? 'settings.saving' : 'settings.loading')}
       {:else}
-        {i18n.t(error || !state ? 'common.unknownStatus' : state.recording ? 'logs.recording' : 'logs.recordingOff')}
+        {i18n.t(error || !loggingState ? 'common.unknownStatus' : loggingState.recording ? 'logs.recording' : 'logs.recordingOff')}
         {#if !error && needsAttention}
           · {i18n.t('logs.recordingFailed')}
         {/if}
@@ -142,21 +144,21 @@ $effect(() => {
       <Button variant="outline" size="sm" disabled={!active || pending !== null} onclick={refresh}
         >{i18n.t('settings.loggingRefresh')}</Button
       >
-      {#if state?.enabled && !state.recording}
+      {#if loggingState?.enabled && !loggingState.recording}
         <Button
           variant="outline"
           size="sm"
           disabled={!active || pending !== null}
           aria-busy={pending === 'save'}
-          onclick={(event) => { if (state?.enabled && !state.recording) void setEnabled(true, event.currentTarget); }}
+          onclick={(event) => { if (loggingState?.enabled && !loggingState.recording) void setEnabled(true, event.currentTarget); }}
           >{i18n.t('settings.loggingRetryRecording')}</Button
         >
       {/if}
     </div>
   {/if}
-  {#if state && state.droppedRecords > 0}
+  {#if loggingState && loggingState.droppedRecords > 0}
     <p class="mt-2 mb-0 text-xs leading-5 text-[var(--status-warning)]">
-      {i18n.t('logs.droppedRecords', { count: state.droppedRecords })}
+      {i18n.t('logs.droppedRecords', { count: loggingState.droppedRecords })}
     </p>
   {/if}
 </div>

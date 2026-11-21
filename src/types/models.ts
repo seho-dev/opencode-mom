@@ -47,5 +47,36 @@ export interface ModelCatalogEntry {
   name: string;
   isCustom: boolean;
   limit?: { context?: number; input?: number; output?: number } | null;
-  variants?: ModelVariant[] | null;
+  variants?: Pick<ModelVariant, 'id'>[] | null;
 }
+
+import type { Editor, FieldOp } from './providers.js';
+
+export interface ModelSummary {
+  id: string;
+  name: string | null;
+  family: string | null;
+  disabled: boolean | null;
+  capabilities: ModelCapabilities | null;
+  cost: ModelCost | null;
+  limit: ModelLimit | null;
+  has_settings: boolean;
+  has_headers: boolean;
+  has_variants: boolean;
+  variants: Pick<ModelVariant, 'id'>[];
+}
+
+export interface ModelFields {
+  name?: FieldOp<string>;
+  family?: FieldOp<string>;
+  disabled?: FieldOp<boolean>;
+  capabilities?: FieldOp<ModelCapabilities>;
+  cost?: FieldOp<ModelCost>;
+  limit?: FieldOp<ModelLimit>;
+  settings?: FieldOp<Record<string, unknown>>;
+  headers?: FieldOp<Record<string, string>>;
+  variants?: FieldOp<ModelVariant[]>;
+}
+
+export type ModelSection = 'settings' | 'headers' | 'variants';
+export type ModelEditor = Editor<ModelSummary>;

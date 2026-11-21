@@ -3,22 +3,25 @@ import { isTauri } from '@tauri-apps/api/core';
 import { onMount, tick, untrack } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { Switch } from '$src/components/switch/index.js';
-import { getConfig } from '$src/config/context.js';
+import { getCapabilities, getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
 import type { NotificationSettings } from '$src/types/notifications.js';
 
 let { active = true }: { active?: boolean } = $props();
 const config = getConfig();
+const capabilities = getCapabilities();
+const native = isTauri();
 const i18n = getI18n();
 const categories = [
   { key: 'agentCompleted', label: 'settings.notificationsAgentCompleted', hint: 'settings.notificationsMainOnly' },
   { key: 'approvalRequired', label: 'settings.notificationsApprovalRequired', hint: 'settings.notificationsAllAgents' },
   { key: 'agentError', label: 'settings.notificationsAgentError', hint: 'settings.notificationsAllAgents' },
 ] as const;
-let state = $state.raw<NotificationSettings | null>(null);
+let settings = $state.raw<NotificationSettings | null>(null);
 let known = $state(false);
 let supported = $state<boolean | null>(null);
 let windows = $state(false);
+let permissionSupported = $state(false);
 let permission = $state<Awaited<ReturnType<typeof config.getNotificationPermission>> | null>(null);
 let pending = $state<'read' | 'save' | 'permission' | 'settings' | null>(null);
 let error = $state<'read' | 'save' | 'permission' | null>(null);
@@ -26,7 +29,7 @@ let mounted = $state(false);
 let section = $state<HTMLDivElement | null>(null);
 let generation = 0;
 let reloadQueued = false;
-const blocked = $derived(!active || supported !== true || !known || !state || pending !== null);
+const blocked = $derived(!active || supported !== true || !known || !settings || pending !== null);
 
 export async function refresh() {
   if (!mounted || !active || pending) return;
@@ -38,22 +41,22 @@ export async function refresh() {
   error = null;
   try {
     if (supported === null) {
-      if (!isTauri()) {
+      if (capabilities()['notifications'] !== true) {
         supported = false;
         return;
       }
-      const info = await config.getAppInfo();
-      if (!mounted || !active || version !== generation) return;
-      supported = info.platform === 'macos' || info.platform === 'windows';
-      windows = info.platform === 'windows';
+      supported = true;
     }
     if (!supported) return;
-    const result = await config.getNotificationSettings();
+    const [result, info] = await Promise.all([config.getNotificationSettings(), config.getAppInfo()]);
     if (mounted && active && version === generation) {
-      state = result;
+      settings = result;
       known = true;
+      permissionSupported = info.platform === 'macos' || info.platform === 'windows';
+      windows = info.platform === 'windows';
     }
     if (!mounted || !active || version !== generation) return;
+    if (!native || !permissionSupported) return;
     try {
       const result = await config.getNotificationPermission();
       if (mounted && active && version === generation) permission = result;
@@ -71,9 +74,9 @@ export async function refresh() {
 }
 
 async function toggle(key: keyof NotificationSettings, control: HTMLInputElement) {
-  if (!mounted || blocked || !state || (key !== 'enabled' && !state.enabled)) return;
+  if (!mounted || blocked || !settings || (key !== 'enabled' && !settings.enabled)) return;
   const version = generation;
-  const next = { ...state, [key]: !state[key] };
+  const next = { ...settings, [key]: !settings[key] };
   const restoreFocus = document.activeElement === control;
   pending = 'save';
   error = null;
@@ -83,9 +86,9 @@ async function toggle(key: keyof NotificationSettings, control: HTMLInputElement
     if (!mounted || !active || version !== generation) return;
     const result = await config.setNotificationSettings(next);
     if (mounted && active && version === generation) {
-      state = result;
+      settings = result;
       if (result[key] !== next[key]) error = 'save';
-      if (key === 'enabled' && next.enabled && result.enabled) {
+      if (native && permissionSupported && key === 'enabled' && next.enabled && result.enabled) {
         pending = 'permission';
         permission = null;
         try {
@@ -104,7 +107,7 @@ async function toggle(key: keyof NotificationSettings, control: HTMLInputElement
     try {
       const result = await config.getNotificationSettings();
       if (mounted && active && version === generation) {
-        state = result;
+        settings = result;
         known = true;
       }
     } catch {
@@ -124,8 +127,8 @@ async function toggle(key: keyof NotificationSettings, control: HTMLInputElement
   }
 }
 
-async function permissionAction(action: 'request' | 'settings', control: HTMLButtonElement) {
-  if (!mounted || blocked || !state?.enabled) return;
+async function permissionAction(action: 'request' | 'settings', control: HTMLElement) {
+  if (!native || !permissionSupported || !mounted || blocked || !settings?.enabled) return;
   const version = generation;
   const restoreFocus = document.activeElement === control;
   pending = action === 'request' ? 'permission' : 'settings';
@@ -147,7 +150,7 @@ async function permissionAction(action: 'request' | 'settings', control: HTMLBut
       if (restoreFocus) {
         await tick();
         if (mounted && active && version === generation && document.activeElement === document.body) {
-          (control.isConnected && !control.disabled ? control : section)?.focus();
+          (control.isConnected && !control.matches(':disabled') ? control : section)?.focus();
         }
       }
     }
@@ -196,7 +199,7 @@ $effect(() => {
     <Switch
       id="system-notifications"
       name="system-notifications"
-      checked={state?.enabled ?? false}
+      checked={settings?.enabled ?? false}
       disabled={blocked}
       aria-describedby="notifications-description notifications-os notifications-privacy notifications-state"
       aria-busy={pending !== null}
@@ -210,7 +213,7 @@ $effect(() => {
         <div class="min-w-0">
           <label
             for={`notification-${category.key}`}
-            class={`text-xs leading-5 font-medium ${state?.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}`}
+            class={`text-xs leading-5 font-medium ${settings?.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}`}
             >{i18n.t(category.label)}</label
           >
           <p id={`notification-${category.key}-hint`} class="field-hint mt-0.5">{i18n.t(category.hint)}</p>
@@ -218,8 +221,8 @@ $effect(() => {
         <Switch
           id={`notification-${category.key}`}
           name={`notification-${category.key}`}
-          checked={state?.[category.key] ?? false}
-          disabled={blocked || !state?.enabled}
+          checked={settings?.[category.key] ?? false}
+          disabled={blocked || !settings?.enabled}
           aria-describedby={`notification-${category.key}-hint notifications-state`}
           aria-busy={pending !== null}
           class="mt-0.5"
@@ -236,10 +239,12 @@ $effect(() => {
     {#if pending}
       {i18n.t(pending === 'save' ? 'settings.saving' : 'settings.loading')}
     {:else if supported === false}
-      {i18n.t('settings.notificationsNativeOnly')}
-    {:else if !known || !state}
+      {i18n.t('settings.notificationsOwnerUnsupported')}
+    {:else if !known || !settings}
       {i18n.t('common.unknownStatus')}
-    {:else if !state.enabled}
+    {:else if !native || !permissionSupported}
+      {i18n.t('settings.notificationsPermissionNativeOnly')}
+    {:else if !settings.enabled}
       {i18n.t('settings.notificationsDisabledHint')}
     {:else if permission === 'granted'}
       {i18n.t('settings.notificationsPermissionGranted')}
@@ -255,7 +260,7 @@ $effect(() => {
       {i18n.t('settings.notificationsPermissionUnknown')}
     {/if}
   </p>
-  {#if known && state?.enabled && supported}
+  {#if native && permissionSupported && known && settings?.enabled && supported}
     <div class="mt-2 flex flex-wrap items-center gap-2">
       {#if permission === 'prompt' || permission === null}
         <Button

@@ -97,8 +97,8 @@ async function remove() {
       {#each pagedProviders as provider}
         <tr>
           <td class="model-name">{provider.name}</td>
-          <td>{provider.package ?? '—'}</td>
-          <td>{provider.settings?.baseURL || '—'}</td>
+          <td>{provider.package ?? i18n.t(provider.hasPackage ? 'editor.configured' : 'editor.notSet')}</td>
+          <td>{i18n.t(provider.hasBaseUrl ? 'editor.configured' : 'editor.notSet')}</td>
           <td>{Object.keys(provider.models).length}</td>
           <td class="row-actions">
             <Button

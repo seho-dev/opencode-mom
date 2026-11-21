@@ -165,7 +165,7 @@ async function toggleGateway(next: boolean) {
   } catch (cause) {
     if (mounted) {
       toast({
-        variant: 'destructive',
+        variant: 'error',
         description: readError(cause),
       });
     }
@@ -190,7 +190,7 @@ async function openEdit(summary: McpProxyServerSummaryDto) {
     editingRevision = revision;
     formOpen = true;
   } catch (cause) {
-    if (mounted) toast({ variant: 'destructive', description: readError(cause) });
+    if (mounted) toast({ variant: 'error', description: readError(cause) });
   } finally {
     if (mounted) serverPending = false;
   }
@@ -216,7 +216,7 @@ async function toggleEnabled(summary: McpProxyServerSummaryDto) {
     await config.updateMcpProxyServer(updated, revision);
     await readState(true, true);
   } catch (cause) {
-    if (mounted) toast({ variant: 'destructive', description: readError(cause) });
+    if (mounted) toast({ variant: 'error', description: readError(cause) });
   } finally {
     if (mounted) serverPending = false;
   }

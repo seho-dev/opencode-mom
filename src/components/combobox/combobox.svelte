@@ -7,8 +7,7 @@ const i18n = getI18n();
 
 type ComboboxOption = { value: string; label?: string; hint?: string };
 
-interface ComboboxProps
-  extends Omit<HTMLInputAttributes, 'value' | 'oninput' | 'onchange' | 'onfocus' | 'onblur' | 'onkeydown'> {
+interface ComboboxProps extends Omit<HTMLInputAttributes, 'value' | 'oninput' | 'onchange' | 'onfocus' | 'onkeydown'> {
   value?: string;
   options?: ComboboxOption[];
   placeholder?: string;
@@ -22,6 +21,7 @@ let {
   placeholder = '',
   disabled = false,
   onchange,
+  onblur,
   id,
   ...rest
 }: ComboboxProps = $props();
@@ -118,6 +118,7 @@ $effect(() => {
       onfocus={() => (open = true)}
       onblur={(event) => {
         if (!(event.relatedTarget instanceof Node && list?.contains(event.relatedTarget))) close();
+        onblur?.(event);
       }}
       {onkeydown}
     >

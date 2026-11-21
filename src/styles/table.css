@@ -1,5 +1,7 @@
 /* Data tables, action columns and pagination. */
 .table-wrap {
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
 }
 .data-table {
@@ -21,6 +23,7 @@
   border-bottom: 1px solid var(--border-default);
 }
 .data-table td {
+  overflow-wrap: anywhere;
   padding: 16px;
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
@@ -63,6 +66,7 @@
 }
 .pagination {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -77,6 +81,7 @@
 }
 .pagination-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }

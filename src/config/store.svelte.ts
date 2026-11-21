@@ -39,12 +39,12 @@ import type {
   McpProxyStateDto,
   MomHttpSettings,
 } from '$src/types/mcp-proxy.js';
-import type { ModelCatalogEntry, ModelDef, ModelRef } from '$src/types/models.js';
+import type { ModelCatalogEntry, ModelFields, ModelRef, ModelSection } from '$src/types/models.js';
 import type { NotificationPermission, NotificationSettings } from '$src/types/notifications.js';
 import type { PluginRemovalPlan, PluginRemovalTarget, PluginRuntime } from '$src/types/plugins.js';
 import type { LidState } from '$src/types/power.js';
 import type { PromptGenerationRequest } from '$src/types/prompt-generation.js';
-import type { ProviderDef } from '$src/types/providers.js';
+import type { ProviderFields, ProviderSection, ProviderSummary } from '$src/types/providers.js';
 import type { SkillDraft, SkillEntry, SkillList, SkillUpdate } from '$src/types/skills.js';
 import type { TokenUsageRecord, TokenUsageSnapshot } from '$src/types/stats.js';
 import { GROUP_TYPE_NATIVE, type GroupType } from '$src/utils/constants.js';
@@ -58,12 +58,18 @@ const errorCodes = new Set<CommandError['code']>([
   'validation_failed',
   'configuration_failed',
   'busy',
+  'service_unavailable',
   'conflict',
   'ipc_error',
 ]);
 const serializeError = (value: unknown): CommandError => {
   if (value && typeof value === 'object') {
-    const record = value as { code?: unknown; message?: unknown; detail?: unknown };
+    const record = value as {
+      code?: unknown;
+      message?: unknown;
+      detail?: unknown;
+      outcome?: { disposition?: unknown };
+    };
     const code =
       typeof record.code === 'string' && errorCodes.has(record.code as CommandError['code'])
         ? (record.code as CommandError['code'])
@@ -75,7 +81,21 @@ const serializeError = (value: unknown): CommandError => {
           ? value.message
           : 'Configuration operation failed. Review the draft in the original form and retry.';
 
-    return { code, message, detail: record.detail ?? (code === 'ipc_error' ? value : undefined) };
+    const disposition = record.outcome?.disposition;
+    const outcome: CommandError['outcome'] =
+      disposition === 'not_dispatched' ||
+      disposition === 'not_applied' ||
+      disposition === 'applied' ||
+      disposition === 'partial' ||
+      disposition === 'unknown'
+        ? { disposition }
+        : undefined;
+    return {
+      code,
+      message,
+      detail: record.detail ?? (code === 'ipc_error' ? value : undefined),
+      ...(outcome ? { outcome } : {}),
+    };
   }
 
   return {
@@ -103,7 +123,7 @@ async function readResource<T>(action: () => Promise<T>): Promise<T> {
 }
 
 export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = true, initialize = true) {
-  let providers = $state<ProviderDef[]>([]);
+  let providers = $state<ProviderSummary[]>([]);
   let agents = $state<AgentDefinition[]>([]);
   let groups = $state<Group[]>([]);
   let selectedGroupId = $state<string | null>(null);
@@ -111,6 +131,11 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
   let selectedProjectId = $state<string | null>(null);
   let projectSaving = $state(false);
   let projectVersion = 0;
+  // ponytail: cross-window preferences remain last-writer-wins; add revisions if concurrent editing is supported.
+  let preferencesBusy = $state(false);
+  let preferencesUncertain = $state(false);
+  let preferencesCanResolve = false;
+  let preferencesVersion = 0;
   let loading = $state(initialize);
   let splashLoading = $state(initialize);
   let initializing = initialize;
@@ -142,14 +167,14 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
       } satisfies CommandError;
   }
 
-  async function runForServiceTarget<T>(action: () => Promise<T>): Promise<T> {
+  async function runForServiceTarget<T>(action: () => Promise<T>, committedMutation = false): Promise<T> {
     const targetVersion = serviceTargetVersion;
 
     assertServiceTarget(targetVersion);
 
     const result = await action();
 
-    assertServiceTarget(targetVersion);
+    if (!committedMutation) assertServiceTarget(targetVersion);
 
     return result;
   }
@@ -163,7 +188,12 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
     document.documentElement.lang = preferences.locale;
   }
 
-  const apply = (state: AppState, resetForms = false, readProjectVersion = projectVersion) => {
+  const apply = (
+    state: AppState,
+    resetForms = false,
+    readProjectVersion = projectVersion,
+    readPreferencesVersion = preferencesVersion,
+  ) => {
     providers = state.providers;
     agents = state.agents;
     groups = state.groups;
@@ -177,25 +207,71 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
         : null;
     }
 
-    preferences = state.preferences;
-    syncPreferencesToDom();
+    if (!preferencesBusy && !preferencesUncertain && readPreferencesVersion === preferencesVersion) {
+      preferences = state.preferences;
+      syncPreferencesToDom();
+    }
     if (resetForms) formResetVersion += 1;
   };
 
   async function persistPreferences(next: AppPreferences) {
+    if (preferencesBusy || preferencesUncertain) {
+      throw {
+        code: 'busy',
+        message: 'Check saved preferences before changing them.',
+        outcome: { disposition: 'not_dispatched' },
+      } satisfies CommandError;
+    }
     const previous = preferences;
-
+    preferencesBusy = true;
+    preferencesVersion += 1;
     preferences = next;
     syncPreferencesToDom();
 
     try {
       await adapter.savePreferences(next);
     } catch (cause) {
-      preferences = previous;
-      syncPreferencesToDom();
       error = serializeError(cause);
-
+      if (
+        error.outcome?.disposition === 'not_dispatched' ||
+        error.outcome?.disposition === 'not_applied' ||
+        !error.outcome
+      ) {
+        preferences = previous;
+        syncPreferencesToDom();
+      } else {
+        preferencesUncertain = true;
+        preferencesCanResolve = error.outcome?.disposition === 'applied';
+      }
       throw error;
+    } finally {
+      preferencesVersion += 1;
+      preferencesBusy = false;
+    }
+  }
+
+  async function refreshPreferences() {
+    if (preferencesBusy) {
+      throw { code: 'busy', message: 'A preference operation is already in progress.' } satisfies CommandError;
+    }
+    preferencesBusy = true;
+    preferencesVersion += 1;
+    const previousError = error;
+    try {
+      preferences = await adapter.readPreferences();
+      syncPreferencesToDom();
+      // A request lost before admission can still arrive after this read.
+      if (preferencesCanResolve) {
+        preferencesUncertain = false;
+        preferencesCanResolve = false;
+      }
+      if (!preferencesUncertain && error === previousError) error = null;
+    } catch (cause) {
+      preferencesUncertain = true;
+      throw serializeError(cause);
+    } finally {
+      preferencesVersion += 1;
+      preferencesBusy = false;
     }
   }
 
@@ -212,6 +288,10 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
       return result;
     } catch (cause) {
       const secretDraft = [
+        'createProvider',
+        'updateProvider',
+        'createModel',
+        'updateModel',
         'createMcp',
         'updateMcp',
         'setMcpDisabled',
@@ -222,12 +302,14 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
         'deleteSlashCommand',
         'saveGlobalBehavior',
       ].includes(operation);
+      const failure = serializeError(cause);
       const normalized = secretDraft
         ? {
-            code: serializeError(cause).code,
+            code: failure.code,
+            ...(failure.outcome ? { outcome: failure.outcome } : {}),
             message: 'Configuration operation failed. Review the draft in the original form and retry.',
           }
-        : serializeError(cause);
+        : failure;
 
       error = normalized;
       draftRecovery = {
@@ -266,6 +348,7 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
 
     const request = ++stateRequestSeq;
     const readProjectVersion = projectVersion;
+    const readPreferencesVersion = preferencesVersion;
     const readDraftRecovery = draftRecovery;
 
     if (!keepDraft) error = null;
@@ -284,7 +367,7 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
       if (request === stateRequestSeq) {
         const resetForms = !keepDraft && draftRecovery === readDraftRecovery;
 
-        apply(state, resetForms, readProjectVersion);
+        apply(state, resetForms, readProjectVersion, readPreferencesVersion);
         if (resetForms) draftRecovery = null;
       }
     } catch (cause) {
@@ -351,7 +434,13 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
         throw failure;
       }
 
-      await refreshAll();
+      try {
+        await refreshAll();
+      } catch (cause) {
+        const failure: CommandError = { ...serializeError(cause), outcome: { disposition: 'applied' } };
+        error = failure;
+        throw failure;
+      }
     } finally {
       reloading = false;
       if (!initializing) splashLoading = false;
@@ -446,6 +535,18 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
       return preferences;
     },
 
+    get preferencesBlocked() {
+      return preferencesBusy || preferencesUncertain;
+    },
+
+    get preferencesUncertain() {
+      return preferencesUncertain;
+    },
+
+    get preferencesCanResolve() {
+      return preferencesCanResolve;
+    },
+
     get loading() {
       return loading;
     },
@@ -519,11 +620,14 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
     },
 
     applyPreferences(next: AppPreferences) {
+      if (preferencesBusy || preferencesUncertain) return;
+      preferencesVersion += 1;
       preferences = next;
       syncPreferencesToDom();
     },
 
     refresh,
+    refreshPreferences,
     refreshAll,
     reloadOpencode,
     reloadKeepingDraft,
@@ -600,14 +704,22 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
       );
     },
 
-    async createProvider(value: ProviderDef) {
-      await run('createProvider', value, () => adapter.createProvider(value));
+    getProviderEditor: (id: string) => adapter.getProviderEditor(id),
+    getProviderSection: (id: string, expectedRevision: string, section: ProviderSection) =>
+      adapter.getProviderSection(id, expectedRevision, section),
+    getModelEditor: (ref: ModelRef) => adapter.getModelEditor(ref),
+    getModelSection: (ref: ModelRef, expectedRevision: string, section: ModelSection) =>
+      adapter.getModelSection(ref, expectedRevision, section),
+    async createProvider(value: { name: string; fields: ProviderFields }) {
+      const result = await run('createProvider', null, () => adapter.createProviderFields(value));
       await refresh();
+      return result;
     },
 
-    async updateProvider(value: ProviderDef) {
-      await run('updateProvider', value, () => adapter.updateProvider(value));
+    async updateProvider(value: { id: string; expectedRevision: string; fields: ProviderFields }) {
+      const result = await run('updateProvider', null, () => adapter.updateProviderFields(value));
       await refresh();
+      return result;
     },
 
     async deleteProvider(id: string) {
@@ -615,14 +727,16 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
       await refresh();
     },
 
-    async createModel(providerId: string, value: ModelDef) {
-      await run('createModel', { providerId, value }, () => adapter.createModel(providerId, value));
+    async createModel(value: { providerId: string; id: string; fields: ModelFields }) {
+      const result = await run('createModel', null, () => adapter.createModelFields(value));
       await refresh();
+      return result;
     },
 
-    async updateModel(providerId: string, value: ModelDef) {
-      await run('updateModel', { providerId, value }, () => adapter.updateModel(providerId, value));
+    async updateModel(value: { ref: ModelRef; expectedRevision: string; fields: ModelFields }) {
+      const result = await run('updateModel', null, () => adapter.updateModelFields(value));
       await refresh();
+      return result;
     },
 
     async deleteModel(ref: ModelRef) {
@@ -692,7 +806,7 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
     },
 
     updatePluginPackage(target: string): Promise<void> {
-      return runForServiceTarget(() => adapter.updatePluginPackage(target));
+      return runForServiceTarget(() => adapter.updatePluginPackage(target), true);
     },
 
     preparePluginRemoval(target: PluginRemovalTarget): Promise<PluginRemovalPlan> {
@@ -700,7 +814,7 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
     },
 
     removePluginDeclaration(plan: PluginRemovalPlan): Promise<void> {
-      return runForServiceTarget(() => adapter.removePluginDeclaration(plan));
+      return runForServiceTarget(() => adapter.removePluginDeclaration(plan), true);
     },
 
     listSlashCommands(projectId?: string | null): Promise<SlashCommandList> {
@@ -836,6 +950,10 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
 
     async loadTokenUsageRecords(): Promise<TokenUsageRecord[]> {
       return runForServiceTarget(() => adapter.opencodeTokenUsageRecords());
+    },
+
+    async loadActiveSessions(): Promise<number> {
+      return runForServiceTarget(() => adapter.opencodeActiveSessions());
     },
 
     loadTokenUsageSnapshot(refresh = false, knownRevision?: number): Promise<TokenUsageSnapshot> {

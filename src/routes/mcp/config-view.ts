@@ -28,7 +28,7 @@ function maskText(value: string): string {
 }
 
 export function maskTarget(server: Pick<McpServer, 'type' | 'target' | 'config'>): string {
-  const command = server.config.command;
+  const command = server.config['command'];
 
   if (server.type === 'local' && Array.isArray(command) && command.every((entry) => typeof entry === 'string')) {
     return (maskConfig(command) as string[]).join(' ');

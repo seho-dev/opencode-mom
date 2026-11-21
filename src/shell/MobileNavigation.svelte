@@ -1,6 +1,6 @@
 <script lang="ts">
 import { Menu, X } from '@lucide/svelte';
-import { tick } from 'svelte';
+import { onMount, tick } from 'svelte';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { Button } from '$src/components/button/index.js';
@@ -14,6 +14,22 @@ let open = $state(false);
 let menuButton: HTMLButtonElement | null = $state(null);
 let closeButton: HTMLButtonElement | null = $state(null);
 let navigationLinks: HTMLAnchorElement[] = $state([]);
+let drawer: HTMLDivElement | null = $state(null);
+
+onMount(() => {
+  if (typeof window.matchMedia !== 'function') return;
+  const compact = window.matchMedia('(max-width: 1024px)');
+  const handleChange = () => {
+    if (compact.matches || !open) return;
+    const restoreFocus = drawer?.contains(document.activeElement);
+    open = false;
+    if (restoreFocus) {
+      document.querySelector<HTMLAnchorElement>('.sidebar .nav a[aria-current="page"]')?.focus();
+    }
+  };
+  compact.addEventListener('change', handleChange);
+  return () => compact.removeEventListener('change', handleChange);
+});
 
 async function openDrawer() {
   open = true;
@@ -68,6 +84,7 @@ function handleKeydown(event: KeyboardEvent) {
 >
 {#if open}
   <div
+    bind:this={drawer}
     class="drawer open"
     role="dialog"
     aria-modal="true"

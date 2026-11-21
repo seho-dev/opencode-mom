@@ -8,11 +8,16 @@ import AppearanceControls from './AppearanceControls.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
 import { toast } from './toast.svelte.js';
 
-let { macos = false }: { macos?: boolean } = $props();
+let {
+  macos = false,
+  onLogout,
+  logoutError = false,
+}: { macos?: boolean; onLogout?: () => Promise<void>; logoutError?: boolean } = $props();
 const config = getConfig();
 const i18n = getI18n();
 let opening = $state(false);
 let request = 0;
+let loggingOut = $state(false);
 
 async function openRepository() {
   if (opening) return;
@@ -32,6 +37,16 @@ async function openRepository() {
   }
 }
 
+async function logout() {
+  if (!onLogout || loggingOut) return;
+  loggingOut = true;
+  try {
+    await onLogout();
+  } finally {
+    loggingOut = false;
+  }
+}
+
 onDestroy(() => {
   request += 1;
 });
@@ -44,10 +59,15 @@ onDestroy(() => {
   <div class="header-meta">
     <div class="flex items-center gap-2">
       <AppearanceControls />
+      {#if onLogout}
+        <Button variant="outline" size="sm" aria-busy={loggingOut} disabled={loggingOut} onclick={logout}
+          >{i18n.t(loggingOut ? 'transport.logoutWorking' : 'transport.logout')}</Button
+        >
+      {/if}
       <Button
         variant="outline"
         size="icon-sm"
-        class="relative size-[var(--control-height-small)] p-0 text-[var(--text-secondary)] active:translate-y-0 [&_svg]:size-[14px] max-[760px]:after:absolute max-[760px]:after:inset-x-0 max-[760px]:after:-inset-y-[9px]"
+        class="relative size-[var(--control-height-small)] p-0 text-[var(--text-secondary)] active:translate-y-0 [&_svg]:size-[14px] max-[1024px]:after:absolute max-[1024px]:after:inset-x-0 max-[1024px]:after:-inset-y-[9px]"
         aria-label={i18n.t('header.openProject')}
         title={i18n.t('header.openProject')}
         aria-busy={opening}
@@ -63,3 +83,6 @@ onDestroy(() => {
     </div>
   </div>
 </header>
+{#if onLogout && logoutError}
+  <p class="state-banner error mx-4 mt-2" role="alert">{i18n.t('transport.logoutUnconfirmed')}</p>
+{/if}

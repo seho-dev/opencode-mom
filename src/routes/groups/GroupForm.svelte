@@ -13,6 +13,7 @@ import Select from '$src/components/Select.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
 import { toast } from '$src/shell/toast.svelte.js';
+import type { CommandError } from '$src/types/app.js';
 import type { AgentModelBinding, CategoryMapping, Group } from '$src/types/groups.js';
 import {
   BUILTIN_CATEGORIES,
@@ -30,6 +31,7 @@ const config = getConfig();
 const i18n = getI18n();
 let { group, initialGroup }: { group?: Group; initialGroup?: Omit<Group, 'id' | 'updatedAt'> } = $props();
 const source = $derived(group ?? initialGroup);
+let writeWarning = $state<'applied' | 'partial' | 'unknown' | null>(null);
 const defaultValues = $derived({
   name: source?.name ?? '',
   description: source?.description ?? '',
@@ -44,10 +46,20 @@ const form = createForm(() => ({
   defaultValues,
 
   validators: {
-    onChange: z.object({ name: z.string().trim().min(1, i18n.t('groupForm.nameRequired')) }),
+    onChange: z.object({
+      name: z.string().trim().min(1, i18n.t('groupForm.nameRequired')),
+      description: z.string(),
+      type: z.enum(GROUP_TYPE_OPTIONS.map((option) => option.value)),
+      native: z.array(z.custom<AgentModelBinding>()),
+      slim: z.array(z.custom<AgentModelBinding>()),
+      omo: z.array(z.custom<AgentModelBinding>()),
+      categories: z.array(z.custom<CategoryMapping>()),
+      isEnabled: z.boolean(),
+    }),
   },
 
   onSubmit: async ({ value }) => {
+    if (config.saving || writeWarning) return;
     let id = group?.id;
     const updatedAt = group?.updatedAt ?? new Date().toISOString();
 
@@ -73,10 +85,13 @@ const form = createForm(() => ({
         isEnabled: value.isEnabled,
         updatedAt,
       });
-      await goto('/groups');
-    } catch {
-      /* global feedback */
+    } catch (cause) {
+      const disposition = (cause as CommandError)?.outcome?.disposition;
+      if (disposition === 'applied' || disposition === 'partial') writeWarning = disposition;
+      else if (disposition === 'unknown' || !disposition) writeWarning = 'unknown';
+      return;
     }
+    void goto('/groups').catch(() => toast({ variant: 'error', description: i18n.t('editor.savedNavigationFailed') }));
   },
 }));
 const values = form.useSelector((state) => state.values);
@@ -91,6 +106,13 @@ let tab = $state<MappingKind>(
   defaultTab(untrack(() => initialGroup?.type ?? config.preferences.defaultPlugin ?? GROUP_TYPE_NATIVE)),
 );
 let pending = $state<GroupType | null>(null);
+$effect(() => {
+  const recovery = config.draftRecovery;
+  if (recovery?.operation !== 'saveGroup' && recovery?.operation !== 'switchGroup') return;
+  const disposition = recovery.error.outcome?.disposition;
+  if (disposition === 'applied' || disposition === 'partial') writeWarning = disposition;
+  else if (disposition === 'unknown' || !disposition) writeWarning = 'unknown';
+});
 const builtinSystem = $derived(tab === GROUP_TYPE_SLIM || tab === GROUP_TYPE_OMO ? tab : null);
 const mappingOptions = $derived(
   tab === GROUP_TYPE_NATIVE
@@ -264,6 +286,19 @@ function remove(kind: MappingKind, index: number) {
   }}
 >
   <div class="form-body form-grid">
+    {#if writeWarning}
+      <div class="state-banner error" role="alert">
+        <p>{i18n.t('groups.writesFenced')}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={config.loading || config.saving}
+          onclick={() => config.refresh(true)}
+        >
+          {i18n.t('groups.refreshConfiguration')}
+        </Button>
+      </div>
+    {/if}
     <div class="field">
       <form.Field name="name">
         {#snippet children(field)}
@@ -425,7 +460,7 @@ function remove(kind: MappingKind, index: number) {
   </div>
   <FormActions
     ><Button href="/groups" variant="outline">{i18n.t('common.cancel')}</Button
-    ><Button type="submit" disabled={config.saving}>{i18n.t('groupForm.save')}</Button>
+    ><Button type="submit" disabled={config.saving || writeWarning !== null}>{i18n.t('groupForm.save')}</Button>
   </FormActions>
 </form>
 <Dialog.Root

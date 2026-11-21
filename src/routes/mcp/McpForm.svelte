@@ -37,7 +37,7 @@ let pending = $state(false);
 let error = $state('');
 let syntaxError = $state('');
 let active = true;
-const kind = $derived.by(() => (safeParseJsonObject(text)?.type as string) ?? '');
+const kind = $derived.by(() => (safeParseJsonObject(text)?.['type'] as string) ?? '');
 
 onDestroy(() => {
   active = false;
@@ -61,16 +61,16 @@ function selectType(type: string) {
 
   if (!value) return;
 
-  value.type = type;
+  value['type'] = type;
 
   if (type === 'local' && !('command' in value)) {
-    value.command = [''];
-    value.environment ??= {};
+    value['command'] = [''];
+    value['environment'] ??= {};
   }
 
   if (type === 'remote' && !('url' in value)) {
-    value.url = '';
-    value.headers ??= {};
+    value['url'] = '';
+    value['headers'] ??= {};
   }
 
   text = prettyJson(value);
@@ -90,23 +90,23 @@ async function save() {
     return;
   }
 
-  if (value.type !== 'local' && value.type !== 'remote') {
+  if (value['type'] !== 'local' && value['type'] !== 'remote') {
     syntaxError = i18n.t('mcp.typeRequired');
     return;
   }
 
   if (
-    value.type === 'local' &&
-    (!Array.isArray(value.command) ||
-      !value.command.length ||
-      value.command.some((arg) => typeof arg !== 'string') ||
-      !value.command[0].trim())
+    value['type'] === 'local' &&
+    (!Array.isArray(value['command']) ||
+      !value['command'].length ||
+      value['command'].some((arg) => typeof arg !== 'string') ||
+      !value['command'][0].trim())
   ) {
     syntaxError = i18n.t('mcp.commandRequired');
     return;
   }
 
-  if (value.type === 'remote' && (typeof value.url !== 'string' || !value.url.trim())) {
+  if (value['type'] === 'remote' && (typeof value['url'] !== 'string' || !value['url'].trim())) {
     syntaxError = i18n.t('mcp.urlRequired');
     return;
   }

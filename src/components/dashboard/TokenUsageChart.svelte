@@ -26,7 +26,7 @@ const buckets = $derived.by<Bucket[]>(() => {
   if (!calendar) return [];
 
   const validCells = calendar.cells.filter(
-    (cell): cell is { date: string; count: number; input: number; output: number } =>
+    (cell): cell is { date: string; count: number; input: number; output: number; level: number } =>
       cell.date !== null && cell.count !== null && cell.input !== null && cell.output !== null,
   );
 

@@ -1,5 +1,5 @@
-/* Responsive behavior for small screens and reduced-motion preference. */
-@media (max-width: 760px) {
+/* Responsive behavior for compact workspaces and reduced-motion preference. */
+@media (max-width: 1024px) {
   .app-shell {
     display: block;
   }
@@ -7,8 +7,8 @@
     display: none;
   }
   .header {
-    height: 52px;
-    padding: 0 16px;
+    min-height: 52px;
+    padding: 8px 16px;
   }
   .window-drag-region {
     display: none;
@@ -88,6 +88,9 @@
   }
   .variant-row {
     grid-template-columns: 1fr;
+  }
+  .mapping-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-height: 600px) {

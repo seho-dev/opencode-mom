@@ -1,8 +1,8 @@
 <script lang="ts" module>
-import type { Checkbox as CheckboxPrimitive } from 'bits-ui';
+import type { Checkbox } from 'bits-ui';
 import type { WithoutChildrenOrChild } from '$src/utils/index.js';
 
-export type CheckboxProps = WithoutChildrenOrChild<CheckboxPrimitive.RootProps>;
+export type CheckboxProps = WithoutChildrenOrChild<Checkbox.RootProps>;
 </script>
 
 <script lang="ts">

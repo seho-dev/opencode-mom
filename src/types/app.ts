@@ -1,6 +1,6 @@
 import type { AgentDefinition } from './agents.js';
 import type { Group, GroupType } from './groups.js';
-import type { ProviderDef } from './providers.js';
+import type { ProviderSummary } from './providers.js';
 
 export type ThemePreference = 'light' | 'dark';
 
@@ -84,7 +84,7 @@ export interface ProjectFolder {
 }
 
 export interface AppState {
-  providers: ProviderDef[];
+  providers: ProviderSummary[];
   agents: AgentDefinition[];
   groups: Group[];
   selectedGroupId?: string | null;
@@ -100,6 +100,11 @@ export type CommandErrorCode =
   | 'validation_failed'
   | 'configuration_failed'
   | 'busy'
+  | 'service_unavailable'
+  | 'unsupported_capability'
+  | 'unauthenticated'
+  | 'forbidden'
+  | 'payload_too_large'
   | 'conflict'
   | 'ipc_error';
 
@@ -107,4 +112,5 @@ export interface CommandError {
   code: CommandErrorCode;
   message: string;
   detail?: unknown;
+  outcome?: { disposition: 'not_dispatched' | 'not_applied' | 'applied' | 'partial' | 'unknown' };
 }

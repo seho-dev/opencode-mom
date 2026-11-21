@@ -1,9 +1,11 @@
 <script lang="ts">
 import { FolderPlus, Globe, Settings2 } from '@lucide/svelte';
+import { isTauri } from '@tauri-apps/api/core';
 import { Button } from '$src/components/button/index.js';
 import { Checkbox } from '$src/components/checkbox/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
 import * as Dialog from '$src/components/dialog/index.js';
+import { Input } from '$src/components/input/index.js';
 import Select from '$src/components/Select.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
@@ -15,6 +17,9 @@ let {
 }: { disabled?: boolean; writable?: boolean; showGlobal?: boolean } = $props();
 const config = getConfig();
 const i18n = getI18n();
+const native = isTauri();
+let adding = $state(false);
+let folderPath = $state('');
 let managing = $state(false);
 let pending = $state(false);
 let error = $state('');
@@ -61,14 +66,24 @@ async function select(value: string) {
 
 async function add() {
   if (busy) return;
+  if (!native && !adding) {
+    adding = true;
+    error = '';
+    return;
+  }
+  if (!native && !folderPath.trim()) return;
 
   pending = true;
   error = '';
 
   try {
-    const path = await config.pickProjectFolder();
+    const path = native ? await config.pickProjectFolder() : folderPath.trim();
 
-    if (path !== null) await config.addProject(path);
+    if (path !== null) {
+      await config.addProject(path);
+      folderPath = '';
+      adding = false;
+    }
   } catch (cause) {
     error = readError(cause);
   } finally {
@@ -122,6 +137,32 @@ async function remove(id: string) {
       >
     {/if}
   </div>
+  {#if adding}
+    <form class="mt-3 min-w-0" onsubmit={(event) => { event.preventDefault(); void add(); }}>
+      <label for="project-path-{showGlobalId}" class="text-xs font-medium">{i18n.t('scope.pathLabel')}</label>
+      <p id="project-path-hint-{showGlobalId}" class="field-hint mt-1">{i18n.t('scope.pathHint')}</p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <Input
+          id="project-path-{showGlobalId}"
+          bind:value={folderPath}
+          required
+          autocomplete="off"
+          spellcheck={false}
+          disabled={busy}
+          aria-describedby="project-path-hint-{showGlobalId}"
+          class="min-w-0 basis-52 grow"
+        />
+        <Button type="submit" size="sm" disabled={busy || !folderPath.trim()}>{i18n.t('scope.add')}</Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onclick={() => { adding = false; folderPath = ''; error = ''; }}
+          >{i18n.t('common.cancel')}</Button
+        >
+      </div>
+    </form>
+  {/if}
   {#if selectedId}
     <div
       class="mt-3 flex min-w-0 flex-wrap items-start justify-between gap-3 border-t border-[var(--border-subtle)] pt-3 text-xs"
@@ -164,7 +205,7 @@ async function remove(id: string) {
       {#each projects as project (project.id)}
         <li class="flex min-w-0 items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
           <div class="min-w-0">
-            <p class="m-0 text-sm">{basename(project.path)}</p>
+            <p class="m-0 break-words text-sm [overflow-wrap:anywhere]">{basename(project.path)}</p>
             <p class="mb-0 mt-1 break-words text-xs text-[var(--text-muted)] [overflow-wrap:anywhere]">
               {project.path}
             </p>

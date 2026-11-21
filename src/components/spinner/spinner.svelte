@@ -1,6 +1,6 @@
 <script lang="ts">
 import Loader2Icon from '@lucide/svelte/icons/loader-2';
-import type { SVGAttributes } from 'svelte/elements';
+import type { ComponentProps } from 'svelte';
 import { cn } from '$src/utils/index.js';
 
 type SpinnerSize = 'sm' | 'default' | 'lg';
@@ -15,7 +15,7 @@ let {
   class: className,
   size = 'default',
   ...restProps
-}: SVGAttributes<SVGSVGElement> & { size?: SpinnerSize } = $props();
+}: Omit<ComponentProps<typeof Loader2Icon>, 'size'> & { size?: SpinnerSize } = $props();
 </script>
 
 <Loader2Icon

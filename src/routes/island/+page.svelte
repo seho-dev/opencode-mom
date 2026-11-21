@@ -314,8 +314,10 @@ function cyclePermission(direction: number) {
   if (busy || permissionAttempt || !compactAttention || compactIndex < 0) return;
 
   const index = (compactIndex + direction + compactPermissions.length) % compactPermissions.length;
+  const permission = compactPermissions[index];
 
-  compactPermissionKey = permissionKey(compactPermissions[index]);
+  if (!permission) return;
+  compactPermissionKey = permissionKey(permission);
   permissionMenuKey = '';
 }
 
@@ -496,7 +498,7 @@ async function closePermissionMenu(focus = false) {
     if (!mounted || generation !== connectionGeneration) return;
 
     document.querySelectorAll<HTMLButtonElement>('.menu-trigger').forEach((button) => {
-      if (button.dataset.permission === key) button.focus();
+      if (button.dataset['permission'] === key) button.focus();
     });
   }
 
@@ -692,11 +694,13 @@ async function readMessages(manual: boolean) {
     );
     messageSession = id;
 
-    if (manual && drafts[id]?.uncertain) {
-      if (messages.some((message) => message.role === 'user' && message.id === drafts[id].id)) {
+    const submission = drafts[id];
+
+    if (manual && submission?.uncertain) {
+      if (messages.some((message) => message.role === 'user' && message.id === submission.id)) {
         clearDraft(id);
         operationError = '';
-      } else drafts[id].refreshed = true;
+      } else submission.refreshed = true;
     }
   } catch (cause) {
     if (current()) queryError = readError(cause);
@@ -837,6 +841,7 @@ async function send(event: SubmitEvent) {
   const generation = connectionGeneration;
   const submission = drafts[id];
 
+  if (!submission) return;
   if (!submission.id) submission.id = `msg_${crypto.randomUUID()}`;
   busy = true;
   operationError = '';

@@ -7,6 +7,7 @@ import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
+import type { CommandError } from '$src/types/app.js';
 import type { Group } from '$src/types/groups.js';
 
 const config = getConfig();
@@ -22,7 +23,15 @@ let health = $state<'unchecked' | 'checking' | 'online' | 'unavailable'>('unchec
 let healthSessions = $state(0);
 let healthError = $state<unknown>(null);
 let action = $state<'reload' | 'switch' | 'open' | 'settings' | 'quit' | null>(null);
-let actionError = $state<{ cause: unknown; updates?: boolean } | null>(null);
+let actionError = $state<{
+  cause: unknown;
+  updates?: boolean;
+  switchRejected?: boolean;
+  reload?: boolean;
+  outcome?: CommandError['outcome'];
+  switchSaved?: boolean;
+} | null>(null);
+let writeWarning = $state<'applied' | 'partial' | 'unknown' | null>(null);
 let visible = false;
 let disposed = false;
 let healthRequest = 0;
@@ -31,8 +40,14 @@ const error = $derived(
   actionError
     ? actionError.updates
       ? i18n.t('tray.updatesFailed', { message: errorMessage(actionError.cause) })
-      : errorMessage(actionError.cause)
-    : config.error?.message || '',
+      : actionError.switchRejected
+        ? i18n.t('dashboard.switchFailed')
+        : actionError.reload
+          ? `${actionError.switchSaved ? `${i18n.t('tray.switchSaved')} ` : ''}${i18n.t(actionError.outcome?.disposition === 'applied' ? 'tray.reloadApplied' : actionError.outcome?.disposition === 'not_dispatched' || actionError.outcome?.disposition === 'not_applied' ? 'tray.reloadNotApplied' : actionError.outcome?.disposition === 'partial' ? 'tray.reloadPartial' : 'tray.reloadUnknown')}`
+          : errorMessage(actionError.cause)
+    : writeWarning
+      ? ''
+      : config.error?.message || '',
 );
 const healthLabel = $derived(i18n.t(`tray.status.${health}`));
 const healthDetail = $derived(
@@ -60,7 +75,7 @@ async function checkHealth() {
   health = 'checking';
 
   try {
-    const sessions = await invoke<number>('opencode_active_sessions');
+    const sessions = await config.loadActiveSessions();
 
     if (disposed || request !== healthRequest || !visible) return;
 
@@ -92,7 +107,7 @@ function hidden() {
 }
 
 async function runAction(kind: NonNullable<typeof action>, perform: () => Promise<unknown>) {
-  if (!desktop || busy) return;
+  if (!desktop || busy || disposed) return;
 
   action = kind;
   actionError = null;
@@ -100,23 +115,41 @@ async function runAction(kind: NonNullable<typeof action>, perform: () => Promis
   try {
     await perform();
   } catch (cause) {
-    actionError = { cause };
+    if (!disposed)
+      actionError = {
+        cause,
+        reload: action === 'reload',
+        outcome: (cause as CommandError)?.outcome,
+        switchSaved: kind === 'switch' && action === 'reload',
+      };
   } finally {
     action = null;
   }
 }
 
 function switchGroup(group: Group) {
-  if (!group.isEnabled || group.id === config.selectedGroupId) return;
+  if (writeWarning || !group.isEnabled || group.id === config.selectedGroupId) return;
 
   return runAction('switch', async () => {
-    await config.switchGroup(group.id);
+    try {
+      await config.switchGroup(group.id);
+    } catch (cause) {
+      if (disposed) return;
+      const disposition = (cause as CommandError)?.outcome?.disposition;
+      if (disposition === 'applied' || disposition === 'partial' || disposition === 'unknown' || !disposition) {
+        actionError = null;
+        writeWarning = disposition === 'applied' || disposition === 'partial' ? disposition : 'unknown';
+      } else actionError = { cause: null, switchRejected: true };
+      return;
+    }
+    if (disposed || writeWarning) return;
     action = 'reload';
     await reloadRuntime();
   });
 }
 
 async function reloadRuntime() {
+  if (writeWarning || disposed) return;
   healthRequest += 1;
   health = 'unchecked';
 
@@ -125,6 +158,7 @@ async function reloadRuntime() {
 }
 
 function reload() {
+  if (writeWarning) return;
   return runAction('reload', reloadRuntime);
 }
 
@@ -210,7 +244,8 @@ onMount(() => {
         variant="outline"
         size="sm"
         class="h-7 gap-1 rounded-lg border-[var(--border-subtle)] bg-[var(--surface-panel)]/80 px-2 text-[var(--text-secondary)] hover:border-[var(--accent-primary)]/40 hover:bg-[var(--surface-hover)] hover:text-[var(--accent-primary)]"
-        disabled={!desktop || busy}
+        disabled={!desktop || busy || writeWarning !== null}
+        aria-describedby={writeWarning ? 'tray-write-warning' : undefined}
         onclick={reload}
         title={i18n.t('tray.reloadTitle')}
       >
@@ -282,7 +317,8 @@ onMount(() => {
                 class="group-row flex h-[38px] w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)]/40 p-2.5 text-left transition-colors duration-150 enabled:hover:border-[var(--border-default)] enabled:hover:bg-[var(--surface-hover)] disabled:cursor-default"
                 class:active
                 class:group-disabled={!group.isEnabled}
-                disabled={!desktop || busy || !group.isEnabled}
+                disabled={!desktop || busy || writeWarning !== null || !group.isEnabled}
+                aria-describedby={writeWarning ? 'tray-write-warning' : undefined}
                 aria-label={i18n.t(group.isEnabled ? 'tray.groupLabel' : 'tray.disabledGroupLabel', {
                   name: group.name,
                   type: typeLabels[group.type],
@@ -315,6 +351,18 @@ onMount(() => {
         </ul>
       {/if}
     </div>
+    {#if writeWarning}
+      <div
+        id="tray-write-warning"
+        class="shrink-0 rounded border border-[var(--status-warning)]/50 bg-[var(--surface-panel)]/40 p-2 text-[10px] leading-[14px] text-[var(--status-warning)]"
+        role="alert"
+      >
+        <p class="m-0">
+          {i18n.t(writeWarning === 'applied' ? 'tray.switchApplied' : writeWarning === 'partial' ? 'tray.switchPartial' : 'tray.switchUnknown')}
+        </p>
+        <p class="mb-0 mt-1">{i18n.t('tray.switchReviewHint')}</p>
+      </div>
+    {/if}
     {#if error}
       <p
         class="m-0 max-h-10 shrink-0 overflow-y-auto px-1 text-[10px] leading-[14px] text-[var(--status-error)]"

@@ -1,5 +1,6 @@
 <script lang="ts">
 import { RefreshCw } from '@lucide/svelte';
+import { isTauri } from '@tauri-apps/api/core';
 import { onDestroy, onMount, tick, untrack } from 'svelte';
 import { goto } from '$app/navigation';
 import { page as route } from '$app/state';
@@ -25,6 +26,7 @@ type SettingsTab = 'general' | 'mcp-proxy' | 'behavior';
 
 const config = getConfig();
 const i18n = getI18n();
+const native = isTauri();
 
 const tabOrder: SettingsTab[] = ['general', 'mcp-proxy', 'behavior'];
 const generalHashes = ['#settings-logging', '#settings-notifications'];
@@ -61,7 +63,7 @@ let navigationRequest = 0;
 let destroyed = false;
 
 async function handleDefaultPluginChange(type: GroupType) {
-  if (savingPlugin || selectedPlugin === type) return;
+  if (savingPlugin || config.preferencesBlocked || selectedPlugin === type) return;
 
   savingPlugin = true;
 
@@ -136,6 +138,10 @@ async function navigateToSetting(entry: SettingsSearchTarget) {
 }
 
 async function load() {
+  if (!native) {
+    loading = false;
+    return;
+  }
   if (activeTab !== 'general' || saving) return;
 
   const seq = ++request;
@@ -162,6 +168,7 @@ async function load() {
 }
 
 async function toggle() {
+  if (!native) return;
   if (activeTab !== 'general' || !known || loading || saving) return;
 
   const next = !enabled;
@@ -323,6 +330,9 @@ onDestroy(() => {
           <p id="autostart-description" class="field-hint mt-1">
             {i18n.t('settings.autostartHint')}
           </p>
+          {#if !native}
+            <p class="field-hint mt-1">{i18n.t('settings.nativeOnlyReason')}</p>
+          {/if}
           {#if loading || saving}
             <p class="mt-1 mb-0 text-xs text-[var(--text-muted)]" role="status">
               {i18n.t(saving ? 'settings.saving' : 'settings.loading')}
@@ -333,7 +343,7 @@ onDestroy(() => {
           id="launch-at-login"
           name="launch-at-login"
           checked={enabled}
-          disabled={!known || loading || saving}
+          disabled={!native || !known || loading || saving}
           aria-describedby="autostart-description"
           onclick={(event) => { event.preventDefault(); void toggle(); }}
         />
@@ -370,7 +380,7 @@ onDestroy(() => {
               size="sm"
               variant={selectedPlugin === type ? 'default' : 'outline'}
               aria-pressed={selectedPlugin === type}
-              disabled={savingPlugin}
+              disabled={savingPlugin || config.preferencesBlocked}
               onclick={() => handleDefaultPluginChange(type)}
             >
               {i18n.t(GROUP_TYPE_LABELS[type])}

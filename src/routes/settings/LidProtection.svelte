@@ -1,4 +1,5 @@
 <script lang="ts">
+import { isTauri } from '@tauri-apps/api/core';
 import { onMount, tick, untrack } from 'svelte';
 import { Switch } from '$src/components/switch/index.js';
 import { getConfig } from '$src/config/context.js';
@@ -6,6 +7,7 @@ import { getI18n } from '$src/i18n/context.js';
 
 const config = getConfig();
 const i18n = getI18n();
+const native = isTauri();
 let { active = true }: { active?: boolean } = $props();
 let enabled = $state(false);
 let known = $state(false);
@@ -32,7 +34,7 @@ $effect(() => {
 });
 
 async function load() {
-  if (!mounted || !active || loading || saving) return;
+  if (!native || !mounted || !active || loading || saving) return;
 
   const seq = ++request;
   const version = config.serviceTargetVersion;
@@ -59,7 +61,7 @@ async function load() {
 }
 
 async function setEnabled(next: boolean) {
-  if (!mounted || !active || !known || loading || saving) return;
+  if (!native || !mounted || !active || !known || loading || saving) return;
 
   const control = document.getElementById('lid-closed');
   const restoreFocus = document.activeElement === control;
@@ -123,13 +125,16 @@ $effect(() => {
       id="lid-closed"
       name="lid-closed"
       checked={enabled}
-      disabled={!active || !known || loading || saving}
+      disabled={!native || !active || !known || loading || saving}
       aria-describedby={`lid-description lid-authorization lid-safety${error ? ' lid-error' : ''}`}
       aria-busy={loading || saving}
       class="mt-0.5"
       onclick={(event) => { event.preventDefault(); void setEnabled(!enabled); }}
     />
   </div>
+  {#if !native}
+    <p class="field-hint mt-2">{i18n.t('settings.nativeOnlyReason')}</p>
+  {/if}
   <p id="lid-authorization" class="mt-2 mb-0 text-xs leading-5 text-[var(--text-secondary)]">
     {i18n.t('settings.lidAuthorization')}
   </p>

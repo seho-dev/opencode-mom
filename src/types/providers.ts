@@ -1,4 +1,31 @@
-import type { ModelDef } from './models.js';
+import type { ModelDef, ModelSummary } from './models.js';
+
+export type FieldOp<T> = { op: 'preserve' } | { op: 'replace'; value: T } | { op: 'clear' };
+
+export interface Editor<T> {
+  summary: T;
+  revision: string;
+}
+
+export interface ProviderSummary {
+  name: string;
+  package: string | null;
+  hasPackage: boolean;
+  hasApiKey: boolean;
+  hasBaseUrl: boolean;
+  hasHeaders: boolean;
+  models: Record<string, ModelSummary>;
+}
+
+export interface ProviderFields {
+  package?: FieldOp<string>;
+  apiKey?: FieldOp<string>;
+  baseUrl?: FieldOp<string>;
+  headers?: FieldOp<Record<string, string>>;
+}
+
+export type ProviderSection = 'package' | 'api_key' | 'base_url' | 'headers';
+export type ProviderEditor = Editor<ProviderSummary>;
 
 export interface ProviderSettings {
   apiKey?: string;

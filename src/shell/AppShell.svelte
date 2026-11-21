@@ -1,13 +1,17 @@
 <script lang="ts">
 import { isTauri } from '@tauri-apps/api/core';
-import { onMount } from 'svelte';
+import { onMount, type Snippet } from 'svelte';
 import { getConfig } from '$src/config/context.js';
 import AppHeader from './AppHeader.svelte';
 import AppSidebar from './AppSidebar.svelte';
 import ConfigFeedback from './ConfigFeedback.svelte';
 import Toaster from './Toaster.svelte';
 
-let { children } = $props();
+let {
+  children,
+  onLogout,
+  logoutError = false,
+}: { children: Snippet; onLogout?: () => Promise<void>; logoutError?: boolean } = $props();
 const config = getConfig();
 let macos = $state(false);
 
@@ -45,7 +49,7 @@ onMount(() => {
   {/if}
   <AppSidebar />
   <div class="workspace">
-    <AppHeader {macos} />
+    <AppHeader {macos} {onLogout} {logoutError} />
     <main class="content">{@render children()}</main>
   </div>
   <ConfigFeedback />

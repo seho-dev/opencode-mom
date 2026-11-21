@@ -25,7 +25,7 @@ import {
 const config = getConfig();
 const i18n = getI18n();
 let runtime = $state<GroupType | null>(null);
-let switchTrigger = $state<HTMLButtonElement | null>(null);
+let switchTrigger = $state<HTMLElement | null>(null);
 let dailyUsage = $state<DailyTokenUsage[] | null>(null);
 let loading = $state(true);
 let refreshing = $state(false);
@@ -224,7 +224,7 @@ onMount(() => {
   };
 });
 
-function openSwitch(type: GroupType, trigger: HTMLButtonElement) {
+function openSwitch(type: GroupType, trigger: HTMLElement) {
   switchTrigger = trigger;
   runtime = type;
 }

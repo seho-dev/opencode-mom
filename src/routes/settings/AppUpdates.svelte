@@ -1,5 +1,6 @@
 <script lang="ts">
 import { ExternalLink, RefreshCw, Star } from '@lucide/svelte';
+import { isTauri } from '@tauri-apps/api/core';
 import { onMount, untrack } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
@@ -9,6 +10,7 @@ import type { AppInfo, ProjectPage, UpdateCheck } from '$src/types/app.js';
 
 const config = getConfig();
 const i18n = getI18n();
+const native = isTauri();
 let { active = true }: { active?: boolean } = $props();
 let appInfo = $state<AppInfo | null>(null);
 let infoLoading = $state(true);
@@ -160,9 +162,12 @@ $effect(() => {
         variant="outline"
         size="sm"
         class="mt-3"
+        href={!native ? 'https://github.com/seho-dev/opencode-mom/releases/latest' : undefined}
+        target={!native ? '_blank' : undefined}
+        rel={!native ? 'noopener noreferrer' : undefined}
         disabled={opening !== null}
         aria-busy={opening === 'releases'}
-        onclick={() => openProject('releases')}
+        onclick={() => { if (native) void openProject('releases'); }}
       >
         <ExternalLink size={14} aria-hidden="true" />{i18n.t('settings.releaseDownloads')}
       </Button>
@@ -205,9 +210,12 @@ $effect(() => {
       <Button
         variant="outline"
         size="sm"
+        href={!native ? 'https://github.com/seho-dev/opencode-mom/' : undefined}
+        target={!native ? '_blank' : undefined}
+        rel={!native ? 'noopener noreferrer' : undefined}
         disabled={opening !== null}
         aria-busy={opening === 'repository'}
-        onclick={() => openProject('repository')}
+        onclick={() => { if (native) void openProject('repository'); }}
       >
         <Star size={14} aria-hidden="true" />{i18n.t('settings.starProject')}
       </Button>

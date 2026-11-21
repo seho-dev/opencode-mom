@@ -39,7 +39,7 @@ export function isValidTokenCount(value: string): boolean {
 }
 
 // Minimal shape accepted from both the CLI catalog and the provider store; only these fields are read.
-export type ModelOptionEntry = { ref: string; name?: string; variants?: readonly { id: string }[] | null };
+export type ModelOptionEntry = { ref: string; name?: string | null; variants?: readonly { id: string }[] | null };
 
 // Catalog covers builtin + custom; `models` adds custom-only refs. Catalog label wins.
 export function buildModelOptions(

@@ -9,6 +9,7 @@ import { createPagination } from '$src/components/pagination.svelte.js';
 import { Switch } from '$src/components/switch/index.js';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
+import type { CommandError } from '$src/types/app.js';
 import {
   GROUP_TYPE_LABELS,
   GROUP_TYPE_NATIVE,
@@ -26,6 +27,7 @@ let query = $state('');
 let deleting = $state<string | null>(null);
 let refreshing = $state(false);
 let changingGroup = $state<string | null>(null);
+let writeWarning = $state<'applied' | 'partial' | 'unknown' | null>(null);
 let switchedGroup = $state<string | null>(null);
 let userSelectedTab = $state(false);
 let activeTab = $state<GroupType>(config.preferences.defaultPlugin ?? GROUP_TYPE_NATIVE);
@@ -60,6 +62,11 @@ const pagedGroups = $derived(groups.slice((currentPage - 1) * pageSize, currentP
 const busy = $derived(
   refreshing || changingGroup !== null || config.loading || config.saving || config.switching || config.reloading,
 );
+
+$effect(() => {
+  const recovery = config.draftRecovery;
+  if (recovery?.operation === 'saveGroup' || recovery?.operation === 'switchGroup') recordWriteWarning(recovery.error);
+});
 
 function selectTab(tab: GroupType) {
   userSelectedTab = true;
@@ -96,7 +103,7 @@ async function refresh() {
 }
 
 async function toggleEnabled(id: string) {
-  if (busy) return;
+  if (busy || writeWarning) return;
 
   const group = config.groups.find((group) => group.id === id);
 
@@ -106,15 +113,15 @@ async function toggleEnabled(id: string) {
 
   try {
     await config.saveGroup({ ...$state.snapshot(group), isEnabled: !group.isEnabled });
-  } catch {
-    /* global feedback; retain the confirmed state */
+  } catch (cause) {
+    recordWriteWarning(cause);
   } finally {
     changingGroup = null;
   }
 }
 
 async function remove() {
-  if (!deleting || busy) return;
+  if (!deleting || busy || writeWarning) return;
 
   changingGroup = deleting;
 
@@ -129,22 +136,22 @@ async function remove() {
 }
 
 async function activate(id: string, name: string, type: GroupType) {
-  if (busy || !config.groups.find((group) => group.id === id)?.isEnabled) return;
+  if (busy || writeWarning || !config.groups.find((group) => group.id === id)?.isEnabled) return;
 
   changingGroup = id;
 
   try {
     await config.switchGroup(id);
     if (type === GROUP_TYPE_SLIM || type === GROUP_TYPE_OMO) switchedGroup = name;
-  } catch {
-    /* global feedback */
+  } catch (cause) {
+    recordWriteWarning(cause);
   } finally {
     changingGroup = null;
   }
 }
 
 async function reloadNow() {
-  if (busy) return;
+  if (busy || writeWarning) return;
 
   try {
     await config.reloadOpencode();
@@ -152,6 +159,12 @@ async function reloadNow() {
   } catch {
     /* global feedback; keep the prompt open for retry */
   }
+}
+
+function recordWriteWarning(cause: unknown) {
+  const disposition = (cause as CommandError)?.outcome?.disposition;
+  if (disposition === 'applied' || disposition === 'partial') writeWarning = disposition;
+  else if (disposition === 'unknown' || !disposition) writeWarning = 'unknown';
 }
 </script>
 
@@ -167,6 +180,14 @@ async function reloadNow() {
     </div>
   {/snippet}</PageHead
 >
+{#if writeWarning}
+  <div class="state-banner error" role="alert">
+    <p>{i18n.t('groups.writesFenced')}</p>
+    <Button variant="outline" size="sm" disabled={busy} onclick={refresh}>
+      {i18n.t('groups.refreshConfiguration')}
+    </Button>
+  </div>
+{/if}
 <div class="search-toolbar">
   <input aria-label={i18n.t('groups.searchLabel')} bind:value={query} placeholder={i18n.t('groups.searchPlaceholder')}>
 </div>
@@ -226,7 +247,7 @@ async function reloadNow() {
               <div class="flex items-center">
                 <Switch
                   checked={group.isEnabled}
-                  disabled={busy || group.id === config.selectedGroupId}
+                  disabled={busy || writeWarning !== null || group.id === config.selectedGroupId}
                   aria-label={i18n.t(group.isEnabled ? 'groups.disableAria' : 'groups.enableAria', { name: group.name })}
                   aria-busy={changingGroup === group.id}
                   title={group.id === config.selectedGroupId ? i18n.t('dashboard.selected') : undefined}
@@ -244,7 +265,7 @@ async function reloadNow() {
                 aria-label={i18n.t('groups.switchTo', { name: group.name })}
                 title={i18n.t('groups.switchTitle')}
                 onclick={() => activate(group.id, group.name, group.type)}
-                disabled={busy || !group.isEnabled}
+                disabled={busy || writeWarning !== null || !group.isEnabled}
                 ><Play size={14} /></Button
               ><Button
                 href={`/groups/${encodeURIComponent(group.id)}/edit`}
@@ -264,9 +285,9 @@ async function reloadNow() {
               ><Button
                 variant="ghost"
                 size="icon-sm"
-                disabled={busy}
+                disabled={busy || writeWarning !== null}
                 aria-label={i18n.t('groups.deleteAria', { name: group.name })}
-                onclick={() => { if (!busy) deleting = group.id; }}
+                onclick={() => { if (!busy && !writeWarning) deleting = group.id; }}
                 ><Trash2 size={14} /></Button
               >
             </td>
@@ -293,7 +314,9 @@ async function reloadNow() {
     </Dialog.Header>
     <Dialog.Footer>
       <Button variant="outline" disabled={busy} onclick={() => (deleting = null)}>{i18n.t('common.cancel')}</Button>
-      <Button variant="destructive" disabled={busy} onclick={remove}>{i18n.t('common.delete')}</Button>
+      <Button variant="destructive" disabled={busy || writeWarning !== null} onclick={remove}
+        >{i18n.t('common.delete')}</Button
+      >
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
@@ -323,7 +346,7 @@ async function reloadNow() {
       <Button variant="outline" disabled={busy} onclick={() => (switchedGroup = null)}
         >{i18n.t('groups.reloadLater')}</Button
       >
-      <Button disabled={busy} onclick={reloadNow}
+      <Button disabled={busy || writeWarning !== null} onclick={reloadNow}
         >{i18n.t(config.reloading ? 'groups.reloading' : 'groups.reloadNow')}</Button
       >
     </Dialog.Footer>

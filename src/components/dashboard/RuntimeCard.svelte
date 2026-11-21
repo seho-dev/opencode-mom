@@ -15,7 +15,7 @@ let {
   type: GroupType;
   busy: boolean;
   variant: 'tile' | 'featured';
-  onswitch: (type: GroupType, trigger: HTMLButtonElement) => void;
+  onswitch: (type: GroupType, trigger: HTMLElement) => void;
 } = $props();
 const config = getConfig();
 const i18n = getI18n();

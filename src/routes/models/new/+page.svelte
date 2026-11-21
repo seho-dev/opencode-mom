@@ -6,37 +6,64 @@ import FormPage from '$src/components/FormPage.svelte';
 import PageHead from '$src/components/PageHead.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
-import type { ModelDef } from '$src/types/models.js';
+import { isNotFound } from '$src/components/configuration/read-error.js';
+import type { ModelEditor, ModelFields, ModelRef } from '$src/types/models.js';
 import ModelForm from '../ModelForm.svelte';
 
 const config = getConfig();
 const i18n = getI18n();
 const copyFrom = $derived(page.url.searchParams.get('copyFrom'));
-const models = $derived(config.models());
-const source = $derived(models.find((model) => model.ref === copyFrom));
-let copy = $state.raw<{ sourceRef: string; providerId: string; draft: ModelDef } | null>(null);
+let copy = $state.raw<{ sourceRef: ModelRef; providerId: string; editor: ModelEditor; id: string } | null>(null);
+let loading = $state(false);
+let failed = $state(false);
+let missing = $state(false);
+let retry = $state(0);
 
 $effect(() => {
-  if (copyFrom === null) {
-    copy = null;
-    return;
-  }
-  if (copy?.sourceRef === copyFrom) return;
-  if (!source) {
-    copy = null;
-    return;
-  }
-  const { ref, providerId, ...draft } = structuredClone($state.snapshot(source));
-  const ids = new Set(models.filter((model) => model.providerId === providerId).map((model) => model.id));
-  const baseId = `${draft.id}-copy`;
-  let id = baseId;
-  for (let suffix = 2; ids.has(id); suffix += 1) id = `${baseId}-${suffix}`;
-  draft.id = id;
-  copy = { sourceRef: ref, providerId, draft };
+  const sourceRef = copyFrom as ModelRef | null;
+  void retry;
+  let current = true;
+  copy = null;
+  failed = false;
+  missing = false;
+  loading = sourceRef !== null;
+  if (sourceRef === null) return;
+  void config
+    .getModelEditor(sourceRef)
+    .then(
+      (editor: ModelEditor) => {
+        if (!current) return;
+        const providerId = sourceRef.slice(0, sourceRef.indexOf('/'));
+        const ids = new Set(
+          config
+            .models()
+            .filter((model) => model.providerId === providerId)
+            .map((model) => model.id),
+        );
+        const baseId = `${editor.summary.id}-copy`;
+        let id = baseId;
+        for (let suffix = 2; ids.has(id); suffix += 1) id = `${baseId}-${suffix}`;
+        copy = { sourceRef, providerId, editor, id };
+      },
+      (error: unknown) => {
+        if (!current) return;
+        failed = true;
+        missing = isNotFound(error);
+      },
+    )
+    .finally(() => {
+      if (current) loading = false;
+    });
+  return () => {
+    current = false;
+  };
 });
 
-async function create(providerId: string, value: ModelDef) {
-  await config.createModel(providerId, value);
+async function create(providerId: string, id: string, fields: ModelFields) {
+  return config.createModel({ providerId, id, fields });
+}
+
+async function saved() {
   await goto('/models');
 }
 </script>
@@ -48,21 +75,25 @@ async function create(providerId: string, value: ModelDef) {
     title={i18n.t(copyFrom === null ? 'models.newTitle' : 'models.copyTitle')}
   />
   {#if copyFrom !== null}
-    {#if copy?.sourceRef === copyFrom}
-      {#key copyFrom}
+    {#if loading}
+      <p class="muted" role="status">{i18n.t('models.loadingConfiguration')}</p>
+    {:else if copy?.sourceRef === copyFrom}
+      {#key copy}
         <ModelForm
-          mode="new"
-          initial={copy.draft}
+          mode="copy"
+          editor={copy.editor}
+          sourceRef={copy.sourceRef}
+          initialId={copy.id}
           defaultProviderId={copy.providerId}
           providers={config.providers}
           saving={config.saving}
           onSave={create}
+          onSaved={saved}
         />
       {/key}
-    {:else if config.loading || source}
-      <p class="muted" role="status">{i18n.t('models.loadingConfiguration')}</p>
-    {:else}
-      <div class="state-banner error" role="alert">{i18n.t('models.copyNotFound')}</div>
+    {:else if failed}
+      <div class="state-banner error" role="alert">{i18n.t(missing ? 'models.copyNotFound' : 'editor.loadFailed')}</div>
+      <Button variant="outline" onclick={() => retry += 1}>{i18n.t('configuration.retry')}</Button>
       <Button href="/models" variant="outline">{i18n.t('models.directoryButton')}</Button>
     {/if}
   {:else if !config.loading && config.providers.length === 0}
@@ -70,6 +101,6 @@ async function create(providerId: string, value: ModelDef) {
       {i18n.t('models.noProvider')}
     </div>
   {:else}
-    <ModelForm mode="new" providers={config.providers} saving={config.saving} onSave={create} />
+    <ModelForm mode="new" providers={config.providers} saving={config.saving} onSave={create} onSaved={saved} />
   {/if}
 </FormPage>

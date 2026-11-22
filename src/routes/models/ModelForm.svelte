@@ -495,12 +495,26 @@ onDestroy(() => {
             <input id="model-provider" value={defaultProviderId} disabled>
           </div>
           <div class="field">
-            <label for="model-id">{i18n.t('modelForm.modelId')}</label>
-            <form.Field name="id"
-              >{#snippet children(field)}
-                <input id="model-id" value={field.state.value} disabled>
-              {/snippet}</form.Field
+            <label for="model-id"
+              >{i18n.t('modelForm.modelId')}<span class="field-required" aria-hidden="true">*</span></label
             >
+            <form.Field name="id">
+              {#snippet children(field)}
+                <input
+                  id="model-id"
+                  value={field.state.value}
+                  oninput={(event) => field.handleChange(event.currentTarget.value)}
+                  onblur={field.handleBlur}
+                  required
+                  aria-invalid={field.state.meta.errors.length ? 'true' : undefined}
+                  aria-describedby={field.state.meta.errors.length ? 'model-id-error' : undefined}
+                  disabled={busy}
+                >
+                {#if field.state.meta.errors.length}
+                  <p id="model-id-error" class="field-error" role="alert">{errorText(field.state.meta.errors)}</p>
+                {/if}
+              {/snippet}
+            </form.Field>
           </div>
         {/if}
         <div class="field">
@@ -834,45 +848,49 @@ onDestroy(() => {
           <p class="group-title">{i18n.t('modelForm.variants')}</p>
           {#each variants.current as variant, index}
             <div class="variant-row">
-              <form.Field name={`variants[${index}].key`}
-                >{#snippet children(field)}
-                  <input
-                    aria-label={i18n.t('modelForm.variantName')}
-                    placeholder={i18n.t('modelForm.variantNamePlaceholder')}
-                    value={field.state.value}
-                    oninput={(event) => { field.handleChange(event.currentTarget.value); changeRuntime('variants'); }}
-                    onblur={field.handleBlur}
-                    disabled={busy || intent.variants === 'clear'}
-                    aria-invalid={field.state.meta.errors.length ? 'true' : undefined}
-                    aria-describedby={field.state.meta.errors.length ? `variant-${index}-name-error` : undefined}
-                  >
-                  {#if field.state.meta.errors.length}
-                    <p id={`variant-${index}-name-error`} class="field-error" role="alert">
-                      {errorText(field.state.meta.errors)}
-                    </p>
-                  {/if}
-                {/snippet}</form.Field
-              >
-              <form.Field name={`variants[${index}].json`}
-                >{#snippet children(field)}
-                  <textarea
-                    aria-label={i18n.t('modelForm.variantOptionsJson')}
-                    spellcheck={false}
-                    placeholder={'{}'}
-                    value={field.state.value}
-                    oninput={(event) => { field.handleChange(event.currentTarget.value); changeRuntime('variants'); }}
-                    onblur={field.handleBlur}
-                    aria-invalid={field.state.meta.errors.length ? 'true' : undefined}
-                    aria-describedby={`model-variants-hint${field.state.meta.errors.length ? ` variant-${index}-error` : ''}`}
-                    disabled={busy || intent.variants === 'clear'}
-                  ></textarea>
-                  {#if field.state.meta.errors.length}
-                    <p id={`variant-${index}-error`} class="field-error" role="alert">
-                      {errorText(field.state.meta.errors)}
-                    </p>
-                  {/if}
-                {/snippet}</form.Field
-              >
+              <div class="variant-cell">
+                <form.Field name={`variants[${index}].key`}
+                  >{#snippet children(field)}
+                    <input
+                      aria-label={i18n.t('modelForm.variantName')}
+                      placeholder={i18n.t('modelForm.variantNamePlaceholder')}
+                      value={field.state.value}
+                      oninput={(event) => { field.handleChange(event.currentTarget.value); changeRuntime('variants'); }}
+                      onblur={field.handleBlur}
+                      disabled={busy || intent.variants === 'clear'}
+                      aria-invalid={field.state.meta.errors.length ? 'true' : undefined}
+                      aria-describedby={field.state.meta.errors.length ? `variant-${index}-name-error` : undefined}
+                    >
+                    {#if field.state.meta.errors.length}
+                      <p id={`variant-${index}-name-error`} class="field-error" role="alert">
+                        {errorText(field.state.meta.errors)}
+                      </p>
+                    {/if}
+                  {/snippet}</form.Field
+                >
+              </div>
+              <div class="variant-cell">
+                <form.Field name={`variants[${index}].json`}
+                  >{#snippet children(field)}
+                    <textarea
+                      aria-label={i18n.t('modelForm.variantOptionsJson')}
+                      spellcheck={false}
+                      placeholder={'{}'}
+                      value={field.state.value}
+                      oninput={(event) => { field.handleChange(event.currentTarget.value); changeRuntime('variants'); }}
+                      onblur={field.handleBlur}
+                      aria-invalid={field.state.meta.errors.length ? 'true' : undefined}
+                      aria-describedby={`model-variants-hint${field.state.meta.errors.length ? ` variant-${index}-error` : ''}`}
+                      disabled={busy || intent.variants === 'clear'}
+                    ></textarea>
+                    {#if field.state.meta.errors.length}
+                      <p id={`variant-${index}-error`} class="field-error" role="alert">
+                        {errorText(field.state.meta.errors)}
+                      </p>
+                    {/if}
+                  {/snippet}</form.Field
+                >
+              </div>
               <Button
                 type="button"
                 size="icon-sm"

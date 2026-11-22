@@ -211,6 +211,11 @@
   align-items: start;
   margin-top: 8px;
 }
+.variant-cell {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
 .mapping-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.6fr) 32px;

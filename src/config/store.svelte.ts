@@ -186,6 +186,11 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
 
     document.documentElement.setAttribute('data-theme', preferences.theme);
     document.documentElement.lang = preferences.locale;
+    if (preferences.nativeSpellcheck == null) {
+      document.documentElement.removeAttribute('spellcheck');
+    } else {
+      document.documentElement.spellcheck = preferences.nativeSpellcheck;
+    }
   }
 
   const apply = (
@@ -619,6 +624,10 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
       return persistPreferences({ ...preferences, defaultPlugin });
     },
 
+    setNativeSpellcheck(nativeSpellcheck: boolean) {
+      return persistPreferences({ ...preferences, nativeSpellcheck });
+    },
+
     applyPreferences(next: AppPreferences) {
       if (preferencesBusy || preferencesUncertain) return;
       preferencesVersion += 1;
@@ -733,7 +742,7 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
       return result;
     },
 
-    async updateModel(value: { ref: ModelRef; expectedRevision: string; fields: ModelFields }) {
+    async updateModel(value: { ref: ModelRef; expectedRevision: string; fields: ModelFields & { modelId?: string } }) {
       const result = await run('updateModel', null, () => adapter.updateModelFields(value));
       await refresh();
       return result;

@@ -88,6 +88,49 @@ fn default_plugin_preferences_reject_legacy_and_unknown_values() {
 }
 
 #[test]
+fn native_spellcheck_absent_deserializes_as_none() {
+    // Configs written before this field existed must deserialize with None, not false.
+    let prefs: AppPreferences =
+        serde_json::from_value(json!({ "theme": "dark", "locale": "en", "defaultPlugin": "native" }))
+            .expect("deserialize without nativeSpellcheck");
+    assert_eq!(prefs.native_spellcheck, None);
+}
+
+#[test]
+fn native_spellcheck_explicit_false_round_trips_as_some_false() {
+    // Stored false must survive a round-trip as Some(false), distinguishable from None.
+    let prefs: AppPreferences =
+        serde_json::from_value(json!({ "theme": "dark", "locale": "en", "nativeSpellcheck": false }))
+            .expect("deserialize with nativeSpellcheck: false");
+    assert_eq!(prefs.native_spellcheck, Some(false));
+    let value = serde_json::to_value(prefs).expect("serialize");
+    assert_eq!(value["nativeSpellcheck"], json!(false));
+    // Round-trip is stable.
+    let decoded: AppPreferences = serde_json::from_value(value).expect("re-deserialize");
+    assert_eq!(decoded.native_spellcheck, Some(false));
+}
+
+#[test]
+fn native_spellcheck_explicit_true_round_trips_as_some_true() {
+    let prefs: AppPreferences =
+        serde_json::from_value(json!({ "theme": "dark", "locale": "en", "nativeSpellcheck": true }))
+            .expect("deserialize with nativeSpellcheck: true");
+    assert_eq!(prefs.native_spellcheck, Some(true));
+    let value = serde_json::to_value(prefs).expect("serialize");
+    assert_eq!(value["nativeSpellcheck"], json!(true));
+    let decoded: AppPreferences = serde_json::from_value(value).expect("re-deserialize");
+    assert_eq!(decoded.native_spellcheck, Some(true));
+}
+
+#[test]
+fn native_spellcheck_none_does_not_appear_in_serialized_output() {
+    // None must be omitted — same contract as absent-on-the-wire.
+    let prefs = AppPreferences { native_spellcheck: None, ..Default::default() };
+    let value = serde_json::to_value(prefs).expect("serialize");
+    assert!(value.get("nativeSpellcheck").is_none());
+}
+
+#[test]
 fn group_types_keep_frozen_wire_values() {
     for (group_type, name) in [
         (GroupType::Native, "opencode"),

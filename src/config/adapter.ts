@@ -104,7 +104,11 @@ export interface DomainAdapter {
   createProviderFields(value: { name: string; fields: ProviderFields }): Result<ProviderEditor>;
   updateProviderFields(value: { id: string; expectedRevision: string; fields: ProviderFields }): Result<ProviderEditor>;
   createModelFields(value: { providerId: string; id: string; fields: ModelFields }): Result<ModelEditor>;
-  updateModelFields(value: { ref: ModelRef; expectedRevision: string; fields: ModelFields }): Result<ModelEditor>;
+  updateModelFields(value: {
+    ref: ModelRef;
+    expectedRevision: string;
+    fields: ModelFields & { modelId?: string };
+  }): Result<ModelEditor>;
   deleteProvider(id: string): Result<void>;
   deleteModel(ref: ModelRef): Result<void>;
   listAgents(projectId?: string | null): Result<AgentDefinition[]>;

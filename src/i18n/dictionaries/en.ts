@@ -673,6 +673,9 @@ export const en = {
   'models.notFound': 'The model does not exist or has not been loaded yet.',
   'models.catalogFailed': 'Failed to load models via the OpenCode service: {message}',
   'models.retry': 'Retry',
+  'models.reloadTitle': 'Reload OpenCode?',
+  'models.reloadDescription':
+    'The active group references this model. Reload OpenCode to apply the change to the running service.',
 
   // modelForm
   'modelForm.save': 'Save model',
@@ -1057,6 +1060,10 @@ export const en = {
   'settings.defaultPlugin': 'Default Plugin',
   'settings.defaultPluginHint': 'Preferred runtime plugin for dashboard priority and default group tabs.',
   'settings.defaultPluginSaved': 'Default plugin preference updated.',
+  'settings.nativeSpellcheck': 'Native Spellcheck',
+  'settings.nativeSpellcheckHint':
+    'Enable OS spellcheck on text inputs. Technical inputs like JSON and URLs are unaffected.',
+  'settings.nativeSpellcheckSaved': 'Spellcheck preference updated.',
   'settings.opencodeTitle': 'OpenCode V2',
   'settings.opencodeHint': 'Local CLI updates, separate from MOM updates.',
   'settings.opencodeDesktopOnly': 'Available in the desktop app.',

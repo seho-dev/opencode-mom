@@ -29,6 +29,11 @@ const entries: (SettingsSearchTarget & { keys: [MessageKey, MessageKey, ...Messa
   { tab: 'general', target: 'settings-default-plugin', keys: ['settings.defaultPlugin', 'settings.defaultPluginHint'] },
   {
     tab: 'general',
+    target: 'settings-native-spellcheck',
+    keys: ['settings.nativeSpellcheck', 'settings.nativeSpellcheckHint'],
+  },
+  {
+    tab: 'general',
     target: 'settings-lid',
     keys: ['settings.lid', 'settings.lidHint', 'settings.lidAuthorization', 'settings.lidSafety'],
   },

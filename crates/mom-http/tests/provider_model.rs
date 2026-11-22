@@ -1526,3 +1526,191 @@ async fn model_settings_and_variant_option_canaries_stay_out_of_summaries_and_mu
 
     listener.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn model_rename_migrates_group_ref_and_signals_reload_when_selected() {
+    use uuid::Uuid;
+
+    let (home, mut listener, cookie, client) = start().await;
+    seeded(home.path());
+
+    // Write a config.json with one group that has an openCodeAgentOverrides binding
+    // to acme/nested/model, and mark it selected.
+    let group_id = Uuid::new_v4();
+    let config = serde_json::json!({
+        "groups": [{
+            "id": group_id,
+            "name": "test-group",
+            "description": "integration fixture",
+            "type": "opencode",
+            "openCodeAgentOverrides": [{
+                "agentName": "coder",
+                "modelRef": "acme/nested/model"
+            }],
+            "slimAgentOverrides": null,
+            "omoAgentOverrides": null,
+            "omoCategoryMappings": null,
+            "isEnabled": true,
+            "updatedAt": "2026-11-17T00:00:00Z"
+        }],
+        "state": {
+            "selectedGroupID": group_id,
+            "selectedGroupName": "test-group"
+        }
+    });
+    let config_path = ConfigPaths::for_home(home.path()).config_file();
+    fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
+
+    let revision = model_revision(&listener, &client, &cookie).await;
+    let response = authed(
+        reqwest::Method::PUT,
+        &listener,
+        &client,
+        &cookie,
+        "/api/v1/models",
+        Some(serde_json::json!({
+            "providerId": "acme",
+            "modelId": "nested/model",
+            "expectedRevision": revision,
+            "fields": { "modelId": "nested/model-v2" }
+        })),
+    )
+    .await;
+
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["outcome"]["disposition"], serde_json::json!("applied"));
+    assert_eq!(
+        body["data"]["reloadRecommended"],
+        serde_json::json!(true),
+        "rename affecting selected group must set reloadRecommended"
+    );
+    assert_eq!(body["data"]["summary"]["id"], serde_json::json!("nested/model-v2"));
+
+    // Group binding must be migrated to the new model ref.
+    let saved: Value =
+        serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    assert_eq!(
+        saved["groups"][0]["openCodeAgentOverrides"][0]["modelRef"],
+        serde_json::json!("acme/nested/model-v2"),
+        "group binding must be rewritten to new model ref"
+    );
+
+    listener.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn model_rename_no_reload_recommended_when_selected_group_unaffected() {
+    use uuid::Uuid;
+
+    let (home, mut listener, cookie, client) = start().await;
+    seeded(home.path());
+
+    // Selected group references a different model — rename should not signal reload.
+    let group_id = Uuid::new_v4();
+    let config = serde_json::json!({
+        "groups": [{
+            "id": group_id,
+            "name": "other-group",
+            "description": "integration fixture",
+            "type": "opencode",
+            "openCodeAgentOverrides": [{
+                "agentName": "coder",
+                "modelRef": "acme/other/model"
+            }],
+            "slimAgentOverrides": null,
+            "omoAgentOverrides": null,
+            "omoCategoryMappings": null,
+            "isEnabled": true,
+            "updatedAt": "2026-11-17T00:00:00Z"
+        }],
+        "state": {
+            "selectedGroupID": group_id,
+            "selectedGroupName": "other-group"
+        }
+    });
+    let config_path = ConfigPaths::for_home(home.path()).config_file();
+    fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
+
+    let revision = model_revision(&listener, &client, &cookie).await;
+    let response = authed(
+        reqwest::Method::PUT,
+        &listener,
+        &client,
+        &cookie,
+        "/api/v1/models",
+        Some(serde_json::json!({
+            "providerId": "acme",
+            "modelId": "nested/model",
+            "expectedRevision": revision,
+            "fields": { "modelId": "nested/model-v2" }
+        })),
+    )
+    .await;
+
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["outcome"]["disposition"], serde_json::json!("applied"));
+    assert!(
+        body["data"]["reloadRecommended"].is_null(),
+        "reloadRecommended must be absent when selected group is unaffected, got: {}",
+        body["data"]["reloadRecommended"]
+    );
+
+    listener.shutdown().await.unwrap();
+}
+
+/// Regression: when a slim preset file is corrupt (not valid JSON), the rename
+/// must fail with notDispatched — opencode.jsonc must be untouched.
+#[tokio::test]
+async fn model_rename_aborts_before_any_write_when_dependent_file_is_corrupt() {
+    let (home, mut listener, cookie, client) = start().await;
+    seeded(home.path());
+
+    // Write a corrupt slim preset so the staging phase fails during parse.
+    let slim = slim_path(home.path());
+    fs::create_dir_all(slim.parent().unwrap()).unwrap();
+    fs::write(&slim, b"{ this is not valid json !!!").unwrap();
+
+    // Capture opencode.jsonc content before the attempt.
+    let oc_before = fs::read(opencode_path(home.path())).unwrap();
+
+    let revision = model_revision(&listener, &client, &cookie).await;
+    let response = authed(
+        reqwest::Method::PUT,
+        &listener,
+        &client,
+        &cookie,
+        "/api/v1/models",
+        Some(serde_json::json!({
+            "providerId": "acme",
+            "modelId": "nested/model",
+            "expectedRevision": revision,
+            "fields": { "modelId": "nested/model-v2" }
+        })),
+    )
+    .await;
+
+    // Must fail.
+    assert_ne!(response.status(), 200, "rename must fail when a dependent file is corrupt");
+
+    // opencode.jsonc must be bit-for-bit identical — no partial write.
+    let oc_after = fs::read(opencode_path(home.path())).unwrap();
+    assert_eq!(
+        oc_before, oc_after,
+        "opencode.jsonc must be untouched when rename aborts"
+    );
+
+    // Outcome must be notDispatched (nothing committed).
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        body["outcome"]["disposition"],
+        serde_json::json!("not_dispatched"),
+        "disposition must be notDispatched, got: {}",
+        body["outcome"]["disposition"]
+    );
+
+    listener.shutdown().await.unwrap();
+}

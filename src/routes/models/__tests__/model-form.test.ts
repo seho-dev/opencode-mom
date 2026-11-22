@@ -198,7 +198,7 @@ test('editing a model loads saved summary fields and sends edit-only changes', a
   await waitFor(() =>
     expect((screen.getByRole('textbox', { name: 'Family' }) as HTMLInputElement).value).toBe('old-family'),
   );
-  expect((screen.getByRole('textbox', { name: 'Model ID' }) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole('textbox', { name: 'Model ID' }) as HTMLInputElement).disabled).toBe(false);
   // Variant payloads are not in the summary; the section must be loaded explicitly.
   expect(screen.queryByRole('textbox', { name: 'Variant name' })).toBeNull();
 
@@ -598,4 +598,29 @@ test('an applied-but-reported-failed save clears the draft and reports success',
 
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('editing a model keeps the ID as the rename handle', async () => {
+  const onSave = vi.fn().mockResolvedValue(editor());
+  const initial = editor({ id: 'existing' });
+  mount({
+    mode: 'edit',
+    editor: initial,
+    sourceRef: 'example/existing' as ModelRef,
+    defaultProviderId: 'example',
+    onSave,
+    onSaved: vi.fn().mockResolvedValue(undefined),
+  });
+
+  await waitFor(() =>
+    expect((screen.getByRole('textbox', { name: 'Model ID' }) as HTMLInputElement).value).toBe('existing'),
+  );
+  expect((screen.getByRole('textbox', { name: 'Model ID' }) as HTMLInputElement).disabled).toBe(false);
+
+  await fireEvent.input(screen.getByRole('textbox', { name: 'Model ID' }), { target: { value: 'renamed' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Save model' }));
+
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  // Route receives the new ID as the second argument so it can request a rename.
+  expect(onSave).toHaveBeenCalledWith('example', 'renamed', expect.anything());
 });

@@ -76,6 +76,7 @@ export interface AppPreferences {
   theme: ThemePreference;
   locale: LocalePreference;
   defaultPlugin?: GroupType;
+  nativeSpellcheck?: boolean | null;
 }
 
 export interface ProjectFolder {

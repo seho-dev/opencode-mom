@@ -57,6 +57,7 @@ let saving = $state(false);
 let error = $state('');
 let failedSave = $state(false);
 let savingPlugin = $state(false);
+let savingSpellcheck = $state(false);
 const selectedPlugin = $derived(config.preferences.defaultPlugin ?? GROUP_TYPE_NATIVE);
 let request = 0;
 let navigationRequest = 0;
@@ -74,6 +75,21 @@ async function handleDefaultPluginChange(type: GroupType) {
     toast({ variant: 'error', description: readError(cause) });
   } finally {
     savingPlugin = false;
+  }
+}
+
+async function handleSpellcheckChange(checked: boolean) {
+  if (savingSpellcheck || config.preferencesBlocked) return;
+
+  savingSpellcheck = true;
+
+  try {
+    await config.setNativeSpellcheck(checked);
+    toast({ variant: 'success', description: i18n.t('settings.nativeSpellcheckSaved') });
+  } catch (cause) {
+    toast({ variant: 'error', description: readError(cause) });
+  } finally {
+    savingSpellcheck = false;
   }
 }
 
@@ -387,6 +403,37 @@ onDestroy(() => {
             </Button>
           {/each}
         </div>
+      </div>
+      <div
+        id="settings-native-spellcheck"
+        tabindex="-1"
+        class="flex items-center justify-between gap-6 px-4 py-3 sm:px-5 sm:py-4"
+        aria-busy={savingSpellcheck}
+      >
+        <div class="min-w-0">
+          <label for="native-spellcheck" class="font-[var(--font-heading)] text-[13px] leading-5 font-semibold"
+            >{i18n.t('settings.nativeSpellcheck')}</label
+          >
+          <p id="native-spellcheck-description" class="field-hint mt-1">
+            {i18n.t('settings.nativeSpellcheckHint')}
+          </p>
+          {#if savingSpellcheck}
+            <p class="mt-1 mb-0 text-xs text-[var(--text-muted)]" role="status">
+              {i18n.t('settings.saving')}
+            </p>
+          {/if}
+        </div>
+        <Switch
+          id="native-spellcheck"
+          name="native-spellcheck"
+          checked={config.preferences.nativeSpellcheck ?? true}
+          disabled={savingSpellcheck || config.preferencesBlocked}
+          aria-describedby="native-spellcheck-description"
+          onclick={(event) => {
+            event.preventDefault();
+            void handleSpellcheckChange(!(config.preferences.nativeSpellcheck ?? true));
+          }}
+        />
       </div>
       <NotificationSettings active={activeTab === 'general'} bind:this={notificationsRef} />
       <MiniIsland active={activeTab === 'general'} />

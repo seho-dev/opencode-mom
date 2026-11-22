@@ -7,7 +7,27 @@ use mom_core::providers::editor::{
     self, ModelFields, ModelSection, ProviderFields, ProviderSection,
 };
 use mom_core::providers::ModelRef;
+use mom_core::use_cases::ModelRenameResult;
 use serde::Serialize;
+
+/// Unified response type for PUT /api/v1/models — rename path adds reloadRecommended.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelRenameResponse {
+    summary: mom_core::providers::editor::ModelSummary,
+    revision: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reload_recommended: bool,
+}
+
+impl ModelRenameResponse {
+    fn from_rename(r: ModelRenameResult) -> Self {
+        Self { summary: r.summary, revision: r.revision, reload_recommended: r.reload_recommended }
+    }
+    fn from_update(e: mom_core::providers::editor::Editor<mom_core::providers::editor::ModelSummary>) -> Self {
+        Self { summary: e.summary, revision: e.revision, reload_recommended: false }
+    }
+}
 
 pub(super) fn router() -> Router<Arc<Management>> {
     Router::new()
@@ -127,13 +147,23 @@ struct ModelCreate {
     fields: ModelFields,
 }
 
+/// Wire type for the update-fields path.  `fields.model_id` carries the rename target;
+/// keeping it in a wrapper avoids widening the shared `ModelFields` / create contract.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ModelUpdateFields {
+    model_id: Option<String>,
+    #[serde(flatten)]
+    fields: ModelFields,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ModelUpdate {
     provider_id: String,
     model_id: String,
     expected_revision: String,
-    fields: ModelFields,
+    fields: ModelUpdateFields,
 }
 
 #[derive(Deserialize)]
@@ -208,15 +238,33 @@ async fn model_update(
     };
     execute(owner, true, move |paths| {
         let identity = ModelRef::new(body.provider_id, body.model_id)?;
-        let operation = mom_core::logging::operation(LogType::Resource, "model_update");
-        let result = mom_core::use_cases::update_model_fields(
-            &paths,
-            &identity,
-            &body.expected_revision,
-            body.fields,
-        );
-        operation.finish(&result);
-        result
+        // Extract rename target at the HTTP boundary; do not forward as a model property.
+        let new_model_id = body.fields.model_id;
+        let fields = body.fields.fields;
+        if let Some(new_id) = new_model_id.as_deref().filter(|id| !id.is_empty() && *id != identity.model_id.as_str()) {
+            let operation = mom_core::logging::operation(LogType::Resource, "model_rename");
+            let result = mom_core::use_cases::editor_mutation_result(
+                mom_core::use_cases::rename_model_fields(
+                    &paths,
+                    &identity,
+                    new_id,
+                    &body.expected_revision,
+                    fields,
+                )
+            );
+            operation.finish(&result);
+            result.map(ModelRenameResponse::from_rename)
+        } else {
+            let operation = mom_core::logging::operation(LogType::Resource, "model_update");
+            let result = mom_core::use_cases::update_model_fields(
+                &paths,
+                &identity,
+                &body.expected_revision,
+                fields,
+            );
+            operation.finish(&result);
+            result.map(ModelRenameResponse::from_update)
+        }
     })
     .await
 }

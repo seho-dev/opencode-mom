@@ -641,6 +641,8 @@ export const zh: Record<MessageKey, string> = {
   'models.notFound': '该模型不存在或尚未加载。',
   'models.catalogFailed': '通过 OpenCode 服务加载模型失败：{message}',
   'models.retry': '重试',
+  'models.reloadTitle': '重新加载 OpenCode？',
+  'models.reloadDescription': '当前激活的分组引用了此模型。重新加载 OpenCode 以将更改应用到运行中的服务。',
 
   // modelForm
   'modelForm.save': '保存模型',
@@ -993,6 +995,9 @@ export const zh: Record<MessageKey, string> = {
   'settings.defaultPlugin': '默认插件',
   'settings.defaultPluginHint': '优先展示该插件的仪表盘信息及分组等标签页默认值。',
   'settings.defaultPluginSaved': '默认插件偏好已更新。',
+  'settings.nativeSpellcheck': '系统拼写检查',
+  'settings.nativeSpellcheckHint': '在文本输入框中启用系统拼写检查。JSON 和 URL 等技术输入不受影响。',
+  'settings.nativeSpellcheckSaved': '拼写检查偏好已更新。',
   'settings.opencodeTitle': 'OpenCode V2',
   'settings.opencodeHint': '本地 CLI 更新，与 MOM 更新独立。',
   'settings.opencodeDesktopOnly': '请在桌面应用中使用。',

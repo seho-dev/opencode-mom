@@ -5,6 +5,7 @@ export type FieldOp<T> = { op: 'preserve' } | { op: 'replace'; value: T } | { op
 export interface Editor<T> {
   summary: T;
   revision: string;
+  reloadRecommended?: boolean;
 }
 
 export interface ProviderSummary {

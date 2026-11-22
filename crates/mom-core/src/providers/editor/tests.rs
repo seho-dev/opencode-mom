@@ -4,9 +4,9 @@ use std::fs;
 use serde_json::{json, Value};
 
 use super::{
-    model_editor, model_section, provider_editor, provider_section, update_model, update_provider,
-    FieldOp, ModelFields, ModelSection, ModelSummary, ProviderFields, ProviderSection,
-    ProviderSummary,
+    model_editor, model_section, provider_editor, provider_section, rename_model, update_model,
+    update_provider, FieldOp, ModelFields, ModelSection, ModelSummary, ProviderFields,
+    ProviderSection, ProviderSummary,
 };
 use crate::document::JsoncDoc;
 use crate::error::ErrorCode;
@@ -2087,4 +2087,119 @@ fn masked_placeholders_are_rejected_at_any_depth_without_writing() {
     assert_eq!(settings.get("glob"), Some(&json!("src/**/*.ts")));
     assert_eq!(settings.get("stars"), Some(&json!("***")));
     assert_eq!(settings.get("bold"), Some(&json!("use **bold** text")));
+}
+
+#[test]
+fn rename_model_moves_key_forces_name_and_applies_fields() {
+    let home = home();
+    let path = home.path().join("opencode.jsonc");
+    write_source(&path);
+    let ref_ = model_ref();
+    let revision = model_editor(&path, &ref_).unwrap().revision;
+
+    let result = rename_model(
+        &path,
+        &ref_,
+        "renamed/model",
+        &revision,
+        ModelFields {
+            family: FieldOp::Replace { value: "new-family".to_owned() },
+            ..ModelFields::default()
+        },
+    )
+    .unwrap();
+
+    // Editor summary reflects the new ID and new name.
+    assert_eq!(result.summary.id, "renamed/model");
+    assert_eq!(result.summary.name.as_deref(), Some("renamed/model"));
+
+    let doc = raw(&path);
+    let models = doc
+        .get("providers").and_then(Value::as_object)
+        .and_then(|p| p.get("custom_llm"))
+        .and_then(|p| p.get("models"))
+        .and_then(Value::as_object)
+        .unwrap();
+
+    // New key present, old key absent.
+    assert!(models.contains_key("renamed/model"), "new key must exist");
+    assert!(!models.contains_key("nested/model"), "old key must be gone");
+
+    let m = models.get("renamed/model").unwrap();
+    // name tracks the new key regardless of field op.
+    assert_eq!(m.get("name").and_then(Value::as_str), Some("renamed/model"));
+    // Applied field is present.
+    assert_eq!(m.get("family").and_then(Value::as_str), Some("new-family"));
+    // Unrelated fields are preserved (settings from source fixture).
+    assert_eq!(m.get("disabled"), Some(&json!(true)));
+}
+
+#[test]
+fn rename_model_noop_id_still_applies_fields_and_forces_name() {
+    let home = home();
+    let path = home.path().join("opencode.jsonc");
+    write_source(&path);
+    let ref_ = model_ref();
+    let revision = model_editor(&path, &ref_).unwrap().revision;
+
+    let result = rename_model(
+        &path,
+        &ref_,
+        "nested/model",   // same ID
+        &revision,
+        ModelFields {
+            family: FieldOp::Replace { value: "same-id-family".to_owned() },
+            ..ModelFields::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(result.summary.id, "nested/model");
+    assert_eq!(result.summary.name.as_deref(), Some("nested/model"));
+
+    let m = model_json(&path);
+    assert_eq!(m.get("name").and_then(Value::as_str), Some("nested/model"));
+    assert_eq!(m.get("family").and_then(Value::as_str), Some("same-id-family"));
+}
+
+#[test]
+fn rename_model_rejects_collision_without_writing() {
+    let home = home();
+    let path = home.path().join("opencode.jsonc");
+    // Seed a file with two models so we can collide.
+    fs::write(
+        &path,
+        r#"{
+  "providers": {
+    "custom_llm": {
+      "package": "@pkg/base",
+      "models": {
+        "model-a": { "name": "model-a" },
+        "model-b": { "name": "model-b" }
+      }
+    }
+  }
+}"#,
+    )
+    .unwrap();
+    let before = fs::read_to_string(&path).unwrap();
+    let ref_ = ModelRef::parse("custom_llm/model-a").unwrap();
+    let revision = model_editor(&path, &ref_).unwrap().revision;
+
+    let result = rename_model(
+        &path,
+        &ref_,
+        "model-b",   // collision
+        &revision,
+        ModelFields::default(),
+    );
+
+    let err = match result {
+        Err(e) => e,
+        Ok(_) => panic!("expected collision to be rejected"),
+    };
+
+    assert_eq!(err.code, ErrorCode::ValidationFailed);
+    // File must be unchanged.
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
 }

@@ -223,7 +223,6 @@ function apply() {
           disabled={pending || blocked}
           placeholder={i18n.t(`promptGenerator.${kind}Placeholder`)}
           aria-describedby={`${uid}-input-hint ${uid}-privacy`}
-          spellcheck="false"
           autocomplete="off"
         ></textarea>
         <small id={`${uid}-input-hint`} class="field-hint">

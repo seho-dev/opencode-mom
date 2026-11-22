@@ -234,6 +234,8 @@ pub struct AppPreferences {
     pub locale: LocalePreference,
     #[serde(default)]
     pub default_plugin: DefaultPlugin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_spellcheck: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,10 +391,19 @@ pub fn config_write_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|error| error.into_inner())
 }
 
+/// Serializes `AppConfig` to the canonical JSON string used by both `save_config` and
+/// callers that need a `(Snapshot, String)` pair for `replace_checked` batching.
+pub fn serialize_config(config: &AppConfig) -> Result<String, AppError> {
+    let bytes = serde_json::to_vec_pretty(config)
+        .map_err(|error| AppError::validation(format!("application config: {error}")))?;
+    String::from_utf8(bytes)
+        .map_err(|error| AppError::validation(format!("application config: {error}")))
+}
+
 /// Publishes the application config atomically without recovery backups.
 pub fn save_config(path: &Path, config: &AppConfig) -> Result<(), AppError> {
-    let data = serde_json::to_vec_pretty(config)
-        .map_err(|error| AppError::validation(format!("application config: {error}")))?;
+    let serialized = serialize_config(config)?;
+    let data = serialized.into_bytes();
     let target = match fs::canonicalize(path) {
         Ok(target) => target,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

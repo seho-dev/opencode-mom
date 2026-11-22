@@ -101,7 +101,6 @@ async function save() {
           class="!min-h-80 resize-y font-[var(--font-primary)] text-xs leading-6"
           bind:value={content}
           disabled={pending}
-          spellcheck="false"
           autocomplete="off"
           aria-describedby="skill-document-hint"
         ></textarea>

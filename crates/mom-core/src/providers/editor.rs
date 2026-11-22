@@ -389,6 +389,7 @@ pub fn update_model(
         &[base[0], base[1], base[2], base[3], "variants"],
         fields.variants,
     )?;
+    // name always equals the JSON key; normalize when the caller touched it.
     if name_changed {
         document.patch(
             &[base[0], base[1], base[2], base[3], "name"],
@@ -402,6 +403,99 @@ pub fn update_model(
         .get(&model_ref.model_id)
         .ok_or_else(|| AppError::not_found("model not found"))?;
     publish(path, snapshot, &document, model.into())
+}
+
+/// Editor-level rename: moves the model key and force-syncs `name` in opencode.jsonc
+/// after applying the same field patch used by ordinary update. Reference migration
+/// (groups, agents, slim, OMO) lives in the use case layer — keep it out of here.
+pub fn rename_model(
+    path: &Path,
+    model_ref: &super::ModelRef,
+    new_model_id: &str,
+    expected_revision: &str,
+    fields: ModelFields,
+) -> Result<Editor<ModelSummary>, AppError> {
+    let (snapshot, document, summary) =
+        stage_rename_model(path, model_ref, new_model_id, expected_revision, fields)?;
+    publish(path, snapshot, &document, summary)
+}
+
+/// Stage a rename without writing: validates, builds the patched document, and returns the
+/// snapshot and document so the caller can batch this write with others via replace_checked.
+/// The returned snapshot must be published before anything else writes to `path`.
+pub fn stage_rename_model(
+    path: &Path,
+    model_ref: &super::ModelRef,
+    new_model_id: &str,
+    expected_revision: &str,
+    fields: ModelFields,
+) -> Result<(Snapshot, JsoncDoc, ModelSummary), AppError> {
+    super::ModelRef::new(&model_ref.provider_id, new_model_id)?;
+    let snapshot = source(path)?;
+    check_revision(&snapshot, expected_revision)?;
+    let mut document = JsoncDoc::parse(&snapshot.content)?;
+    super::ensure_custom_provider_in_doc(document.raw(), &model_ref.provider_id)?;
+    super::ensure_model_exists(document.raw(), model_ref)?;
+
+    // Reject collision on the new ID.
+    if new_model_id != model_ref.model_id {
+        let provider = super::provider_from_root_value(document.raw(), &model_ref.provider_id)?;
+        if provider.models.contains_key(new_model_id) {
+            return Err(AppError::validation("model already exists"));
+        }
+    }
+
+    // Apply field patches under the OLD key (name is handled below).
+    let base = [
+        "providers",
+        model_ref.provider_id.as_str(),
+        "models",
+        model_ref.model_id.as_str(),
+    ];
+    patch(&mut document, &[base[0], base[1], base[2], base[3], "family"], fields.family)?;
+    patch(&mut document, &[base[0], base[1], base[2], base[3], "disabled"], fields.disabled)?;
+    patch(&mut document, &[base[0], base[1], base[2], base[3], "capabilities"], fields.capabilities)?;
+    patch(&mut document, &[base[0], base[1], base[2], base[3], "cost"], fields.cost)?;
+    patch(&mut document, &[base[0], base[1], base[2], base[3], "limit"], fields.limit)?;
+    patch(&mut document, &[base[0], base[1], base[2], base[3], "settings"], fields.settings)?;
+    patch(&mut document, &[base[0], base[1], base[2], base[3], "headers"], fields.headers)?;
+    patch(&mut document, &[base[0], base[1], base[2], base[3], "variants"], fields.variants)?;
+    // name always tracks the JSON key; set it to new_model_id unconditionally.
+    document.patch(
+        &[base[0], base[1], base[2], base[3], "name"],
+        Some(Value::String(new_model_id.to_owned())),
+    )?;
+
+    // Move the patched object from old key to new key.
+    if new_model_id != model_ref.model_id {
+        let old_path = super::model_path_vec(model_ref);
+        let patched_value = document
+            .raw()
+            .get("providers")
+            .and_then(Value::as_object)
+            .and_then(|p| p.get(&model_ref.provider_id))
+            .and_then(Value::as_object)
+            .and_then(|p| p.get("models"))
+            .and_then(Value::as_object)
+            .and_then(|m| m.get(&model_ref.model_id))
+            .ok_or_else(|| AppError::not_found("model not found"))?
+            .clone();
+        let new_ref = super::ModelRef::new(&model_ref.provider_id, new_model_id)?;
+        let new_path = super::model_path_vec(&new_ref);
+        let new_path_refs: Vec<&str> = new_path.iter().map(String::as_str).collect();
+        document.patch(&new_path_refs, Some(patched_value))?;
+        let old_path_refs: Vec<&str> = old_path.iter().map(String::as_str).collect();
+        document.patch(&old_path_refs, None)?;
+    }
+
+    let provider = super::provider_from_root_value(document.raw(), &model_ref.provider_id)?;
+    super::validate_provider(&provider)?;
+    let summary: ModelSummary = provider
+        .models
+        .get(new_model_id)
+        .ok_or_else(|| AppError::not_found("model not found after rename"))?
+        .into();
+    Ok((snapshot, document, summary))
 }
 
 fn publish<T>(
@@ -448,6 +542,44 @@ fn publish_with<T>(
         summary,
         revision: committed.revision(),
     })
+}
+
+/// Re-read the committed opencode.jsonc after a rename and return the model's
+/// current revision. Called by the use case after the batch commit; errors are
+/// marked `Applied` because the rename already succeeded on disk.
+pub fn source_after_rename(
+    path: &Path,
+    new_model_id: &str,
+) -> Result<String, AppError> {
+    let snapshot = source(path)?;
+    snapshot.validate()?;
+    let document = JsoncDoc::parse(&snapshot.content)?;
+    // Model must exist under the new key; use a temporary ModelRef-less lookup.
+    let root = document.raw();
+    let provider_ids: Vec<String> = root
+        .get("providers")
+        .and_then(Value::as_object)
+        .map(|providers| providers.keys().cloned().collect())
+        .unwrap_or_default();
+    for provider_id in provider_ids {
+        let new_ref = match super::ModelRef::new(&provider_id, new_model_id) {
+            Ok(new_ref) => new_ref,
+            Err(_) => continue,
+        };
+        if root
+            .get("providers")
+            .and_then(Value::as_object)
+            .and_then(|p| p.get(&provider_id))
+            .and_then(Value::as_object)
+            .and_then(|p| p.get("models"))
+            .and_then(Value::as_object)
+            .is_some_and(|m| m.contains_key(&new_ref.model_id))
+        {
+            let _ = new_ref;
+            return Ok(snapshot.revision());
+        }
+    }
+    Err(AppError::not_found("model not found after rename"))
 }
 
 fn patch<T: Serialize>(

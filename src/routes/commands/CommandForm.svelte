@@ -125,7 +125,6 @@ async function save() {
         class="!min-h-96 resize-y font-[var(--font-primary)] text-xs leading-6"
         bind:value={content}
         disabled={pending || readonly}
-        spellcheck="false"
         autocomplete="off"
         aria-describedby={initial?.parseError ? 'command-document-hint command-parse-error' : 'command-document-hint'}
       ></textarea>

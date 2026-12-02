@@ -39,6 +39,7 @@ $effect(() => {
       slimAgentOverrides: group.slimAgentOverrides,
       omoAgentOverrides: group.omoAgentOverrides,
       omoCategoryMappings: group.omoCategoryMappings,
+      slimAgentConfig: group.slimAgentConfig ? structuredClone(group.slimAgentConfig) : undefined,
       isEnabled: group.isEnabled,
     },
   };

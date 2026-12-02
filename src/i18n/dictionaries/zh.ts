@@ -869,6 +869,17 @@ export const zh: Record<MessageKey, string> = {
   'groupForm.selectCategory': '选择分类',
   'groupForm.selectAgent': '选择智能体',
   'groupForm.noModelCatalog': '目录中没有可用模型。请先添加服务商模型再配置映射。',
+  'groupForm.copyFromGroup': '来源分组',
+  'groupForm.copyFromGroupHint': '预览其他分组的配置。点击"复制分组设置"将其应用到当前草稿。',
+  'groupForm.fillDraft': '复制分组设置',
+  'groupForm.fillDraftDone': '已从"{name}"复制设置，请按需调整后保存。',
+  'groupForm.agentExtras': '智能体扩展配置',
+  'groupForm.agentExtrasTitle': '{name} 的扩展配置',
+  'groupForm.agentExtrasHint': '粘贴一个 JSON 对象，其中的键将覆盖该智能体的预设和绑定默认值。',
+  'groupForm.agentExtrasInvalid': 'JSON 对象无效，请在保存前修正语法。',
+  'groupForm.agentExtrasApply': '应用',
+  'groupForm.mergedPreview': '合并预览',
+  'groupForm.slimPreviewErrors': '预览错误',
 
   // feedback
   'feedback.conflictDescription': '草稿保留在当前表单中，未被覆盖。',

@@ -21,7 +21,7 @@ import type {
   SlashCommandList,
   SlashCommandUpdate,
 } from '$src/types/commands.js';
-import type { Group } from '$src/types/groups.js';
+import type { Group, SlimPreset } from '$src/types/groups.js';
 import type {
   IslandAnswer,
   IslandMessage,
@@ -126,6 +126,10 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
   let providers = $state<ProviderSummary[]>([]);
   let agents = $state<AgentDefinition[]>([]);
   let groups = $state<Group[]>([]);
+  let slimPresets = $state<SlimPreset[]>([]);
+  let slimPresetsLoading = $state(false);
+  let slimPresetsError = $state<CommandError | null>(null);
+  let slimPresetRequestSeq = 0;
   let selectedGroupId = $state<string | null>(null);
   let projects = $state<ProjectFolder[]>([]);
   let selectedProjectId = $state<string | null>(null);
@@ -518,6 +522,18 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
 
     get groups() {
       return groups;
+    },
+
+    get slimPresets() {
+      return slimPresets;
+    },
+
+    get slimPresetsLoading() {
+      return slimPresetsLoading;
+    },
+
+    get slimPresetsError() {
+      return slimPresetsError;
     },
 
     get selectedGroupId() {
@@ -938,6 +954,40 @@ export function createConfigStore(adapter: CommandAdapter, catalogOnRefresh = tr
     async saveGroup(value: Group) {
       await run('saveGroup', value, () => adapter.saveGroup(value));
       await refresh();
+    },
+
+    async loadSlimPresets() {
+      const seq = ++slimPresetRequestSeq;
+      slimPresetsLoading = true;
+      slimPresetsError = null;
+      try {
+        const result = await adapter.listSlimPresets();
+        if (seq === slimPresetRequestSeq) slimPresets = result;
+      } catch (err) {
+        if (seq === slimPresetRequestSeq) slimPresetsError = err as CommandError;
+      } finally {
+        if (seq === slimPresetRequestSeq) slimPresetsLoading = false;
+      }
+    },
+
+    async saveSlimPreset(name: string, cfg: Record<string, unknown>, originalName?: string) {
+      await run('saveSlimPreset', { name }, () => adapter.saveSlimPreset(name, cfg, originalName));
+      const seq = ++slimPresetRequestSeq;
+      slimPresetsLoading = true;
+      slimPresetsError = null;
+      try {
+        const result = await adapter.listSlimPresets();
+        if (seq === slimPresetRequestSeq) slimPresets = result;
+      } catch (err) {
+        if (seq === slimPresetRequestSeq) slimPresetsError = err as CommandError;
+      } finally {
+        if (seq === slimPresetRequestSeq) slimPresetsLoading = false;
+      }
+    },
+
+    async deleteSlimPreset(name: string) {
+      await run('deleteSlimPreset', { name }, () => adapter.deleteSlimPreset(name));
+      slimPresets = slimPresets.filter((p) => p.name !== name);
     },
 
     async deleteGroup(id: string) {

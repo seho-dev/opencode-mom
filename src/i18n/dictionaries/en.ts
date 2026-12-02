@@ -916,6 +916,19 @@ export const en = {
   'groupForm.selectCategory': 'Select category',
   'groupForm.selectAgent': 'Select agent',
   'groupForm.noModelCatalog': 'No model is available in the catalog. Add a provider model before mapping.',
+  'groupForm.copyFromGroup': 'Source group',
+  'groupForm.copyFromGroupHint':
+    'Preview another group\'s settings. Click "Copy group settings" to apply them to this draft.',
+  'groupForm.fillDraft': 'Copy group settings',
+  'groupForm.fillDraftDone': 'Copied settings from “{name}”. Adjust and save as needed.',
+  'groupForm.agentExtras': 'Agent extras',
+  'groupForm.agentExtrasTitle': 'Extra config for {name}',
+  'groupForm.agentExtrasHint':
+    'Paste a JSON object with keys that override the preset and binding defaults for this agent.',
+  'groupForm.agentExtrasInvalid': 'Invalid JSON object. Fix the syntax before saving.',
+  'groupForm.agentExtrasApply': 'Apply',
+  'groupForm.mergedPreview': 'Merged preview',
+  'groupForm.slimPreviewErrors': 'Preview errors',
 
   // feedback
   'feedback.conflictDescription': 'Your draft is kept in this form; nothing was overwritten.',

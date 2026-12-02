@@ -19,7 +19,7 @@ import type {
   SlashCommandList,
   SlashCommandUpdate,
 } from '$src/types/commands.js';
-import type { Group, GroupType } from '$src/types/groups.js';
+import type { Group, GroupType, SlimPreset } from '$src/types/groups.js';
 import type {
   IslandAnswer,
   IslandMessage,
@@ -192,6 +192,9 @@ export interface DomainAdapter {
   saveGroup(value: Group): Result<Group>;
   deleteGroup(id: string): Result<void>;
   switchGroup(id: string): Result<void>;
+  listSlimPresets(): Result<SlimPreset[]>;
+  saveSlimPreset(name: string, config: Record<string, unknown>, originalName?: string): Result<void>;
+  deleteSlimPreset(name: string): Result<void>;
   readPreferences(): Result<AppPreferences>;
   savePreferences(preferences: AppPreferences): Result<void>;
 }
@@ -222,11 +225,6 @@ export type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) =
 // Only platform capabilities stay on the native adapter; all business commands
 // are overridden by the HTTP transport (see transport.ts).
 export type NativeAdapter = PlatformAdapter;
-
-// Persisted group.type uses frozen wire values; canonicalize at the IPC boundary only.
-const readGroup = (group: Group): Group => ({ ...group, type: groupTypeFromWire(group.type) });
-const writeGroup = (group: Group): Group => ({ ...group, type: groupTypeToWire(group.type) as GroupType });
-const projectScope = (projectId?: string | null) => (projectId == null ? {} : { projectId });
 
 export function createTauriAdapter(invoke: TauriInvoke): NativeAdapter {
   return {

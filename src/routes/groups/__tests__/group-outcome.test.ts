@@ -51,4 +51,3 @@ test.each(['not_applied', 'pre_dispatch'] as const)('save outcome %s remains ret
   await fireEvent.click(screen.getByRole('button', { name: 'Save group' }));
   await waitFor(() => expect(saveGroup).toHaveBeenCalledTimes(2));
 });
-

@@ -265,12 +265,23 @@ export function createTransportBootstrap() {
     },
     saveGroup: async (group) => {
       const saved = await request<typeof group>('/groups/save', 'POST', {
-        group: { ...group, type: groupTypeToWire(group.type) },
+        // Backend contract: slimAgentConfig must be null (not omitted) when the
+        // group is non-Slim, so stale data is cleared. Explicit coercion here
+        // keeps the Group type optional rather than nullable.
+        group: {
+          ...group,
+          type: groupTypeToWire(group.type),
+          slimAgentConfig: group.slimAgentConfig ?? null,
+        },
       });
       return { ...saved, type: groupTypeFromWire(saved.type) };
     },
     deleteGroup: (id) => request('/groups/delete', 'POST', { id }),
     switchGroup: (id) => request('/groups/use', 'POST', { id }),
+    listSlimPresets: () => request('/slim-presets'),
+    saveSlimPreset: (name, config, originalName) =>
+      request('/slim-presets', 'PUT', originalName != null ? { name, config, originalName } : { name, config }),
+    deleteSlimPreset: (name) => request(`/slim-presets/${encodeURIComponent(name)}`, 'DELETE', {}),
     listMcps: (projectId) => request(`/mcp${projectId == null ? '' : `?projectId=${encodeURIComponent(projectId)}`}`),
     getMcp: (id, projectId) =>
       request(

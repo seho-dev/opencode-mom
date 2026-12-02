@@ -24,6 +24,13 @@ export interface Group {
   slimAgentOverrides: AgentModelBinding[] | null;
   omoAgentOverrides: AgentModelBinding[] | null;
   omoCategoryMappings: CategoryMapping[] | null;
+  /** Per-agent Slim config overrides applied on top of model bindings. */
+  slimAgentConfig?: Record<string, Record<string, unknown>>;
   isEnabled: boolean;
   updatedAt: string;
+}
+
+export interface SlimPreset {
+  name: string;
+  config: Record<string, unknown>;
 }

@@ -4,8 +4,9 @@
   "version": "2.0.3",
   "identifier": "dev.seho.opencode-mom",
   "build": {
-    "beforeDevCommand": { "script": "npm run build", "wait": true },
+    "beforeDevCommand": { "script": "npm run dev", "wait": false },
     "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
     "frontendDist": "../build"
   },
   "app": {

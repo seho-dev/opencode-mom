@@ -17,7 +17,7 @@ impl Boundary {
     pub fn new(port: u16, gui_origin: Option<&str>) -> Option<Self> {
         if port == 0
             || gui_origin.is_some_and(|origin| {
-                !matches!(origin, "tauri://localhost" | "http://tauri.localhost")
+                !matches!(origin, "tauri://localhost" | "http://tauri.localhost" | "http://localhost:1420")
             })
         {
             return None;

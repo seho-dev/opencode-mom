@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [tailwindcss(), sveltekit()],
   clearScreen: false,
   server: {
+    port: 1420,
     strictPort: true,
     watch: {
       ignored: ['**/src-tauri/**', '**/.build/**', '**/.omo/**'],

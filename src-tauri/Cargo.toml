@@ -33,6 +33,7 @@ path = "src/lib.rs"
 
 [build-dependencies]
 tauri-build = { version = "2.5.3", features = [] }
+serde_json = { version = "1.0", default-features = false }
 
 [dependencies]
 mom-core = { path = "../crates/mom-core" }

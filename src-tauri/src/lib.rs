@@ -73,7 +73,13 @@ pub fn run() {
             let management = tauri::async_runtime::block_on(mom_http::listener::Listener::bind_with_hooks(
                 18766,
                 paths.clone(),
-                Some(if cfg!(target_os = "windows") { "http://tauri.localhost" } else { "tauri://localhost" }),
+                Some(if cfg!(dev) {
+                    "http://localhost:1420"
+                } else if cfg!(target_os = "windows") {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }),
                 accepted_work::global().clone(),
                 mom_http::server::OwnerHooks {
                     proxy: Some(proxy),
@@ -629,12 +635,12 @@ fn bootstrap_session(
     if !matches!(label, "main" | "tray" | "island") {
         return Err(error::AppError::validation("Unsupported native window"));
     }
-    if !((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-        || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost")))
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-    {
+    let is_native = (url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none())
+        || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost") && url.port().is_none());
+    #[cfg(dev)]
+    let is_native = is_native
+        || (url.scheme() == "http" && url.host_str() == Some("localhost") && url.port() == Some(1420));
+    if !is_native || !url.username().is_empty() || url.password().is_some() {
         return Err(error::AppError::validation("Invalid native origin"));
     }
     let token = listener

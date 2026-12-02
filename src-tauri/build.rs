@@ -15,21 +15,22 @@ fn checked(command: &mut Command, operation: &str) -> Output {
 
 fn build_macos_helper(manifest: &Path, out: &Path, target: &str) {
     let native = manifest.join("native/macos-helper");
-    let helper_target = out.join("lid-helper-target");
     // An isolated Cargo workspace supplies official libc bindings, without Tauri or a parent lock.
-    checked(
+    // Some Cargo forks ignore --target-dir, so read the actual artifact path.
+    let build_output = checked(
         Command::new(std::env::var_os("CARGO").expect("CARGO is missing"))
             .arg("build")
             .arg("--locked")
             .arg("--offline")
             .arg("--release")
             .args(["--jobs", "1"])
+            .arg("--message-format=json")
             .arg("--manifest-path")
             .arg(native.join("Cargo.toml"))
             .arg("--target")
             .arg(target)
             .arg("--target-dir")
-            .arg(&helper_target)
+            .arg(out.join("lid-helper-target"))
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .env_remove("RUSTFLAGS")
             .env_remove("CARGO_MAKEFLAGS")
@@ -37,9 +38,26 @@ fn build_macos_helper(manifest: &Path, out: &Path, target: &str) {
             .env_remove("MFLAGS"),
         "Compile the standalone macOS lid helper",
     );
-    let compiled = helper_target
-        .join(target)
-        .join("release/opencode-lid-helper");
+    let compiled = String::from_utf8_lossy(&build_output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|msg| {
+            if msg.get("reason")?.as_str()? != "compiler-artifact" {
+                return None;
+            }
+            let target = msg.get("target")?;
+            if target.get("name")?.as_str()? != "opencode-lid-helper"
+                || !target
+                    .get("kind")?
+                    .as_array()?
+                    .iter()
+                    .any(|kind| kind == "bin")
+            {
+                return None;
+            }
+            msg.get("executable")?.as_str().map(PathBuf::from)
+        })
+        .expect("compiler-artifact for opencode-lid-helper not found in cargo output");
     let helper = out.join("opencode-lid-helper");
     let metadata = std::fs::metadata(&compiled).expect("Compiled helper is missing");
     assert!(

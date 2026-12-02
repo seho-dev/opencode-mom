@@ -262,7 +262,24 @@ async fn state(State(owner): State<Arc<Management>>) -> Response {
             .into_iter()
             .map(mom_core::agents::dto::summary)
                 .collect::<Vec<_>>();
-        Ok(json!({"providers":providers,"agents":agents,"groups":config.groups,"selectedGroupId":config.state.selected_group_id,"projects":config.projects,"selectedProjectId":config.state.selected_project_id,"preferences":config.state.preferences}))
+
+        // Hydrate slimAgentConfig from the live Slim file for each Slim group.
+        let slim_doc = mom_core::document::JsoncDoc::read(
+            &paths.slim_file(),
+            mom_core::document::SLIM_SCHEMA,
+        )
+        .ok();
+        let groups: Vec<serde_json::Value> = config.groups.iter().map(|group| {
+            let mut val = serde_json::to_value(group).expect("ModelGroup is serializable");
+            if let Some(doc) = &slim_doc {
+                if let Some(live) = mom_core::projection::read_slim_agent_config(group, doc) {
+                    val["slimAgentConfig"] = serde_json::Value::Object(live);
+                }
+            }
+            val
+        }).collect();
+
+        Ok(json!({"providers":providers,"agents":agents,"groups":groups,"selectedGroupId":config.state.selected_group_id,"selectedProjectId":config.state.selected_project_id,"projects":config.projects,"preferences":config.state.preferences}))
     }).await
 }
 

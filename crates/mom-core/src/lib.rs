@@ -22,5 +22,6 @@ pub mod providers;
 pub mod refs;
 pub mod resource_file;
 pub mod skills;
+pub mod slim_presets;
 pub mod updates;
 pub mod use_cases;

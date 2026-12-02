@@ -161,6 +161,9 @@ pub struct ModelGroup {
     pub omo_agent_overrides: Option<Vec<AgentModelBinding>>,
     #[serde(default)]
     pub omo_category_mappings: Option<Vec<OmoCategoryMapping>>,
+    /// Per-agent extra JSON fields merged into this group's preset entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slim_agent_config: Option<serde_json::Map<String, Value>>,
     pub is_enabled: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,

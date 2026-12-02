@@ -72,6 +72,7 @@ fn group(group_type: GroupType, name: &str) -> ModelGroup {
         slim_agent_overrides: None,
         omo_agent_overrides: None,
         omo_category_mappings: None,
+        slim_agent_config: None,
         is_enabled: true,
         updated_at: OffsetDateTime::now_utc(),
     }

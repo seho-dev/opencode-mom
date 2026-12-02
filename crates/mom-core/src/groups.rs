@@ -344,6 +344,10 @@ fn persist_group_lifecycle(
                 &document,
                 &group.name,
                 group.slim_agent_overrides.as_deref(),
+                group.slim_agent_config.as_ref(),
+                previous
+                    .filter(|p| p.group_type == GroupType::Slim && p.name == group.name)
+                    .and_then(|p| p.slim_agent_config.as_ref()),
             )?;
             if selected {
                 document = projection::project_slim_active(group, &document)?;
@@ -539,6 +543,7 @@ mod tests {
             slim_agent_overrides: None,
             omo_agent_overrides: None,
             omo_category_mappings: None,
+            slim_agent_config: None,
             is_enabled: true,
             updated_at: time::OffsetDateTime::now_utc(),
         }
@@ -565,6 +570,7 @@ mod tests {
             }]),
             omo_agent_overrides: None,
             omo_category_mappings: None,
+            slim_agent_config: None,
             is_enabled: true,
             updated_at: time::OffsetDateTime::now_utc(),
         }
@@ -616,6 +622,7 @@ mod tests {
             slim_agent_overrides: None,
             omo_agent_overrides: None,
             omo_category_mappings: None,
+            slim_agent_config: None,
             is_enabled: false,
             updated_at: time::OffsetDateTime::now_utc(),
         };
@@ -897,6 +904,7 @@ mod tests {
             slim_agent_overrides: None,
             omo_agent_overrides: None,
             omo_category_mappings: None,
+            slim_agent_config: None,
             is_enabled: true,
             updated_at: time::OffsetDateTime::now_utc(),
         });
@@ -947,6 +955,7 @@ mod tests {
             }]),
             omo_agent_overrides: None,
             omo_category_mappings: None,
+            slim_agent_config: None,
             is_enabled: true,
             updated_at: time::OffsetDateTime::now_utc(),
         };

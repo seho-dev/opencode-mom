@@ -23,6 +23,7 @@ mod groups;
 mod logging;
 mod opencode;
 mod plugins;
+mod slim_presets;
 mod projects;
 mod providers;
 mod resources;
@@ -183,6 +184,7 @@ impl Management {
             .merge(resources::router())
             .merge(opencode::router())
             .merge(plugins::router())
+            .merge(slim_presets::router())
             .merge(diagnostics::router())
             .merge(logging::router())
             .merge(projects::router())
@@ -641,17 +643,32 @@ async fn read_groups(owner: Arc<Management>, current: bool) -> Response {
             tokio::task::spawn_blocking(move || {
                 let config = mom_core::models::load_config(&paths.config_file())?;
                 config.validate()?;
+
+                // Attempt to read slim file once for hydration; non-fatal if absent or corrupt.
+                let slim_doc = mom_core::document::JsoncDoc::read(
+                    &paths.slim_file(),
+                    mom_core::document::SLIM_SCHEMA,
+                )
+                .ok();
+
                 let groups = config
                     .groups
                     .iter()
                     .map(|group| {
-                        json!({
+                        let mut obj = json!({
                             "id":group.id,
                             "name":group.name,
                             "type":group.group_type,
                             "enabled":group.is_enabled,
                             "selected":Some(group.id)==config.state.selected_group_id
-                        })
+                        });
+                        // Hydrate slimAgentConfig from the group-owned preset (exact name match).
+                        if let Some(doc) = &slim_doc {
+                            if let Some(live) = mom_core::projection::read_slim_agent_config(group, doc) {
+                                obj["slimAgentConfig"] = serde_json::Value::Object(live);
+                            }
+                        }
+                        obj
                     })
                     .collect::<Vec<_>>();
                 let data = if current {

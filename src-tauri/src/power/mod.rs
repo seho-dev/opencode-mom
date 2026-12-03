@@ -438,6 +438,41 @@ impl<C: PowerController> Engine<C> {
         self.publish(LidPhase::Error, None, Some(error.to_string()));
     }
 
+    fn finish_cleanup(&mut self) -> Result<(), AppError> {
+        let effects = Arc::clone(&self.effects);
+        let result = match effects.lock() {
+            Ok(_guard) => self.stop(),
+            Err(_) => Err(AppError::configuration(
+                "Lid controller final cleanup lock failed",
+            )),
+        };
+        result
+    }
+
+    fn fail_query_worker(&mut self, error: std::io::Error) {
+        let effects = Arc::clone(&self.effects);
+        let _guard = effects.lock().expect("power effects lock poisoned");
+        self.generation = self
+            .shared
+            .lock()
+            .expect("power monitor lock poisoned")
+            .desired
+            .generation;
+        self.error(AppError::configuration(format!(
+            "Start session query worker: {error}"
+        )));
+    }
+
+    fn disconnected_cleanup(&mut self) {
+        let effects = Arc::clone(&self.effects);
+        let _guard = effects.lock().expect("power effects lock poisoned");
+        if self.stop().is_err() {
+            eprintln!(
+                "Lid controller disconnected cleanup failed; native recovery remains required"
+            );
+        }
+    }
+
     fn restore_failed(&mut self, error: AppError) {
         self.cleanup_failed = true;
         self.prepared = false;
@@ -784,14 +819,7 @@ fn finish_worker<C: PowerController>(
     engine: &mut Engine<C>,
     finished: mpsc::Sender<Result<(), AppError>>,
 ) {
-    let effects = Arc::clone(&engine.effects);
-    let result = match effects.lock() {
-        Ok(_guard) => engine.stop(),
-        Err(_) => Err(AppError::configuration(
-            "Lid controller final cleanup lock failed",
-        )),
-    };
-    let _ = finished.send(result);
+    let _ = finished.send(engine.finish_cleanup());
 }
 
 fn run_worker<C: PowerController>(engine: &mut Engine<C>, wake: mpsc::Receiver<()>) {
@@ -809,18 +837,7 @@ fn run_worker<C: PowerController>(engine: &mut Engine<C>, wake: mpsc::Receiver<(
         });
 
     if let Err(error) = query_worker {
-        let effects = Arc::clone(&engine.effects);
-        let _guard = effects.lock().expect("power effects lock poisoned");
-        engine.generation = engine
-            .shared
-            .lock()
-            .expect("power monitor lock poisoned")
-            .desired
-            .generation;
-        engine.error(AppError::configuration(format!(
-            "Start session query worker: {error}"
-        )));
-
+        engine.fail_query_worker(error);
         return;
     }
     loop {
@@ -846,13 +863,7 @@ fn run_worker<C: PowerController>(engine: &mut Engine<C>, wake: mpsc::Receiver<(
             wake.recv_timeout(Duration::from_millis(100)),
             Err(mpsc::RecvTimeoutError::Disconnected)
         ) {
-            let effects = Arc::clone(&engine.effects);
-            let _guard = effects.lock().expect("power effects lock poisoned");
-            if engine.stop().is_err() {
-                eprintln!(
-                    "Lid controller disconnected cleanup failed; native recovery remains required"
-                );
-            }
+            engine.disconnected_cleanup();
             break;
         }
     }

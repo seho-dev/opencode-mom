@@ -195,6 +195,34 @@ impl Cache {
             && self.selected_session.as_deref() == Some(session_id)
     }
 
+    fn has_completion(&self, event_id: &str) -> bool {
+        self.completed_events.iter().any(|e| e == event_id)
+    }
+
+    fn is_connected(&self) -> bool {
+        self.api.is_some()
+    }
+
+    // Deduplicates and records a completion event; bumps completion_sequence if the
+    // session is a root session in either the new snapshot or the cached one.
+    fn track_completion(&mut self, event_id: &str, session_id: &str, root: bool, new_sessions: &[api::IslandSession]) {
+        if self.completed_events.iter().any(|e| e == event_id) {
+            return;
+        }
+        if self.completed_events.len() == MAX_COMPLETIONS {
+            self.completed_events.pop_front();
+        }
+        self.completed_events.push_back(event_id.to_owned());
+        if root
+            || new_sessions
+                .iter()
+                .chain(&self.snapshot.sessions)
+                .any(|s| s.id == session_id && s.parent_id.is_none())
+        {
+            self.completion_sequence = self.completion_sequence.saturating_add(1);
+        }
+    }
+
     fn reconnect(&mut self) -> Result<u64, AppError> {
         if !self.enabled {
             return Err(disabled());
@@ -243,7 +271,7 @@ impl Coalescer {
             } => {
                 self.snapshot = true;
                 if self.completions.len() < MAX_COMPLETIONS
-                    && !cache.completed_events.contains(&event_id)
+                    && !cache.has_completion(&event_id)
                     && !self
                         .completions
                         .iter()
@@ -280,31 +308,17 @@ impl Coalescer {
     ) -> bool {
         if !cache.current(generation)
             || cache.api_generation != api_generation
-            || cache.api.is_none()
+            || !cache.is_connected()
         {
             return false;
         }
         for completion in &self.completions {
-            if cache.completed_events.contains(&completion.event_id) {
-                continue;
-            }
-            if cache.completed_events.len() == MAX_COMPLETIONS {
-                cache.completed_events.pop_front();
-            }
-            cache
-                .completed_events
-                .push_back(completion.event_id.clone());
-            if completion.root
-                || snapshot
-                    .sessions
-                    .iter()
-                    .chain(&cache.snapshot.sessions)
-                    .any(|session| {
-                        session.id == completion.session_id && session.parent_id.is_none()
-                    })
-            {
-                cache.completion_sequence = cache.completion_sequence.saturating_add(1);
-            }
+            cache.track_completion(
+                &completion.event_id,
+                &completion.session_id,
+                completion.root,
+                &snapshot.sessions,
+            );
         }
         cache.publish(generation, revision, snapshot);
         true
@@ -689,7 +703,7 @@ impl IslandService {
 
     fn connected_generation(&self, generation: u64, api_generation: u64) -> bool {
         let cache = lock(&self.cache);
-        cache.current(generation) && cache.api.is_some() && cache.api_generation == api_generation
+        cache.current(generation) && cache.is_connected() && cache.api_generation == api_generation
     }
 
     pub(crate) async fn request<T, F, Fut>(
@@ -856,7 +870,7 @@ impl IslandService {
             if !cache.enabled {
                 return Err(disabled());
             }
-            (cache.api.is_none() || !has_window).then_some(cache.generation)
+            (!cache.is_connected() || !has_window).then_some(cache.generation)
         };
         if let Some(generation) = retry {
             return on_main(app, move |app| {
@@ -890,7 +904,7 @@ impl IslandService {
         let published = {
             let mut cache = lock(&self.cache);
             if !cache.current(generation)
-                || cache.api.is_none()
+                || !cache.is_connected()
                 || cache.api_generation != api_generation
                 || *cancel.borrow()
             {
@@ -1064,7 +1078,7 @@ async fn connected(
                 let state = lock(cache);
                 if !state.current(generation)
                     || state.api_generation != api_generation
-                    || state.api.is_none()
+                    || !state.is_connected()
                 {
                     return Err(disabled());
                 }

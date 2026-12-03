@@ -644,9 +644,7 @@ fn bootstrap_session(
         return Err(error::AppError::validation("Invalid native origin"));
     }
     let token = listener
-        .owner
-        .sessions
-        .issue_for_window(label)
+        .bootstrap_token(label)
         .ok_or_else(|| error::AppError::configuration("Management session unavailable"))?;
     Ok(serde_json::json!({"endpoint":format!("http://{}", listener.address),"token":token}))
 }

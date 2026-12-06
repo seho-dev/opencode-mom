@@ -93,29 +93,62 @@ export function createTransportBootstrap() {
   // bearer and cookie mode; replaces the token-equality guard for cookie sessions).
   let sessionGeneration = 0;
   const subscribers = new Set<() => void>();
+  // Probe timeout for native ready(): race both invoke and /capabilities against this limit.
+  // Applies only inside ready() via nativeProbeRace; ordinary requests are not bounded here.
+  const PROBE_TIMEOUT_MS = 15_000;
+  // Retry delays for GET-only network failures (fetch() throws, never on a response).
+  // Writes (mutations and read-exempt POSTs) are never retried.
+  const GET_RETRY_DELAYS = [200, 600] as const;
+
+  const fetchOnce = (url: string, init: RequestInit): Promise<Response> => fetch(url, init);
+
   const request = async <T>(path: string, method = 'GET', body?: unknown): Promise<T> => {
     const requestToken = token;
     const requestGeneration = sessionGeneration;
     const mutation = isMutation(method, path);
-    let response: Response;
+    const init: RequestInit = {
+      method,
+      // Browser mode uses cookie-based sessions; native mode omits credentials (Bearer only).
+      credentials: mode === 'browser' ? 'same-origin' : 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(path === '/pairing' ? { 'x-mom-pairing': '1' } : {}),
+        // All browser API requests carry this header so the server can distinguish
+        // cookie-authenticated management sessions from unauthenticated browser requests.
+        ...(mode === 'browser' ? { 'x-mom-session': '1' } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    };
+    const url = `${endpoint}/api/v1${path}`;
+    let response!: Response;
     try {
-      response = await fetch(`${endpoint}/api/v1${path}`, {
-        method,
-        // Browser mode uses cookie-based sessions; native mode omits credentials (Bearer only).
-        credentials: mode === 'browser' ? 'same-origin' : 'omit',
-        cache: 'no-store',
-        redirect: 'error',
-        headers: {
-          ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}),
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-          ...(path === '/pairing' ? { 'x-mom-pairing': '1' } : {}),
-          // All browser API requests carry this header so the server can distinguish
-          // cookie-authenticated management sessions from unauthenticated browser requests.
-          ...(mode === 'browser' ? { 'x-mom-session': '1' } : {}),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-    } catch {
+      // Only GET requests (never mutations or read-exempt POSTs) get transient network retries.
+      // A response arriving at any status is never retried; only fetch() throwing is retried.
+      if (!mutation && method === 'GET') {
+        let lastError: unknown;
+        for (let attempt = 0; attempt <= GET_RETRY_DELAYS.length; attempt++) {
+          if (attempt > 0) {
+            await new Promise<void>((r) => setTimeout(r, GET_RETRY_DELAYS[attempt - 1]));
+          }
+          try {
+            response = await fetchOnce(url, init);
+            lastError = undefined;
+            break;
+          } catch (err) {
+            lastError = err;
+          }
+        }
+        if (lastError !== undefined) {
+          throw { code: 'service_unavailable', message: 'Management connection unavailable.' };
+        }
+      } else {
+        response = await fetchOnce(url, init);
+      }
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err) throw err;
       throw {
         code: 'service_unavailable',
         message: 'Management connection unavailable.',
@@ -329,7 +362,18 @@ export function createTransportBootstrap() {
     adapter,
     async ready(): Promise<BrowserCapabilities> {
       if (mode === 'native') {
-        const bootstrap = await invoke<{ endpoint: string; token: string }>('management_bootstrap');
+        // Race the invoke + capabilities GET against a probe timeout so a hung native
+        // backend never blocks the gate indefinitely (hung probe bound).
+        const probeTimeout: Promise<never> = new Promise((_, reject) =>
+          setTimeout(
+            () => reject({ code: 'service_unavailable', message: 'Management probe timed out.' }),
+            PROBE_TIMEOUT_MS,
+          ),
+        );
+        const bootstrap = await Promise.race([
+          invoke<{ endpoint: string; token: string }>('management_bootstrap'),
+          probeTimeout,
+        ]);
         if (
           typeof bootstrap.endpoint !== 'string' ||
           !LOOPBACK_ENDPOINT.test(bootstrap.endpoint) ||
@@ -338,6 +382,14 @@ export function createTransportBootstrap() {
           throw new Error('Invalid management bootstrap');
         endpoint = bootstrap.endpoint;
         token = bootstrap.token;
+        try {
+          const caps = parseCapabilities(await Promise.race([request<unknown>('/capabilities'), probeTimeout]));
+          sessionGeneration += 1;
+          return caps;
+        } catch (cause) {
+          token = '';
+          throw cause;
+        }
       }
       try {
         const caps = parseCapabilities(await request<unknown>('/capabilities'));

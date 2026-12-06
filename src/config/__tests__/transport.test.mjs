@@ -430,7 +430,10 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
               fetch: async (url, init) => {
                 calls.push({ url, init });
                 const settings = { enabled: true, agentCompleted: true, approvalRequired: true, agentError: true };
-                return json(200, { ok: true, data: url.endsWith('/notifications/settings') ? settings : { done: true } });
+                return json(200, {
+                  ok: true,
+                  data: url.endsWith('/notifications/settings') ? settings : { done: true },
+                });
               },
             });
             const transport = createTransportBootstrap();
@@ -642,6 +645,143 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         assert.equal(calls[0].init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
         assert.equal(calls[0].init.headers['x-mom-session'], '1');
         assert.equal(calls[0].init.credentials, 'same-origin');
+      });
+
+      await t.test('transient GET connection failures retry, then recover without a mutation outcome', async () => {
+        let fetches = 0;
+        setEnv({
+          fetch: async () => {
+            fetches += 1;
+            if (fetches < 3) throw new Error('socket gone');
+            return json(200, { ok: true, data: { theme: 'dark', locale: 'en', defaultPlugin: 'omo' } });
+          },
+        });
+        const preferences = await createTransportBootstrap().adapter.readPreferences();
+        assert.deepEqual(preferences, { theme: 'dark', locale: 'en', defaultPlugin: 'omo' });
+        assert.equal(fetches, 3, 'a GET may retry a lost connection on the bounded schedule');
+      });
+
+      await t.test('a GET that never reconnects stops after the bounded retry schedule', async () => {
+        let fetches = 0;
+        setEnv({
+          fetch: async () => {
+            fetches += 1;
+            throw new Error('socket gone');
+          },
+        });
+        await assert.rejects(createTransportBootstrap().adapter.readPreferences(), (cause) => {
+          assert.equal(cause.code, 'service_unavailable');
+          assert.equal('outcome' in cause, false, 'a retried GET must not be tagged unknown');
+          return true;
+        });
+        assert.equal(fetches, 3, 'retries are bounded to the initial attempt plus two');
+      });
+
+      await t.test('a GET HTTP response is never retried, including 401 and 500', async () => {
+        for (const status of [401, 500]) {
+          let fetches = 0;
+          setEnv({
+            fetch: async () => {
+              fetches += 1;
+              return json(status, {
+                ok: false,
+                error: { code: status === 401 ? 'unauthenticated' : 'internal' },
+              });
+            },
+          });
+          await assert.rejects(createTransportBootstrap().adapter.readPreferences());
+          assert.equal(fetches, 1, `an HTTP ${status} response must never be replayed`);
+        }
+      });
+
+      await t.test('writes and read-exempt POSTs are never replayed on a lost connection', async () => {
+        const cases = [
+          ['PUT', (t) => t.adapter.savePreferences({ theme: 'dark' })],
+          ['POST mutation', (t) => t.adapter.switchGroup('g')],
+          ['POST read-exempt', (t) => t.adapter.getNotificationSettings()],
+        ];
+        const attempts = [];
+        for (const [label, call] of cases) {
+          let fetches = 0;
+          setEnv({
+            fetch: async () => {
+              fetches += 1;
+              throw new Error('socket gone');
+            },
+          });
+          await assert.rejects(call(createTransportBootstrap()), (cause) => {
+            assert.equal(cause.code, 'service_unavailable');
+            return true;
+          });
+          attempts.push([label, fetches]);
+        }
+        assert.deepEqual(
+          attempts,
+          [
+            ['PUT', 1],
+            ['POST mutation', 1],
+            ['POST read-exempt', 1],
+          ],
+          'no write may be replayed after a lost connection',
+        );
+      });
+
+      await t.test('a hung native bootstrap invoke is bounded by the probe timeout', async () => {
+        let fetches = 0;
+        setEnv({
+          native: true,
+          invoke: () => new Promise(() => {}),
+          fetch: async () => {
+            fetches += 1;
+            return json(200, { ok: true, data: {} });
+          },
+        });
+        const saved = globalThis.setTimeout;
+        // Fire every scheduled timer immediately so the 15s probe bound is observable.
+        globalThis.setTimeout = (callback) => {
+          void Promise.resolve().then(() => callback());
+          return 0;
+        };
+        try {
+          await assert.rejects(createTransportBootstrap().ready(), (cause) => {
+            assert.equal(cause.code, 'service_unavailable');
+            return true;
+          });
+        } finally {
+          globalThis.setTimeout = saved;
+        }
+        assert.equal(fetches, 0, 'a hung bootstrap must not reach the HTTP layer');
+      });
+
+      await t.test('a hung native capabilities probe is bounded and clears the token', async () => {
+        const calls = [];
+        setEnv({
+          native: true,
+          invoke: async () => ({ endpoint: ENDPOINT, token: SESSION }),
+          fetch: async (url, init) => {
+            calls.push({ url, init });
+            if (url.endsWith('/capabilities')) return new Promise(() => {});
+            return json(200, { ok: true, data: { read: true } });
+          },
+        });
+        const transport = createTransportBootstrap();
+        const saved = globalThis.setTimeout;
+        globalThis.setTimeout = (callback) => {
+          void Promise.resolve().then(() => callback());
+          return 0;
+        };
+        try {
+          await assert.rejects(transport.ready(), (cause) => {
+            assert.equal(cause.code, 'service_unavailable');
+            return true;
+          });
+        } finally {
+          globalThis.setTimeout = saved;
+        }
+
+        await transport.adapter.getGlobalBehavior();
+        assert.equal(calls.at(-1).url.endsWith('/api/v1/behavior'), true);
+        assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'a timed-out probe must drop the token');
       });
 
       await t.test('stale session 401 does not notify after re-pair; current 401 notifies once', async () => {

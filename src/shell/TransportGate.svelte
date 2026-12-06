@@ -1,7 +1,6 @@
 <script lang="ts">
 import { onMount, type Snippet } from 'svelte';
 import { page } from '$app/state';
-import { Button } from '$src/components/button/index.js';
 import { type ConfigStore, createConfigStore } from '$src/config/store.svelte.js';
 import { type BrowserCapabilities, createTransportBootstrap } from '$src/config/transport.js';
 import { setI18n } from '$src/i18n/context.js';
@@ -22,6 +21,37 @@ let disposed = false;
 let request = 0;
 let logoutError = $state(false);
 let loggingOut = false;
+
+const NATIVE_RETRY_DELAYS = [1000, 2000, 4000, 8000] as const;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retryAttempt = 0;
+
+function clearRetryTimer() {
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
+}
+
+function scheduleNativeRetry() {
+  if (bootstrap.mode !== 'native' || disposed) return;
+  const delay = NATIVE_RETRY_DELAYS[Math.min(retryAttempt, NATIVE_RETRY_DELAYS.length - 1)];
+  retryAttempt += 1;
+  retryTimer = setTimeout(async () => {
+    if (disposed) return;
+    const seq = ++request;
+    try {
+      const result = await bootstrap.ready();
+      if (!disposed && seq === request) {
+        retryAttempt = 0;
+        clearRetryTimer();
+        error = false;
+        loading = false;
+        authenticated(result);
+      }
+    } catch {
+      if (!disposed && seq === request) scheduleNativeRetry();
+    }
+  }, delay);
+}
 
 function authenticated(result: BrowserCapabilities) {
   if (store) {
@@ -71,6 +101,8 @@ async function logout() {
 }
 
 async function ready() {
+  clearRetryTimer();
+  retryAttempt = 0;
   const seq = ++request;
   loading = true;
   error = false;
@@ -82,6 +114,7 @@ async function ready() {
     if (!disposed && seq === request) {
       capabilities = null;
       error = !unauthenticated(cause);
+      scheduleNativeRetry();
     }
   } finally {
     if (!disposed && seq === request) loading = false;
@@ -104,11 +137,19 @@ onMount(() => {
     // A 401 mid-session means the existing session expired, not an initial auth failure.
     // Show the session-expired banner only in browser mode where the user was already active.
     sessionExpired = bootstrap.mode === 'browser';
+    // Native mode: silently re-probe (the listener reissues tokens) instead of parking
+    // on the manual alert. Reset the attempt counter so backoff starts fresh.
+    if (bootstrap.mode === 'native') {
+      clearRetryTimer();
+      retryAttempt = 0;
+      scheduleNativeRetry();
+    }
   });
   void ready();
   return () => {
     disposed = true;
     request += 1;
+    clearRetryTimer();
     stop();
   };
 });
@@ -128,14 +169,9 @@ onMount(() => {
     >{@render children()}</ReadyConsole
   >
 {:else if bootstrap.mode === 'native'}
-  <main class="mx-auto flex min-h-screen max-w-md items-center px-4 py-4">
-    <section class="panel min-w-0 w-full rounded-[var(--radius)] p-5" aria-labelledby="native-connection-error">
-      <div class="state-banner error" role="alert">
-        <h1 id="native-connection-error" class="m-0 font-semibold">{i18n.t('transport.nativeConnectionFailed')}</h1>
-      </div>
-      <Button class="mt-3" variant="outline" size="sm" onclick={ready}>{i18n.t('configuration.retry')}</Button>
-    </section>
-  </main>
+  <div class="flex min-h-screen items-center justify-center text-sm text-[var(--text-muted)]" role="status">
+    {i18n.t('common.loading')}
+  </div>
 {:else}
   <PairingPanel {error} {sessionExpired} onPair={pair} onRetry={ready} />
 {/if}

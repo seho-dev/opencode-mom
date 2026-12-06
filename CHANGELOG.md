@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.4 - 2026-12-06
+
+- refactor(web): drop partial-update intent actions from the model editor
+- refactor(web): move inline field hints into a shared help tooltip
+- feat(web): bound and auto-recover native management transport
+- refactor(web): split editors and consolidate shared UI contracts
+- refactor(rust): reorganize core, HTTP, and desktop modules
+- fix(desktop): resolve deslop field-leaks, split long integration tests, migrate to Listener::bootstrap_token
+- docs: refine review guidance and add interaction design skill
+- refactor: extract OpenCode upgrade logic
+- feat: add MCP close-unit dialog and config facade
+- feat: add extracted Island window components
+- feat: edit per-agent Slim extras and copy group settings
+- feat: manage Slim presets and per-agent config
+- refactor: split MCP proxy session into a module
+- build: use Vite dev server for Tauri development
+- feat: model rename migration, spell check setting and variant layout fix
+- docs: update auth guidance and remove obsolete browser harness
+- test: align suites with cookie session and auth policy
+- refactor management transport and CLI web session auth
+- docs: document workspace architecture and CLI console
+- test: migrate and expand tests for workspace crates and console
+- feat: add browser/CLI console with transport-based auth
+- refactor: extract management API and domain crates
+- build: extract Rust workspace and standalone CLI tooling
+
 ## 2.0.3 - 2026-11-12
 
 - release: 2.0.3

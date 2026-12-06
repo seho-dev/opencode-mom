@@ -21,7 +21,6 @@ import {
   emptyVariant,
   formValuesToFields,
   initMods,
-  type MetadataField,
   MODALITIES,
   type ModelFormValues,
   modelToFormValues,
@@ -258,19 +257,6 @@ function changeRuntime(field: RuntimeField, value?: string) {
   sectionError[field] = false;
 }
 
-function resetRuntime(field: RuntimeField, clear = false) {
-  sectionRequests[field] += 1;
-  sectionLoading[field] = false;
-  sectionLoaded[field] = false;
-  sectionError[field] = false;
-  intent[field] = clear ? 'clear' : 'preserve';
-  runtimeBaseline[field] = '';
-  if (field === 'variants') {
-    existingVariantRows = [];
-    form.setFieldValue('variants', []);
-  } else form.setFieldValue(field, '');
-}
-
 async function loadSection(field: RuntimeField) {
   if (!editor || !sourceRef || busy || sectionLoading[field]) return;
   if (mode === 'copy' && sectionLoaded[field] && intent[field] === 'preserve' && field !== 'variants') {
@@ -315,31 +301,6 @@ function loadCopyRuntime() {
   }
 }
 
-function resetMetadata(field: MetadataField, clear = false) {
-  intent[field] = clear ? 'clear' : 'preserve';
-  const values = clear
-    ? { ...defaults(), tools: false, modalityInput: initMods(), modalityOutput: initMods() }
-    : baseline;
-  if (field === 'family') form.setFieldValue('family', values.family);
-  if (field === 'disabled') form.setFieldValue('disabled', values.disabled);
-  if (field === 'capabilities') {
-    form.setFieldValue('tools', values.tools);
-    form.setFieldValue('modalityInput', { ...values.modalityInput });
-    form.setFieldValue('modalityOutput', { ...values.modalityOutput });
-  }
-  if (field === 'cost') {
-    form.setFieldValue('costInput', values.costInput);
-    form.setFieldValue('costOutput', values.costOutput);
-    form.setFieldValue('costCacheRead', values.costCacheRead);
-    form.setFieldValue('costCacheWrite', values.costCacheWrite);
-  }
-  if (field === 'limit') {
-    form.setFieldValue('limitContext', values.limitContext);
-    form.setFieldValue('limitOutput', values.limitOutput);
-    form.setFieldValue('limitInput', values.limitInput);
-  }
-}
-
 function discard() {
   for (const field of ['settings', 'headers', 'variants'] as const) sectionRequests[field] += 1;
   form.reset(defaults());
@@ -381,19 +342,11 @@ onDestroy(() => {
       </div>
     {/if}
 
-    <ModelIdentitySection
-      {form}
-      {mode}
-      {defaultProviderId}
-      {providers}
-      {busy}
-      {intent}
-      onResetMetadata={resetMetadata}
-    />
+    <ModelIdentitySection {form} {mode} {defaultProviderId} {providers} {busy} {intent} />
 
-    <ModelCapabilitiesSection {form} {mode} {busy} {intent} onResetMetadata={resetMetadata} />
+    <ModelCapabilitiesSection {form} {mode} {busy} {intent} />
 
-    <ModelCostLimitsSection {form} {mode} {busy} {intent} onResetMetadata={resetMetadata} />
+    <ModelCostLimitsSection {form} {mode} {busy} {intent} />
 
     <ModelRuntimeSection
       {form}
@@ -407,7 +360,6 @@ onDestroy(() => {
       {sectionError}
       onChangeRuntime={changeRuntime}
       onLoadSection={loadSection}
-      onResetRuntime={resetRuntime}
       onAddVariant={addVariant}
       onRemoveVariant={removeVariant}
       {variants}

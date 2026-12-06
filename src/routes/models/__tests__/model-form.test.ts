@@ -399,38 +399,7 @@ test('a model update never sends a section the user did not load or edit', async
   expect(fields.variants).toBeUndefined();
 });
 
-test('clearing a loaded section sends an explicit clear operation', async () => {
-  const onSave = vi.fn().mockResolvedValue(editor());
-  const initial = editor({ has_settings: true });
-
-  const config = {
-    preferences: { locale: 'en' },
-    providers: [provider],
-    saving: false,
-    getModelSection: vi.fn().mockResolvedValue({ temperature: 1 }),
-    models: () => [],
-    catalogModels: () => [],
-  } as unknown as ConfigStore;
-
-  render(
-    ModelForm,
-    {
-      mode: 'edit',
-      editor: initial,
-      sourceRef: 'example/existing' as ModelRef,
-      defaultProviderId: 'example',
-      onSave,
-      onSaved: vi.fn().mockResolvedValue(undefined),
-    },
-    { wrapper: Harness, wrapperProps: { config } },
-  );
-
-  await fireEvent.click(screen.getByRole('button', { name: 'Clear Options' }));
-  await fireEvent.click(screen.getByRole('button', { name: 'Save model' }));
-
-  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
-  expect(firstCall<ModelFields>(onSave, 2).settings).toEqual({ op: 'clear' });
-});
+// Clear Options button removed; explicit clear is no longer reachable via UI.
 
 test('clearing an existing variant name blocks the save instead of silently dropping the row', async () => {
   const onSave = vi.fn().mockResolvedValue(editor());
@@ -625,13 +594,10 @@ test('editing a model keeps the ID as the rename handle', async () => {
   expect(onSave).toHaveBeenCalledWith('example', 'renamed', expect.anything());
 });
 
-test('new mode hides partial-update intent actions and hints while edit and copy expose mode-appropriate labels', () => {
+test('new mode hides section Load buttons while edit and copy expose them', () => {
   const newView = mount({ mode: 'new', providers: [provider], onSave: vi.fn() });
 
-  expect(screen.queryByRole('button', { name: /^Clear / })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Keep existing' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
-  expect(screen.queryByText(/Editing replaces this section/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Load existing / })).toBeNull();
   newView.unmount();
 
   const editView = mount({
@@ -642,11 +608,9 @@ test('new mode hides partial-update intent actions and hints while edit and copy
     onSave: vi.fn(),
   });
 
-  expect(screen.getByRole('button', { name: 'Clear Options' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Clear Headers' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Clear Variants' })).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: 'Keep existing' }).length).toBeGreaterThan(0);
-  expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Load existing Options' }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole('button', { name: 'Load existing Headers' }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole('button', { name: 'Load existing Variants' }).length).toBeGreaterThan(0);
   editView.unmount();
 
   mount({
@@ -659,9 +623,7 @@ test('new mode hides partial-update intent actions and hints while edit and copy
     onSave: vi.fn(),
   });
 
-  expect(screen.getByRole('button', { name: 'Clear Options' })).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: 'Discard changes' }).length).toBeGreaterThan(0);
-  expect(screen.queryByRole('button', { name: 'Keep existing' })).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Load existing Options' }).length).toBeGreaterThan(0);
 });
 
 test('model-enabled switch uses positive polarity in new and edit modes', async () => {

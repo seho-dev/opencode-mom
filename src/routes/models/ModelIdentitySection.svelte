@@ -1,10 +1,9 @@
 <script lang="ts">
-import FieldIntentActions from '$src/components/FieldIntentActions.svelte';
 import Select from '$src/components/Select.svelte';
 import { Switch } from '$src/components/switch/index.js';
 import { getI18n } from '$src/i18n/context.js';
 import type { ProviderSummary } from '$src/types/providers.js';
-import type { MetadataField, ModelForm, ModelIntents } from './modelForm.js';
+import type { ModelForm, ModelIntents } from './modelForm.js';
 
 const i18n = getI18n();
 
@@ -15,7 +14,6 @@ let {
   providers,
   busy,
   intent,
-  onResetMetadata,
 }: {
   form: ModelForm;
   mode: 'new' | 'edit' | 'copy';
@@ -23,7 +21,6 @@ let {
   providers: ProviderSummary[];
   busy: boolean;
   intent: ModelIntents;
-  onResetMetadata: (field: MetadataField, clear?: boolean) => void;
 } = $props();
 
 const errorText = (errors: readonly unknown[]) =>
@@ -118,14 +115,6 @@ const errorText = (errors: readonly unknown[]) =>
           >
         {/snippet}
       </form.Field>
-      <FieldIntentActions
-        {mode}
-        label={i18n.t('modelForm.family')}
-        intent={intent.family}
-        {busy}
-        onClear={() => onResetMetadata('family', true)}
-        onReset={() => onResetMetadata('family')}
-      />
     </div>
     <div class="field">
       <span class="group-title">{i18n.t('common.status')}</span>
@@ -142,14 +131,6 @@ const errorText = (errors: readonly unknown[]) =>
         >
         <label for="model-enabled">{i18n.t('common.enabled')}</label>
       </div>
-      <FieldIntentActions
-        {mode}
-        label={i18n.t('common.enabled')}
-        intent={intent.disabled}
-        {busy}
-        onClear={() => onResetMetadata('disabled', true)}
-        onReset={() => onResetMetadata('disabled')}
-      />
     </div>
   </div>
 </fieldset>

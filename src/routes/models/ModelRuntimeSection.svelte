@@ -1,7 +1,7 @@
 <script lang="ts">
 import { Plus, Trash2 } from '@lucide/svelte';
 import { Button } from '$src/components/button/index.js';
-import FieldIntentActions from '$src/components/FieldIntentActions.svelte';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import { getI18n } from '$src/i18n/context.js';
 import type { ModelEditor } from '$src/types/models.js';
 import type { ModelForm, ModelFormValues, ModelIntents, RuntimeField } from './modelForm.js';
@@ -20,7 +20,6 @@ let {
   sectionError,
   onChangeRuntime,
   onLoadSection,
-  onResetRuntime,
   onAddVariant,
   onRemoveVariant,
   variants,
@@ -36,7 +35,6 @@ let {
   sectionError: Record<RuntimeField, boolean>;
   onChangeRuntime: (field: RuntimeField, value?: string) => void;
   onLoadSection: (field: RuntimeField) => void;
-  onResetRuntime: (field: RuntimeField, clear?: boolean) => void;
   onAddVariant: () => void;
   onRemoveVariant: (index: number) => void;
   variants: { readonly current: ModelFormValues['variants'] };
@@ -52,7 +50,10 @@ const errorText = (errors: readonly unknown[]) =>
   <legend>{i18n.t('modelForm.runtime')}</legend>
   <div class="form-grid">
     <div class="field">
-      <label class="group-title" for="model-settings">{i18n.t('modelForm.options')}</label>
+      <div class="label-with-help">
+        <label class="group-title" for="model-settings">{i18n.t('modelForm.options')}</label>
+        <FieldHelp label={i18n.t('modelForm.options')} tip={i18n.t('modelForm.optionsHint')} />
+      </div>
       <form.Field name="settings"
         >{#snippet children(field)}
           <textarea
@@ -70,29 +71,28 @@ const errorText = (errors: readonly unknown[]) =>
           {/if}
         {/snippet}</form.Field
       >
-      <small id="model-settings-hint" class="field-hint">{i18n.t('modelForm.optionsHint')}</small>
-      {#if mode !== 'new'}
-        <small class="field-hint">{i18n.t('editor.replaceObjectHint')}</small>
+      <small id="model-settings-hint" class="field-hint sr-only">{i18n.t('modelForm.optionsHint')}</small>
+      {#if editor && mode !== 'new'}
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || sectionLoading.settings || (sectionLoaded.settings && mode !== 'copy') || intent.settings !== 'preserve'}
+            aria-busy={sectionLoading.settings}
+            onclick={() => onLoadSection('settings')}
+            >{i18n.t(sectionLoading.settings ? 'common.loading' : 'editor.loadField', { field: i18n.t('modelForm.options') })}</Button
+          >
+        </div>
+        {#if sectionError.settings}
+          <p class="field-error" role="alert">{i18n.t('editor.sectionFailed')}</p>
+        {/if}
       {/if}
-      <FieldIntentActions
-        {mode}
-        label={i18n.t('modelForm.options')}
-        intent={intent.settings}
-        {busy}
-        showStatus
-        present={present('settings')}
-        canLoad={!!editor}
-        sectionLoading={sectionLoading.settings}
-        sectionError={sectionError.settings}
-        loadDisabled={sectionLoading.settings || (sectionLoaded.settings && mode !== 'copy') || intent.settings !== 'preserve'}
-        resetDisabled={intent.settings === 'preserve' && !sectionLoaded.settings}
-        onLoad={() => onLoadSection('settings')}
-        onClear={() => onResetRuntime('settings', true)}
-        onReset={() => onResetRuntime('settings')}
-      />
     </div>
     <div class="field">
-      <label class="group-title" for="model-headers">{i18n.t('modelForm.headers')}</label>
+      <div class="label-with-help">
+        <label class="group-title" for="model-headers">{i18n.t('modelForm.headers')}</label>
+        <FieldHelp label={i18n.t('modelForm.headers')} tip={i18n.t('modelForm.headersHint')} />
+      </div>
       <form.Field name="headers"
         >{#snippet children(field)}
           <textarea
@@ -110,29 +110,28 @@ const errorText = (errors: readonly unknown[]) =>
           {/if}
         {/snippet}</form.Field
       >
-      <small id="model-headers-hint" class="field-hint">{i18n.t('modelForm.headersHint')}</small>
-      {#if mode !== 'new'}
-        <small class="field-hint">{i18n.t('editor.replaceObjectHint')}</small>
+      <small id="model-headers-hint" class="field-hint sr-only">{i18n.t('modelForm.headersHint')}</small>
+      {#if editor && mode !== 'new'}
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || sectionLoading.headers || (sectionLoaded.headers && mode !== 'copy') || intent.headers !== 'preserve'}
+            aria-busy={sectionLoading.headers}
+            onclick={() => onLoadSection('headers')}
+            >{i18n.t(sectionLoading.headers ? 'common.loading' : 'editor.loadField', { field: i18n.t('modelForm.headers') })}</Button
+          >
+        </div>
+        {#if sectionError.headers}
+          <p class="field-error" role="alert">{i18n.t('editor.sectionFailed')}</p>
+        {/if}
       {/if}
-      <FieldIntentActions
-        {mode}
-        label={i18n.t('modelForm.headers')}
-        intent={intent.headers}
-        {busy}
-        showStatus
-        present={present('headers')}
-        canLoad={!!editor}
-        sectionLoading={sectionLoading.headers}
-        sectionError={sectionError.headers}
-        loadDisabled={sectionLoading.headers || (sectionLoaded.headers && mode !== 'copy') || intent.headers !== 'preserve'}
-        resetDisabled={intent.headers === 'preserve' && !sectionLoaded.headers}
-        onLoad={() => onLoadSection('headers')}
-        onClear={() => onResetRuntime('headers', true)}
-        onReset={() => onResetRuntime('headers')}
-      />
     </div>
     <div class="field full">
-      <p class="group-title">{i18n.t('modelForm.variants')}</p>
+      <p class="group-title label-with-help">
+        {i18n.t('modelForm.variants')}
+        <FieldHelp label={i18n.t('modelForm.variants')} tip={i18n.t('modelForm.variantsHint')} />
+      </p>
       {#each variants.current as variant, index}
         <div class="variant-row">
           <div class="variant-cell">
@@ -199,26 +198,22 @@ const errorText = (errors: readonly unknown[]) =>
           ><Plus size={14} /> {i18n.t('modelForm.addVariant')}</Button
         >
       </div>
-      <small id="model-variants-hint" class="field-hint">{i18n.t('modelForm.variantsHint')}</small>
-      {#if mode !== 'new'}
-        <small class="field-hint">{i18n.t('editor.replaceVariantsHint')}</small>
+      <small id="model-variants-hint" class="field-hint sr-only">{i18n.t('modelForm.variantsHint')}</small>
+      {#if editor && mode !== 'new'}
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || sectionLoading.variants || (sectionLoaded.variants && mode !== 'copy') || intent.variants !== 'preserve'}
+            aria-busy={sectionLoading.variants}
+            onclick={() => onLoadSection('variants')}
+            >{i18n.t(sectionLoading.variants ? 'common.loading' : 'editor.loadField', { field: i18n.t('modelForm.variants') })}</Button
+          >
+        </div>
+        {#if sectionError.variants}
+          <p class="field-error" role="alert">{i18n.t('editor.sectionFailed')}</p>
+        {/if}
       {/if}
-      <FieldIntentActions
-        {mode}
-        label={i18n.t('modelForm.variants')}
-        intent={intent.variants}
-        {busy}
-        showStatus
-        present={present('variants')}
-        canLoad={!!editor}
-        sectionLoading={sectionLoading.variants}
-        sectionError={sectionError.variants}
-        loadDisabled={sectionLoading.variants || (sectionLoaded.variants && mode !== 'copy') || intent.variants !== 'preserve'}
-        resetDisabled={intent.variants === 'preserve' && !sectionLoaded.variants}
-        onLoad={() => onLoadSection('variants')}
-        onClear={() => onResetRuntime('variants', true)}
-        onReset={() => onResetRuntime('variants')}
-      />
     </div>
   </div>
 </fieldset>

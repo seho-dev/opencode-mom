@@ -1,8 +1,8 @@
 <script lang="ts">
 import { Combobox } from '$src/components/combobox/index.js';
-import FieldIntentActions from '$src/components/FieldIntentActions.svelte';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import { getI18n } from '$src/i18n/context.js';
-import type { MetadataField, ModelForm, ModelIntents } from './modelForm.js';
+import type { ModelForm, ModelIntents } from './modelForm.js';
 
 const i18n = getI18n();
 
@@ -16,13 +16,11 @@ let {
   mode,
   busy,
   intent,
-  onResetMetadata,
 }: {
   form: ModelForm;
   mode: 'new' | 'edit' | 'copy';
   busy: boolean;
   intent: ModelIntents;
-  onResetMetadata: (field: MetadataField, clear?: boolean) => void;
 } = $props();
 
 const errorText = (errors: readonly unknown[]) =>
@@ -35,7 +33,10 @@ const errorText = (errors: readonly unknown[]) =>
   <legend>{i18n.t('modelForm.limitsCost')}</legend>
   <div class="form-grid">
     <div class="field full">
-      <p class="group-title">{i18n.t('modelForm.cost')}</p>
+      <p class="group-title label-with-help">
+        {i18n.t('modelForm.cost')}
+        <FieldHelp label={i18n.t('modelForm.cost')} tip={i18n.t('modelForm.costHint')} />
+      </p>
       <div class="num-grid">
         <div class="sub-field">
           <label for="cost-input">{i18n.t('modelForm.input')}</label>
@@ -126,18 +127,12 @@ const errorText = (errors: readonly unknown[]) =>
           >
         </div>
       </div>
-      <small class="field-hint">{i18n.t('modelForm.costHint')}</small>
-      <FieldIntentActions
-        {mode}
-        label={i18n.t('modelForm.cost')}
-        intent={intent.cost}
-        {busy}
-        onClear={() => onResetMetadata('cost', true)}
-        onReset={() => onResetMetadata('cost')}
-      />
     </div>
     <div class="field full">
-      <p class="group-title">{i18n.t('modelForm.limits')}</p>
+      <p class="group-title label-with-help">
+        {i18n.t('modelForm.limits')}
+        <FieldHelp label={i18n.t('modelForm.limits')} tip={i18n.t('modelForm.limitsHint')} />
+      </p>
       <div class="num-grid">
         <div class="sub-field">
           <label for="limit-context">{i18n.t('modelForm.context')}</label>
@@ -205,15 +200,6 @@ const errorText = (errors: readonly unknown[]) =>
           >
         </div>
       </div>
-      <small class="field-hint">{i18n.t('modelForm.limitsHint')}</small>
-      <FieldIntentActions
-        {mode}
-        label={i18n.t('modelForm.limits')}
-        intent={intent.limit}
-        {busy}
-        onClear={() => onResetMetadata('limit', true)}
-        onReset={() => onResetMetadata('limit')}
-      />
     </div>
   </div>
 </fieldset>

@@ -184,33 +184,7 @@ describe('/models/new copy integration', () => {
     expect(goto).toHaveBeenCalledWith('/models');
   });
 
-  test('clearing an unresolved runtime section lets the copy save without it', async () => {
-    mockPageUrl = new URL(`http://localhost/models/new?copyFrom=${encodeURIComponent(copyFrom)}`);
-    const getModelSection = vi
-      .fn()
-      .mockImplementation((_ref: ModelRef, _rev: string, field: string) =>
-        Promise.resolve(field === 'variants' ? null : {}),
-      );
-    const createModel = vi.fn().mockResolvedValue(cloneEditor());
-    const mockConfig = createMockConfig({ getModelSection, createModel });
-
-    render(NewModelPage, {}, { wrapper: Harness, wrapperProps: { config: mockConfig } });
-    await waitFor(() =>
-      expect((screen.getByRole('textbox', { name: 'Model ID' }) as HTMLInputElement).value).toBe('gpt-4o-copy-2'),
-    );
-
-    for (const field of ['Options', 'Headers', 'Variants']) {
-      await fireEvent.click(screen.getByRole('button', { name: `Clear ${field}` }));
-    }
-    await fireEvent.click(screen.getByRole('button', { name: 'Save model' }));
-
-    await waitFor(() => expect(createModel).toHaveBeenCalledOnce());
-    const fields = firstCall<{ fields: ModelFields }>(createModel).fields;
-    expect(fields.settings).toEqual({ op: 'clear' });
-    expect(fields.headers).toEqual({ op: 'clear' });
-    expect(fields.variants).toEqual({ op: 'clear' });
-    expect(getModelSection).not.toHaveBeenCalled();
-  });
+  // Clear buttons removed; explicit clear is no longer reachable via UI.
 
   test('reopening an already loaded copy section restores it instead of re-reading the source', async () => {
     mockPageUrl = new URL(`http://localhost/models/new?copyFrom=${encodeURIComponent(copyFrom)}`);
@@ -268,17 +242,22 @@ describe('/models/new copy integration', () => {
   test('model copy retains user edits on failed save without mutating source', async () => {
     mockPageUrl = new URL(`http://localhost/models/new?copyFrom=${encodeURIComponent(copyFrom)}`);
     const getModelEditor = vi.fn().mockImplementation(() => Promise.resolve(cloneEditor()));
+    const getModelSection = vi
+      .fn()
+      .mockImplementation((_ref: ModelRef, _rev: string, field: string) =>
+        Promise.resolve(field === 'variants' ? [] : {}),
+      );
     const createModel = vi.fn().mockRejectedValue(new Error('disk write failed'));
-    const mockConfig = createMockConfig({ getModelEditor, createModel });
+    const mockConfig = createMockConfig({ getModelEditor, getModelSection, createModel });
 
     render(NewModelPage, {}, { wrapper: Harness, wrapperProps: { config: mockConfig } });
 
     await waitFor(() =>
       expect((screen.getByRole('textbox', { name: 'Model ID' }) as HTMLInputElement).value).toBe('gpt-4o-copy-2'),
     );
-    await fireEvent.click(screen.getByRole('button', { name: 'Clear Options' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Clear Headers' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Clear Variants' }));
+    // Load runtime sections so the copy is no longer pending and can be saved.
+    await fireEvent.click(screen.getByRole('button', { name: 'Load source runtime values to copy' }));
+    await waitFor(() => expect(getModelSection).toHaveBeenCalledTimes(3));
     const familyInput = screen.getByRole('textbox', { name: 'Family' }) as HTMLInputElement;
     await fireEvent.input(familyInput, { target: { value: 'edited-family-draft' } });
     expect(familyInput.value).toBe('edited-family-draft');

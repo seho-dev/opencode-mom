@@ -1,9 +1,9 @@
 <script lang="ts">
 import { Checkbox } from '$src/components/checkbox/index.js';
-import FieldIntentActions from '$src/components/FieldIntentActions.svelte';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import { Switch } from '$src/components/switch/index.js';
 import { getI18n } from '$src/i18n/context.js';
-import type { MetadataField, ModelForm, ModelIntents } from './modelForm.js';
+import type { ModelForm, ModelIntents } from './modelForm.js';
 import { MODALITIES } from './modelForm.js';
 
 const i18n = getI18n();
@@ -13,18 +13,21 @@ let {
   mode,
   busy,
   intent,
-  onResetMetadata,
 }: {
   form: ModelForm;
   mode: 'new' | 'edit' | 'copy';
   busy: boolean;
   intent: ModelIntents;
-  onResetMetadata: (field: MetadataField, clear?: boolean) => void;
 } = $props();
 </script>
 
 <fieldset class="group-fieldset">
-  <legend>{i18n.t('modelForm.capabilities')}</legend>
+  <legend>
+    <span class="label-with-help">
+      {i18n.t('modelForm.capabilities')}
+      <FieldHelp label={i18n.t('modelForm.capabilities')} tip={i18n.t('modelForm.capabilitiesHint')} />
+    </span>
+  </legend>
   <div class="form-grid">
     <div class="field full">
       <div class="check-row">
@@ -40,9 +43,6 @@ let {
         >
         <label for="model-tools">{i18n.t('modelForm.toolCall')}</label>
       </div>
-      {#if mode !== 'new'}
-        <small class="field-hint">{i18n.t('editor.replaceMetadataHint')}</small>
-      {/if}
     </div>
     <div class="field full">
       <div class="grid grid-cols-2 gap-x-8">
@@ -87,14 +87,6 @@ let {
           </div>
         </div>
       </div>
-      <FieldIntentActions
-        {mode}
-        label={i18n.t('modelForm.capabilities')}
-        intent={intent.capabilities}
-        {busy}
-        onClear={() => onResetMetadata('capabilities', true)}
-        onReset={() => onResetMetadata('capabilities')}
-      />
     </div>
   </div>
 </fieldset>

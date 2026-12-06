@@ -4,6 +4,7 @@ import { onDestroy } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
 import * as Dialog from '$src/components/dialog/index.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import FormActions from '$src/components/FormActions.svelte';
 import { Input } from '$src/components/input/index.js';
 import Select from '$src/components/Select.svelte';
@@ -300,13 +301,13 @@ async function save() {
       <!-- ID & Name -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label for="proxy-srv-id" class="font-medium text-[var(--text-primary)] block mb-1">
-            {i18n.t('mcp.proxy.form.id')}
-          </label>
+          <div class="label-with-help mb-1">
+            <label for="proxy-srv-id" class="font-medium text-[var(--text-primary)]"
+              >{i18n.t('mcp.proxy.form.id')}</label
+            >
+            <FieldHelp label={i18n.t('mcp.proxy.form.id')} tip={i18n.t('mcp.proxy.form.idHint')} />
+          </div>
           <Input id="proxy-srv-id" disabled={!!server || pending} bind:value={id} placeholder="fs-server" />
-          <span class="field-hint mt-1">
-            {i18n.t('mcp.proxy.form.idHint')}
-          </span>
         </div>
 
         <div>
@@ -343,9 +344,12 @@ async function save() {
 
       <!-- Command & Arguments -->
       <div>
-        <label for="proxy-srv-cmd" class="font-medium text-[var(--text-primary)] block mb-1">
-          {i18n.t('mcp.proxy.form.command')}
-        </label>
+        <div class="label-with-help mb-1">
+          <label for="proxy-srv-cmd" class="font-medium text-[var(--text-primary)]"
+            >{i18n.t('mcp.proxy.form.command')}</label
+          >
+          <FieldHelp label={i18n.t('mcp.proxy.form.command')} tip={i18n.t('mcp.proxy.form.commandHint')} />
+        </div>
         <Textarea
           id="proxy-srv-cmd"
           class="font-mono text-xs min-h-20"
@@ -353,27 +357,27 @@ async function save() {
           bind:value={commandText}
           placeholder="npx&#10;-y&#10;@modelcontextprotocol/server-filesystem"
         />
-        <span class="field-hint mt-1">
-          {i18n.t('mcp.proxy.form.commandHint')}
-        </span>
       </div>
 
       <!-- Working Directory -->
       <div>
-        <label for="proxy-srv-cwd" class="font-medium text-[var(--text-primary)] block mb-1">
-          {i18n.t('mcp.proxy.form.cwd')}
-        </label>
+        <div class="label-with-help mb-1">
+          <label for="proxy-srv-cwd" class="font-medium text-[var(--text-primary)]"
+            >{i18n.t('mcp.proxy.form.cwd')}</label
+          >
+          <FieldHelp label={i18n.t('mcp.proxy.form.cwd')} tip={i18n.t('mcp.proxy.form.cwdHint')} />
+        </div>
         <Input id="proxy-srv-cwd" disabled={pending} bind:value={cwd} placeholder="/Users/example/project" />
-        <span class="field-hint mt-1">
-          {i18n.t('mcp.proxy.form.cwdHint')}
-        </span>
       </div>
 
       <!-- Environment Variables -->
       <div>
-        <label for="proxy-srv-env" class="font-medium text-[var(--text-primary)] block mb-1">
-          {i18n.t('mcp.proxy.form.env')}
-        </label>
+        <div class="label-with-help mb-1">
+          <label for="proxy-srv-env" class="font-medium text-[var(--text-primary)]"
+            >{i18n.t('mcp.proxy.form.env')}</label
+          >
+          <FieldHelp label={i18n.t('mcp.proxy.form.env')} tip={i18n.t('mcp.proxy.form.envHint')} />
+        </div>
         <Textarea
           id="proxy-srv-env"
           class="font-mono text-xs min-h-16"
@@ -381,9 +385,6 @@ async function save() {
           bind:value={envText}
           placeholder="KEY=VALUE&#10;ANOTHER_KEY=VALUE"
         />
-        <span class="field-hint mt-1">
-          {i18n.t('mcp.proxy.form.envHint')}
-        </span>
       </div>
 
       <!-- Timeouts -->

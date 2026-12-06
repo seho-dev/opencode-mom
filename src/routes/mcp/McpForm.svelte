@@ -3,6 +3,7 @@ import { onDestroy, untrack } from 'svelte';
 import { goto } from '$app/navigation';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import FormActions from '$src/components/FormActions.svelte';
 import ResourceScopeNotice from '$src/components/ResourceScopeNotice.svelte';
 import Select from '$src/components/Select.svelte';
@@ -164,19 +165,17 @@ async function save() {
       </p>
     {/if}
     <div class="field">
-      <label for="mcp-name">{i18n.t('common.name')}</label>
-      <input
-        id="mcp-name"
-        bind:value={name}
-        disabled={!!initial || pending || blocked}
-        required
-        autocomplete="off"
-        aria-describedby="mcp-name-hint"
-      >
-      <small id="mcp-name-hint" class="field-hint">{i18n.t('mcp.nameHint')}</small>
+      <div class="label-with-help">
+        <label for="mcp-name">{i18n.t('common.name')}</label>
+        <FieldHelp label={i18n.t('common.name')} tip={i18n.t('mcp.nameHint')} />
+      </div>
+      <input id="mcp-name" bind:value={name} disabled={!!initial || pending || blocked} required autocomplete="off">
     </div>
     <div class="field">
-      <label for="mcp-type">{i18n.t('common.type')}</label>
+      <div class="label-with-help">
+        <label for="mcp-type">{i18n.t('common.type')}</label>
+        <FieldHelp label={i18n.t('common.type')} tip={i18n.t('mcp.typeHint')} />
+      </div>
       <Select
         id="mcp-type"
         value={kind}
@@ -184,7 +183,6 @@ async function save() {
         onchange={selectType}
         options={[{ value: 'local', label: i18n.t('mcp.local') }, { value: 'remote', label: i18n.t('mcp.remote') }]}
       />
-      <small class="field-hint">{i18n.t('mcp.typeHint')}</small>
     </div>
     {#if initial}
       <div class="type-note !border-l-[var(--status-warning)] break-words [overflow-wrap:anywhere]">
@@ -193,7 +191,10 @@ async function save() {
       </div>
     {/if}
     <div class="field full min-w-0">
-      <label for="mcp-config">{i18n.t('mcp.jsonLabel')}</label>
+      <div class="label-with-help">
+        <label for="mcp-config">{i18n.t('mcp.jsonLabel')}</label>
+        <FieldHelp label={i18n.t('mcp.jsonLabel')} tip={i18n.t('mcp.jsonFullHint')} />
+      </div>
       <textarea
         id="mcp-config"
         class="!min-h-72 resize-y font-[var(--font-primary)] text-xs leading-6"
@@ -202,9 +203,8 @@ async function save() {
         spellcheck="false"
         autocomplete="off"
         aria-invalid={!!syntaxError}
-        aria-describedby={syntaxError ? 'mcp-config-hint mcp-config-error' : 'mcp-config-hint'}
+        aria-describedby={syntaxError ? 'mcp-config-error' : undefined}
       ></textarea>
-      <small id="mcp-config-hint" class="field-hint">{i18n.t('mcp.jsonFullHint')}</small>
     </div>
     <p class="type-note m-0">{i18n.t('configuration.manualReload')}</p>
   </div>

@@ -3,6 +3,7 @@ import { KeyRound, RefreshCw, ShieldAlert } from '@lucide/svelte';
 import { onDestroy, onMount, untrack } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import { Input } from '$src/components/input/index.js';
 import { Switch } from '$src/components/switch/index.js';
 import { getConfig } from '$src/config/context.js';
@@ -167,10 +168,10 @@ export function refresh() {
       <!-- Port Input -->
       <div id="settings-http-port" tabindex="-1" class="px-4 py-3 sm:px-5 sm:py-4">
         <p class="field-hint mb-4">{i18n.t('settings.http.description')}</p>
-        <label for="mom-http-port" class="font-[var(--font-heading)] text-[13px] leading-5 font-semibold block">
-          {i18n.t('settings.http.port')}
-        </label>
-        <p class="field-hint mt-1 mb-2">{i18n.t('settings.http.portHint')}</p>
+        <div class="label-with-help font-[var(--font-heading)] text-[13px] leading-5 font-semibold block">
+          <label for="mom-http-port">{i18n.t('settings.http.port')}</label>
+          <FieldHelp label={i18n.t('settings.http.port')} tip={i18n.t('settings.http.portHint')} />
+        </div>
         <Input
           id="mom-http-port"
           name="mom-http-port"
@@ -187,10 +188,10 @@ export function refresh() {
       <div id="settings-http-lan" tabindex="-1" class="px-4 py-3 sm:px-5 sm:py-4 space-y-3">
         <div class="flex items-center justify-between gap-6">
           <div class="min-w-0">
-            <label for="mom-http-allow-lan" class="font-[var(--font-heading)] text-[13px] leading-5 font-semibold">
-              {i18n.t('settings.http.allowLan')}
-            </label>
-            <p class="field-hint mt-1">{i18n.t('settings.http.allowLanHint')}</p>
+            <div class="label-with-help font-[var(--font-heading)] text-[13px] leading-5 font-semibold">
+              <label for="mom-http-allow-lan">{i18n.t('settings.http.allowLan')}</label>
+              <FieldHelp label={i18n.t('settings.http.allowLan')} tip={i18n.t('settings.http.allowLanHint')} />
+            </div>
           </div>
           <Switch
             id="mom-http-allow-lan"
@@ -290,10 +291,10 @@ export function refresh() {
       <!-- Idle Timeout & Max Units -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 px-4 py-3 sm:px-5 sm:py-4">
         <div id="settings-proxy-timeout" tabindex="-1" class="flex flex-col">
-          <label for="proxy-idle-timeout" class="font-[var(--font-heading)] text-[13px] leading-5 font-semibold block">
-            {i18n.t('settings.proxy.idleTimeout')}
-          </label>
-          <p class="field-hint mt-1 mb-2">{i18n.t('settings.proxy.idleTimeoutHint')}</p>
+          <div class="label-with-help font-[var(--font-heading)] text-[13px] leading-5 font-semibold block">
+            <label for="proxy-idle-timeout">{i18n.t('settings.proxy.idleTimeout')}</label>
+            <FieldHelp label={i18n.t('settings.proxy.idleTimeout')} tip={i18n.t('settings.proxy.idleTimeoutHint')} />
+          </div>
           <Input
             id="proxy-idle-timeout"
             name="proxy-idle-timeout"
@@ -307,10 +308,10 @@ export function refresh() {
         </div>
 
         <div id="settings-proxy-capacity" tabindex="-1" class="flex flex-col">
-          <label for="proxy-max-units" class="font-[var(--font-heading)] text-[13px] leading-5 font-semibold block">
-            {i18n.t('settings.proxy.maxUnits')}
-          </label>
-          <p class="field-hint mt-1 mb-2">{i18n.t('settings.proxy.maxUnitsHint')}</p>
+          <div class="label-with-help font-[var(--font-heading)] text-[13px] leading-5 font-semibold block">
+            <label for="proxy-max-units">{i18n.t('settings.proxy.maxUnits')}</label>
+            <FieldHelp label={i18n.t('settings.proxy.maxUnits')} tip={i18n.t('settings.proxy.maxUnitsHint')} />
+          </div>
           <Input
             id="proxy-max-units"
             name="proxy-max-units"

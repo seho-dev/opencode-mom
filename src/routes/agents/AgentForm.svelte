@@ -1,6 +1,7 @@
 <script lang="ts">
 import { goto } from '$app/navigation';
 import { Button } from '$src/components/button/index.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import FormActions from '$src/components/FormActions.svelte';
 import GlobalDestination from '$src/components/GlobalDestination.svelte';
 import PromptGenerator from '$src/components/PromptGenerator.svelte';
@@ -342,7 +343,10 @@ function changeModel(model: string) {
             </form.Field>
           </div>
           <div class="field full">
-            <label for="variant">{i18n.t('agents.variant')}</label>
+            <div class="label-with-help">
+              <label for="variant">{i18n.t('agents.variant')}</label>
+              <FieldHelp label={i18n.t('agents.variant')} tip={variantHint} />
+            </div>
             <form.Field name="variant">
               {#snippet children(field)}
                 <Select
@@ -359,7 +363,7 @@ function changeModel(model: string) {
                   ]}
                 />
               {/snippet}
-            </form.Field><small class="field-hint">{variantHint}</small>
+            </form.Field>
           </div>
         </div>
       </fieldset>
@@ -426,8 +430,8 @@ function changeModel(model: string) {
                 {/snippet}
               </form.Field>
               <label for="agent-enabled">{i18n.t('common.enabled')}</label>
+              <FieldHelp label={i18n.t('common.enabled')} tip={i18n.t('agents.enabledHint')} />
             </div>
-            <small class="field-hint">{i18n.t('agents.enabledHint')}</small>
           </div>
           <div class="field">
             <div class="check-row">
@@ -442,15 +446,18 @@ function changeModel(model: string) {
                 {/snippet}
               </form.Field>
               <label for="agent-visible">{i18n.t('agents.visible')}</label>
+              <FieldHelp label={i18n.t('agents.visible')} tip={i18n.t('agents.visibleHint')} />
             </div>
-            <small class="field-hint">{i18n.t('agents.visibleHint')}</small>
           </div>
         </div>
       </fieldset>
       <fieldset class="form-section">
         <legend>{i18n.t('agents.legendPrompt')}</legend>
         <div class="field">
-          <label for="prompt">{i18n.t('agents.prompt')}</label>
+          <div class="label-with-help">
+            <label for="prompt">{i18n.t('agents.prompt')}</label>
+            <FieldHelp label={i18n.t('agents.prompt')} tip={promptHint} />
+          </div>
           <form.Field name="prompt">
             {#snippet children(field)}
               <textarea
@@ -460,7 +467,7 @@ function changeModel(model: string) {
                 onblur={field.handleBlur}
               ></textarea>
             {/snippet}
-          </form.Field><small class="field-hint">{promptHint}</small>
+          </form.Field>
           {#key edit ? draftSource : source}
             <PromptGenerator
               kind="agent"

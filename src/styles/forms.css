@@ -1,4 +1,56 @@
 /* Forms: panels, grids, fields, key-value rows and fieldset groups. */
+/* FieldHelp tooltip trigger and content */
+.field-help-trigger {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0 1px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: default;
+  line-height: 0;
+  vertical-align: middle;
+  transition: color 0.1s;
+}
+.field-help-trigger:hover,
+.field-help-trigger:focus-visible {
+  color: var(--text-secondary);
+  outline: none;
+}
+.field-help-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 280px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius);
+  background: var(--surface-overlay, var(--surface-panel));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  z-index: 100;
+}
+.field-help-title {
+  display: block;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.field-help-text {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 17px;
+}
+/* Label row that holds a text label and an adjacent help icon */
+.label-with-help {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .form-panel {
   display: flex;
   flex: 1;
@@ -183,13 +235,11 @@
 }
 .group-fieldset legend {
   margin-bottom: var(--space-2);
+  padding: 0;
   color: var(--text-secondary);
   font-size: 11px;
 }
-.group-fieldset legend span {
-  margin-left: var(--space-2);
-  color: var(--text-muted);
-}
+
 /* Model form: numeric sub-fields, variant rows and inline errors. */
 .num-grid {
   display: grid;

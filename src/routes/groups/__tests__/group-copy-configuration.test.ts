@@ -88,7 +88,7 @@ const mount = (store: ConfigStore, props: Record<string, unknown> = {}) =>
 
 const previewText = () => screen.getByText(/permission|"mode"|"temperature"|"model"/).textContent ?? '';
 
-const sourceTrigger = () => screen.getByRole('button', { name: /source group/i });
+const sourceTrigger = () => screen.getByRole('button', { name: 'Source group' });
 
 async function selectSourceGroup(name: RegExp, excludes?: RegExp) {
   await fireEvent.click(sourceTrigger());

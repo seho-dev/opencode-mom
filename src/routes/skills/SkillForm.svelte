@@ -3,6 +3,7 @@ import { onDestroy, untrack } from 'svelte';
 import { goto } from '$app/navigation';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import FormActions from '$src/components/FormActions.svelte';
 import GlobalDestination from '$src/components/GlobalDestination.svelte';
 import { getConfig } from '$src/config/context.js';
@@ -77,16 +78,14 @@ async function save() {
         </p>
       {/if}
       <div class="field">
-        <label for="skill-id">{i18n.t('configuration.id')}</label>
-        <input
-          id="skill-id"
-          bind:value={id}
-          disabled={!!initial || pending}
-          required
-          autocomplete="off"
-          aria-describedby="skill-id-hint"
-        >
-        <small id="skill-id-hint" class="field-hint">{i18n.t(initial ? 'skills.idImmutable' : 'skills.idHint')}</small>
+        <div class="label-with-help">
+          <label for="skill-id">{i18n.t('configuration.id')}</label>
+          <FieldHelp
+            label={i18n.t('configuration.id')}
+            tip={i18n.t(initial ? 'skills.idImmutable' : 'skills.idHint')}
+          />
+        </div>
+        <input id="skill-id" bind:value={id} disabled={!!initial || pending} required autocomplete="off">
       </div>
       {#if initial}
         <div class="type-note break-words [overflow-wrap:anywhere]">
@@ -95,16 +94,17 @@ async function save() {
         </div>
       {/if}
       <div class="field min-w-0">
-        <label for="skill-document">{i18n.t('skills.documentLabel')}</label>
+        <div class="label-with-help">
+          <label for="skill-document">{i18n.t('skills.documentLabel')}</label>
+          <FieldHelp label={i18n.t('skills.documentLabel')} tip={i18n.t('skills.documentManagementHint')} />
+        </div>
         <textarea
           id="skill-document"
           class="!min-h-80 resize-y font-[var(--font-primary)] text-xs leading-6"
           bind:value={content}
           disabled={pending}
           autocomplete="off"
-          aria-describedby="skill-document-hint"
         ></textarea>
-        <small id="skill-document-hint" class="field-hint">{i18n.t('skills.documentManagementHint')}</small>
       </div>
       <p class="type-note m-0">{i18n.t('configuration.manualReload')}</p>
     </div>

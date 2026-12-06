@@ -4,6 +4,7 @@ import { untrack } from 'svelte';
 import { z } from 'zod';
 import { goto } from '$app/navigation';
 import { Button } from '$src/components/button/index.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import FormActions from '$src/components/FormActions.svelte';
 import Select from '$src/components/Select.svelte';
 import { Switch } from '$src/components/switch/index.js';
@@ -531,7 +532,10 @@ function remove(kind: MappingKind, index: number) {
       </div>
     </fieldset>
     <div class="field full">
-      <label for="group-copy-source" class="field-label-text">{i18n.t('groupForm.copyFromGroup')}</label>
+      <div class="label-with-help">
+        <label for="group-copy-source" class="field-label-text">{i18n.t('groupForm.copyFromGroup')}</label>
+        <FieldHelp label={i18n.t('groupForm.copyFromGroup')} tip={i18n.t('groupForm.copyFromGroupHint')} />
+      </div>
       <Select
         id="group-copy-source"
         ariaLabel={i18n.t('groupForm.copyFromGroup')}
@@ -545,7 +549,6 @@ function remove(kind: MappingKind, index: number) {
           if (copySource) fillDraft();
         }}
       />
-      <small class="field-hint">{i18n.t('groupForm.copyFromGroupHint')}</small>
     </div>
     {#if config.providers.length === 0}
       <div class="state-banner error full" role="alert">

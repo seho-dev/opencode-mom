@@ -5,6 +5,7 @@ import { onMount, untrack } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
 import * as Dialog from '$src/components/dialog/index.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
 import type { AppInfo, OpenCodeInstallation, OpenCodeUpdateCheck } from '$src/types/app.js';
@@ -217,10 +218,14 @@ $effect(() => {
         <div class="flex items-start justify-between gap-3 sm:gap-6">
           <div class="min-w-0">
             <h3 id="opencode-updates-title" class="m-0 text-xs leading-5 font-semibold">
-              {i18n.t('settings.opencodeUpdates')}
+              <span class="label-with-help">
+                {i18n.t('settings.opencodeUpdates')}
+                <FieldHelp
+                  label={i18n.t('settings.opencodeUpdates')}
+                  tip={`${i18n.t('settings.opencodeHint')} ${i18n.t('settings.opencodeCheckHint')}`}
+                />
+              </span>
             </h3>
-            <p class="field-hint mt-1">{i18n.t('settings.opencodeHint')}</p>
-            <p class="field-hint mt-1">{i18n.t('settings.opencodeCheckHint')}</p>
           </div>
           <div class="flex shrink-0 items-center gap-2">
             <Button

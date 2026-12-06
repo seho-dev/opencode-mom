@@ -5,6 +5,7 @@ import { onDestroy } from 'svelte';
 import { goto } from '$app/navigation';
 import { Button } from '$src/components/button/index.js';
 import { Combobox } from '$src/components/combobox/index.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import FieldIntentActions from '$src/components/FieldIntentActions.svelte';
 import FormActions from '$src/components/FormActions.svelte';
 import { getConfig } from '$src/config/context.js';
@@ -256,12 +257,15 @@ onDestroy(() => {
       {/if}
     </div>
     <div class="field">
-      <label for="provider-npm"
-        >{i18n.t('providers.npmLabel')}
-        {#if !source}
-          <span class="field-required" aria-hidden="true">*</span>
-        {/if}</label
-      >
+      <div class="label-with-help">
+        <label for="provider-npm">
+          {i18n.t('providers.npmLabel')}
+          {#if !source}
+            <span class="field-required" aria-hidden="true">*</span>
+          {/if}
+        </label>
+        <FieldHelp label={i18n.t('providers.npmLabel')} tip={i18n.t('providers.npmHint')} />
+      </div>
       <form.Field name="package">
         {#snippet children(field)}
           <div onfocusout={() => field.handleBlur()}>
@@ -272,7 +276,7 @@ onDestroy(() => {
               options={PACKAGE_OPTIONS}
               placeholder="@opencode/ai/providers/openai-compatible"
               aria-invalid={field.state.meta.errors.length ? 'true' : undefined}
-              aria-describedby={field.state.meta.errors.length ? 'provider-npm-hint provider-npm-error' : 'provider-npm-hint'}
+              aria-describedby={field.state.meta.errors.length ? 'provider-npm-error' : undefined}
             />
           </div>
           {#if field.state.meta.errors.length}
@@ -282,7 +286,6 @@ onDestroy(() => {
           {/if}
         {/snippet}
       </form.Field>
-      <small id="provider-npm-hint" class="field-hint">{i18n.t('providers.npmHint')}</small>
       <FieldIntentActions
         {mode}
         label={i18n.t('providers.npmLabel')}
@@ -399,7 +402,13 @@ onDestroy(() => {
       />
     </div>
     <div class="field full">
-      <label for="provider-headers">{i18n.t('providers.headersLabel')}</label>
+      <div class="label-with-help">
+        <label for="provider-headers">{i18n.t('providers.headersLabel')}</label>
+        <FieldHelp
+          label={i18n.t('providers.headersLabel')}
+          tip={source ? `${i18n.t('providers.headersHint')} ${i18n.t('editor.replaceObjectHint')}` : i18n.t('providers.headersHint')}
+        />
+      </div>
       <form.Field name="headers">
         {#snippet children(field)}
           <textarea
@@ -421,10 +430,6 @@ onDestroy(() => {
           {/if}
         {/snippet}
       </form.Field>
-      <small class="field-hint">{i18n.t('providers.headersHint')}</small>
-      {#if source}
-        <small class="field-hint">{i18n.t('editor.replaceObjectHint')}</small>
-      {/if}
       <FieldIntentActions
         {mode}
         label={i18n.t('providers.headersLabel')}

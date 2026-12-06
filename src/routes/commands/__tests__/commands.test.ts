@@ -245,7 +245,6 @@ test('detail previews raw Markdown safely, edit freezes snapshot and conflict ke
   expect(store.getSlashCommand).toHaveBeenCalledExactlyOnceWith(command.id, 'project-b');
   await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   expect(screen.getAllByText(en['scope.projectWritable'])).toHaveLength(1);
-  expect(screen.getByText(en['commands.contentHint'], { exact: false })).toBeTruthy();
   expect(screen.queryByText(/Referenced agents and models must/)).toBeNull();
 
   const input = screen.getByLabelText('Full Markdown document') as HTMLTextAreaElement;

@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { onMount, untrack } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
 import type { AppInfo, ProjectPage, UpdateCheck } from '$src/types/app.js';
@@ -101,7 +102,10 @@ $effect(() => {
     tabindex="-1"
     class="mt-0 mb-2 font-[var(--font-heading)] text-sm leading-5 font-semibold"
   >
-    {i18n.t('settings.updates')}
+    <span class="label-with-help">
+      {i18n.t('settings.updates')}
+      <FieldHelp label={i18n.t('settings.updates')} tip={i18n.t('settings.updatesHint')} />
+    </span>
   </h2>
   <div class="panel rounded-[var(--radius)] px-4 py-3 sm:px-5 sm:py-4">
     <div class="flex items-start justify-between gap-3 sm:gap-6">
@@ -111,7 +115,6 @@ $effect(() => {
           version: appInfo?.version ?? result?.currentVersion ?? i18n.t(infoLoading ? 'common.loading' : 'settings.versionUnavailable'),
         })}
         </p>
-        <p class="field-hint mt-1">{i18n.t('settings.updatesHint')}</p>
       </div>
       <Button
         variant="outline"

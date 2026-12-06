@@ -1,6 +1,7 @@
 <script lang="ts">
 import { ChevronDown, ChevronUp, Plus, X } from '@lucide/svelte';
 import { Button } from '$src/components/button/index.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import Select from '$src/components/Select.svelte';
 import { getI18n } from '$src/i18n/context.js';
 import type { PermissionRule } from '$src/types/agents.js';
@@ -123,8 +124,11 @@ function add() {
     </p>
   {/if}
   <div class="field full">
-    <label for="permission-json">{i18n.t('agents.permissionsJson')}</label
-    ><textarea
+    <div class="label-with-help">
+      <label for="permission-json">{i18n.t('agents.permissionsJson')}</label>
+      <FieldHelp label={i18n.t('agents.permissionsJson')} tip={i18n.t('agents.permissionsHint')} />
+    </div>
+    <textarea
       id="permission-json"
       value={permission}
       oninput={(event) => onchange(event.currentTarget.value)}
@@ -136,6 +140,5 @@ function add() {
         >{error || i18n.t('agents.permissionsInvalid')}</small
       >
     {/if}
-    <small class="field-hint">{i18n.t('agents.permissionsHint')}</small>
   </div>
 </fieldset>

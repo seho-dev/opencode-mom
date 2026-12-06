@@ -3,6 +3,7 @@ import { onDestroy, untrack } from 'svelte';
 import { goto } from '$app/navigation';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import FormActions from '$src/components/FormActions.svelte';
 import PromptGenerator from '$src/components/PromptGenerator.svelte';
 import ResourceScopeNotice from '$src/components/ResourceScopeNotice.svelte';
@@ -100,7 +101,13 @@ async function save() {
       </div>
     {/if}
     <div class="field">
-      <label for="command-name">{i18n.t('commands.name')}</label>
+      <div class="label-with-help">
+        <label for="command-name">{i18n.t('commands.name')}</label>
+        <FieldHelp
+          label={i18n.t('commands.name')}
+          tip={i18n.t(initial ? 'commands.nameImmutable' : 'commands.nameHint')}
+        />
+      </div>
       <input
         id="command-name"
         name="command-name"
@@ -108,17 +115,16 @@ async function save() {
         disabled={!!initial || pending || readonly}
         required
         autocomplete="off"
-        aria-describedby="command-name-hint"
-      >
-      <small id="command-name-hint" class="field-hint"
-        >{i18n.t(initial ? 'commands.nameImmutable' : 'commands.nameHint')}</small
       >
     </div>
     {#if initial}
       <p class="type-note m-0 break-words [overflow-wrap:anywhere]">{initial.sourcePath}</p>
     {/if}
     <div class="field min-w-0">
-      <label for="command-document">{i18n.t('commands.content')}</label>
+      <div class="label-with-help">
+        <label for="command-document">{i18n.t('commands.content')}</label>
+        <FieldHelp label={i18n.t('commands.content')} tip={`${i18n.t('commands.contentHint')} $ARGUMENTS · $1 · $2`} />
+      </div>
       <textarea
         id="command-document"
         name="command-document"
@@ -126,11 +132,8 @@ async function save() {
         bind:value={content}
         disabled={pending || readonly}
         autocomplete="off"
-        aria-describedby={initial?.parseError ? 'command-document-hint command-parse-error' : 'command-document-hint'}
+        aria-describedby={initial?.parseError ? 'command-parse-error' : undefined}
       ></textarea>
-      <small id="command-document-hint" class="field-hint"
-        >{i18n.t('commands.contentHint')} <code>$ARGUMENTS</code> · <code>$1</code> · <code>$2</code></small
-      >
       <PromptGenerator
         kind="command"
         value={content}

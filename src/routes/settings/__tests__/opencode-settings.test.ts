@@ -258,7 +258,10 @@ test('local refresh spins and guards CLI and service controls without checking r
 
   const panel = screen.getByRole('region', { name: 'OpenCode V2' });
 
-  for (const button of within(panel).getAllByRole('button')) expect((button as HTMLButtonElement).disabled).toBe(true);
+  for (const button of within(panel)
+    .getAllByRole('button')
+    .filter((b) => !b.classList.contains('field-help-trigger')))
+    expect((button as HTMLButtonElement).disabled).toBe(true);
   for (const input of panel.querySelectorAll('input')) expect(input.matches(':disabled')).toBe(true);
   await fireEvent.click(refresh);
   await fireEvent.click(screen.getByRole('button', { name: 'Check CLI updates' }));
@@ -803,7 +806,10 @@ test('all CLI and connection controls stay guarded while saving; no upgrade conf
 
   const panel = screen.getByRole('region', { name: 'OpenCode V2' });
 
-  for (const button of within(panel).getAllByRole('button')) expect((button as HTMLButtonElement).disabled).toBe(true);
+  for (const button of within(panel)
+    .getAllByRole('button')
+    .filter((b) => !b.classList.contains('field-help-trigger')))
+    expect((button as HTMLButtonElement).disabled).toBe(true);
   for (const input of panel.querySelectorAll('input')) expect(input.matches(':disabled')).toBe(true);
   expect(panel.getAttribute('aria-busy')).toBe('true');
   await fireEvent.click(upgrade);
@@ -824,7 +830,10 @@ test('all CLI and connection controls stay guarded while saving; no upgrade conf
   const dialog = await screen.findByRole('dialog');
 
   expect(within(dialog).getByText('2.0.0 → 2.1.0')).toBeTruthy();
-  for (const button of within(panel).getAllByRole('button')) expect((button as HTMLButtonElement).disabled).toBe(true);
+  for (const button of within(panel)
+    .getAllByRole('button')
+    .filter((b) => !b.classList.contains('field-help-trigger')))
+    expect((button as HTMLButtonElement).disabled).toBe(true);
   await fireEvent.submit(form);
   expect(config.setOpenCodeServiceTarget).toHaveBeenCalledOnce();
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -842,7 +851,10 @@ test('a CLI check disables connection edits and save, without automatically read
 
   const panel = screen.getByRole('region', { name: 'OpenCode V2' });
 
-  for (const button of within(panel).getAllByRole('button')) expect((button as HTMLButtonElement).disabled).toBe(true);
+  for (const button of within(panel)
+    .getAllByRole('button')
+    .filter((b) => !b.classList.contains('field-help-trigger')))
+    expect((button as HTMLButtonElement).disabled).toBe(true);
   for (const input of panel.querySelectorAll('input')) expect(input.matches(':disabled')).toBe(true);
   await fireEvent.submit(form);
   await fireEvent.click(screen.getByRole('button', { name: 'Refresh connection' }));
@@ -872,7 +884,10 @@ test('connection refresh blocks CLI actions until readback completes, while pres
 
   const panel = screen.getByRole('region', { name: 'OpenCode V2' });
 
-  for (const button of within(panel).getAllByRole('button')) expect((button as HTMLButtonElement).disabled).toBe(true);
+  for (const button of within(panel)
+    .getAllByRole('button')
+    .filter((b) => !b.classList.contains('field-help-trigger')))
+    expect((button as HTMLButtonElement).disabled).toBe(true);
   await fireEvent.click(upgrade);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(config.upgradeOpenCode).not.toHaveBeenCalled();

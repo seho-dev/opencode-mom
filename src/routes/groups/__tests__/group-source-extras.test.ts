@@ -100,7 +100,7 @@ const mount = (s: ConfigStore) =>
 const previewText = () => screen.getByText(/permission|"mode"|"temperature"|"model"/).textContent ?? '';
 
 async function selectSource() {
-  await fireEvent.click(screen.getByRole('button', { name: /source group/i }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Source group' }));
   await fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: /Source Lane/ }));
 }
 

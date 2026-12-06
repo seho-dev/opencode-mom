@@ -84,7 +84,7 @@ test('new provider validates NPM package and headers before saving', async () =>
   await fireEvent.click(screen.getByRole('button', { name: 'Save provider' }));
   await waitFor(() => expect(document.getElementById('provider-npm-error')).not.toBeNull());
   const npmAdapter = screen.getByRole('combobox', { name: 'Adapter package' });
-  expect(npmAdapter.getAttribute('aria-describedby')).toBe('provider-npm-hint provider-npm-error');
+  expect(npmAdapter.getAttribute('aria-describedby')).toBe('provider-npm-error');
   expect(document.getElementById('provider-npm-error')?.textContent?.trim()).toBe(
     'Fix the highlighted fields before saving.',
   );
@@ -318,7 +318,7 @@ test('provider combobox offers native 23 @opencode/ai/providers options while st
 
   const npmInput = screen.getByRole('combobox', { name: 'Adapter package' }) as HTMLInputElement;
   expect(npmInput.placeholder).toBe('@opencode/ai/providers/openai-compatible');
-  expect(npmInput.getAttribute('aria-describedby')).toBe('provider-npm-hint');
+  expect(npmInput.getAttribute('aria-describedby')).toBeNull();
 
   await fireEvent.keyDown(npmInput, { key: 'ArrowDown' });
   const options = screen.getAllByRole('option');

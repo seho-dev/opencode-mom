@@ -3,6 +3,7 @@ import { RefreshCw } from '@lucide/svelte';
 import { onMount, untrack } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { Checkbox } from '$src/components/checkbox/index.js';
+import FieldHelp from '$src/components/FieldHelp.svelte';
 import { Input } from '$src/components/input/index.js';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
@@ -128,9 +129,11 @@ $effect(() => {
   <div class="flex items-start justify-between gap-3 sm:gap-6">
     <div class="min-w-0">
       <h3 id="opencode-service-title" tabindex="-1" class="m-0 text-xs leading-5 font-semibold">
-        {i18n.t('settings.serviceTitle')}
+        <span class="label-with-help">
+          {i18n.t('settings.serviceTitle')}
+          <FieldHelp label={i18n.t('settings.serviceTitle')} tip={i18n.t('settings.serviceReadHint')} />
+        </span>
       </h3>
-      <p class="field-hint mt-1">{i18n.t('settings.serviceReadHint')}</p>
     </div>
     <Button
       variant="outline"
@@ -210,9 +213,12 @@ $effect(() => {
     </fieldset>
     {#if mode === 'explicit'}
       <div>
-        <label for="opencode-service-url" class="mb-1 block text-xs leading-5 font-medium"
-          >{i18n.t('settings.serviceUrl')}</label
-        >
+        <div class="label-with-help mb-1">
+          <label for="opencode-service-url" class="block text-xs leading-5 font-medium"
+            >{i18n.t('settings.serviceUrl')}</label
+          >
+          <FieldHelp label={i18n.t('settings.serviceUrl')} tip={i18n.t('settings.serviceUrlHint')} />
+        </div>
         <Input
           id="opencode-service-url"
           name="opencode-service-url"
@@ -223,16 +229,15 @@ $effect(() => {
           placeholder="http://127.0.0.1:4096"
           autocomplete="off"
           spellcheck={false}
-          aria-describedby="opencode-service-url-hint"
         />
-        <p id="opencode-service-url-hint" class="field-hint mt-1">
-          {i18n.t('settings.serviceUrlHint')}
-        </p>
       </div>
       <div>
-        <label for="opencode-service-password" class="mb-1 block text-xs leading-5 font-medium"
-          >{i18n.t('settings.servicePassword')}</label
-        >
+        <div class="label-with-help mb-1">
+          <label for="opencode-service-password" class="block text-xs leading-5 font-medium"
+            >{i18n.t('settings.servicePassword')}</label
+          >
+          <FieldHelp label={i18n.t('settings.servicePassword')} tip={i18n.t('settings.servicePasswordHint')} />
+        </div>
         <Input
           id="opencode-service-password"
           name="opencode-service-password"
@@ -240,11 +245,7 @@ $effect(() => {
           bind:value={password}
           disabled={disabled || clearPassword}
           autocomplete="new-password"
-          aria-describedby="opencode-service-password-hint"
         />
-        <p id="opencode-service-password-hint" class="field-hint mt-1">
-          {i18n.t('settings.servicePasswordHint')}
-        </p>
         {#if status?.target.hasPassword}
           <p class="mt-1 mb-0 text-xs leading-5 text-[var(--text-secondary)]">
             {i18n.t('settings.servicePasswordSaved')}

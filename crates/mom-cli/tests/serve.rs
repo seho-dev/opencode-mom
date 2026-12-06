@@ -428,8 +428,8 @@ mod pty {
         status_ok && html_ok
     }
 
-    /// Exchanges a pairing code for a management token over real HTTP, then
-    /// reads /api/v1/groups with that token. Fails on any non-2xx or bad body.
+    /// Exchanges a pairing code for an HttpOnly session cookie over real HTTP,
+    /// then reads /api/v1/groups with that cookie. Fails on any non-2xx or bad body.
     fn pair_and_read_groups(url: &str, code: &str) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -452,15 +452,20 @@ mod pty {
                 .unwrap();
             assert_eq!(paired.status(), 200, "pairing must succeed");
             assert_eq!(paired.headers()["cache-control"], "no-store");
+            let cookie_header = paired.headers()["set-cookie"]
+                .to_str()
+                .expect("pairing must set a session cookie")
+                .to_owned();
+            assert!(cookie_header.contains("HttpOnly"), "cookie must be HttpOnly");
+            let cookie_pair = cookie_header.split(';').next().unwrap().trim().to_owned();
             let body: serde_json::Value = paired.json().await.unwrap();
-            let token = body["data"]["token"]
-                .as_str()
-                .expect("pairing must return a token");
-            assert!(!token.is_empty());
+            assert_eq!(body["data"], serde_json::json!({}), "pairing data must be empty");
 
             let groups = client
                 .get(format!("{origin}/api/v1/groups"))
-                .bearer_auth(token)
+                .header("cookie", cookie_pair)
+                .header("x-mom-session", "1")
+                .header("origin", origin)
                 .send()
                 .await
                 .unwrap();

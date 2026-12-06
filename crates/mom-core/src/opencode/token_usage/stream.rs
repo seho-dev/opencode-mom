@@ -110,9 +110,9 @@ impl<'a> Timeline<'a> {
                 self.cursor.as_deref(),
                 self.deadline,
             )?;
-            self.finished = page.data.is_empty() || page.cursor.next.is_none();
+            self.finished = page.is_empty() || page.next_cursor().is_none();
             if !self.finished {
-                let next = page.cursor.next.unwrap();
+                let next = page.next_cursor().unwrap().to_owned();
                 if !valid_text(&next, 4096) {
                     return Err(failure("invalid page cursor"));
                 }
@@ -122,7 +122,7 @@ impl<'a> Timeline<'a> {
                 }
                 self.cursor = Some(next);
             }
-            self.page = page.data.into_iter();
+            self.page = page.into_data().into_iter();
         }
     }
 }

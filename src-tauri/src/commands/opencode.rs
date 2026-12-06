@@ -44,7 +44,8 @@ pub(crate) fn set_service_target_owned(
     password: Option<String>,
     finish_island: impl FnOnce(Option<u64>),
 ) -> CommandResult<OpenCodeServiceStatus> {
-    runtime.set_target(
+    opencode::transport::set_target_on(
+        runtime,
         url,
         password,
         || {

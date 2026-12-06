@@ -102,7 +102,7 @@ async fn start(http: &HttpServer) -> SocketAddr {
 }
 
 #[tokio::test]
-async fn migration_adopts_once_preserves_network_and_never_retains_proxy_credentials() {
+async fn legacy_proxy_config_is_ignored_and_modern_config_owns_auth() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("mom-http.json");
     let legacy_path = temp.path().join("mcp-proxy.json");
@@ -112,6 +112,7 @@ async fn migration_adopts_once_preserves_network_and_never_retains_proxy_credent
         &legacy_path,
         &json!({"gateway": {"tokenVerifier": key.verifier}}),
     );
+    let before_legacy = std::fs::read(&legacy_path).unwrap();
     let http = HttpServer::new_with_path(path.clone(), Router::new()).unwrap();
     assert_eq!(
         http.settings().await,
@@ -120,66 +121,46 @@ async fn migration_adopts_once_preserves_network_and_never_retains_proxy_credent
             allow_lan: true
         }
     );
+    assert!(!http.auth_ready());
     let disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(disk["auth"]["tokenVerifier"], key.verifier);
+    assert_eq!(disk["auth"]["tokenVerifier"], Value::Null);
     assert!(!disk.to_string().contains(&key.raw_token));
-    let proxy = crate::mcp_proxy::config::load_config(&legacy_path).unwrap();
-    assert!(!format!("{proxy:?}").contains(&key.verifier));
-    crate::mcp_proxy::config::save_config(&legacy_path, &proxy).unwrap();
-    assert!(
-        !String::from_utf8_lossy(&std::fs::read(&legacy_path).unwrap()).contains("tokenVerifier")
-    );
-    let restarted = HttpServer::new_with_path(path.clone(), Router::new()).unwrap();
-    assert!(auth::verify_token(
-        &key.raw_token,
-        restarted
-            .auth
-            .read()
-            .unwrap()
-            .config
-            .token_verifier
-            .as_deref()
-            .unwrap()
-    ));
-    let new_key = restarted.rotate_key(async { Ok(()) }).await.unwrap();
-    publish_legacy(
-        &legacy_path,
-        &json!({"gateway": {"tokenVerifier": key.verifier}}),
-    );
-    let restarted = HttpServer::new_with_path(path.clone(), Router::new()).unwrap();
-    {
-        let auth = restarted.auth.read().unwrap();
-        let verifier = auth.config.token_verifier.as_deref().unwrap();
-        assert!(auth::verify_token(&new_key, verifier));
-        assert!(!auth::verify_token(&key.raw_token, verifier));
-    }
+    assert!(!disk.to_string().contains(&key.verifier));
+    assert_eq!(std::fs::read(&legacy_path).unwrap(), before_legacy);
+
     publish(
         &path,
-        &json!({"port": 23456, "allowLan": true, "auth": {"tokenVerifier": null}}),
+        &json!({"port": 23456, "allowLan": true, "auth": {"tokenVerifier": key.verifier}}),
     );
-    let explicit_none = HttpServer::new_with_path(path.clone(), Router::new()).unwrap();
-    assert!(!explicit_none.auth_ready());
-    assert_eq!(explicit_none.settings().await.port, 23456);
-    crate::private_file::publish(&legacy_path, b"invalid legacy data").unwrap();
-    assert!(HttpServer::new_with_path(path, Router::new()).is_ok());
+    let modern = HttpServer::new_with_path(path.clone(), Router::new()).unwrap();
+    {
+        let auth = modern.auth.read().unwrap();
+        let verifier = auth.config.token_verifier.as_deref().unwrap();
+        assert!(auth::verify_token(&key.raw_token, verifier));
+    }
+    assert_eq!(std::fs::read(&legacy_path).unwrap(), before_legacy);
 }
 
 #[test]
-fn migration_marks_absence_and_rejects_invalid_relevant_auth_without_rewriting() {
+fn legacy_proxy_config_never_enabled_auth_and_modern_auth_validation_is_strict() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("mom-http.json");
     let legacy_path = temp.path().join("mcp-proxy.json");
     let http = HttpServer::new_with_path(path.clone(), Router::new()).unwrap();
     assert!(!http.auth_ready());
+    publish(&path, &json!({"port": 23456, "allowLan": true}));
     let disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(disk["auth"], json!({"tokenVerifier": null}));
+    assert_eq!(disk["auth"], Value::Null);
+
     publish_legacy(
         &legacy_path,
         &json!({"gateway": {"tokenVerifier": auth::generate_key().verifier}}),
     );
+    let before_legacy = std::fs::read(&legacy_path).unwrap();
     assert!(!HttpServer::new_with_path(path.clone(), Router::new())
         .unwrap()
         .auth_ready());
+    assert_eq!(std::fs::read(&legacy_path).unwrap(), before_legacy);
 
     for legacy in [
         json!([]),
@@ -191,10 +172,8 @@ fn migration_marks_absence_and_rejects_invalid_relevant_auth_without_rewriting()
         publish(&path, &json!({"port": 23456, "allowLan": true}));
         let before = std::fs::read(&path).unwrap();
         publish_legacy(&legacy_path, &legacy);
-        let error = HttpServer::new_with_path(path.clone(), Router::new())
-            .err()
-            .unwrap();
-        assert!(!error.to_string().contains("private-invalid"));
+        let http = HttpServer::new_with_path(path.clone(), Router::new()).unwrap();
+        assert!(!http.auth_ready());
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
@@ -215,10 +194,8 @@ fn migration_marks_absence_and_rejects_invalid_relevant_auth_without_rewriting()
     }
 }
 
-#[cfg(unix)]
 #[test]
-fn failed_migration_publication_preserves_original_settings_and_legacy_verifier() {
-    use std::os::unix::fs::PermissionsExt;
+fn invalid_modern_config_is_rejected_without_reading_legacy_proxy_config() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("mom-http.json");
     let legacy_path = temp.path().join("mcp-proxy.json");
@@ -227,15 +204,15 @@ fn failed_migration_publication_preserves_original_settings_and_legacy_verifier(
         &legacy_path,
         &json!({"gateway": {"tokenVerifier": auth::generate_key().verifier}}),
     );
-    let before = std::fs::read(&path).unwrap();
-    std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let before: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let before_legacy = std::fs::read(&legacy_path).unwrap();
+    publish(&path, &json!({"port": 23456, "auth": {"tokenVerifier": 7}}));
     let result = HttpServer::new_with_path(path.clone(), Router::new());
-    std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(result.is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), before);
-    assert!(crate::mcp_proxy::config::legacy_http_verifier(&legacy_path)
-        .unwrap()
-        .is_some());
+    assert_eq!(std::fs::read(&legacy_path).unwrap(), before_legacy);
+    publish(&path, &before);
+    assert!(HttpServer::new_with_path(path.clone(), Router::new()).is_ok());
+    assert_eq!(std::fs::read(&legacy_path).unwrap(), before_legacy);
 }
 
 #[tokio::test]

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::sync::{Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use super::geometry::{frame_matches, placement, Placement, Rect, Screen};
 use super::transition::{duration, verified_frame, Slot, Token, WindowId};
-use super::{disabled, lock, IslandService, IslandView};
+use super::{disabled, dispatch_changed, lock, Cache, IslandView};
 use crate::error::AppError;
 
 fn failure() -> AppError {
@@ -36,10 +36,28 @@ struct Request {
 struct NativeSlot {
     transitions: Slot<Request>,
     window: Option<WindowId>,
+    // Weak handle to the owning service's cache, installed by `open` before any
+    // window operation runs. The service outlives the native window it owns.
+    cache: Option<Weak<Mutex<Cache>>>,
+    // Weak handle to the shared notification slot, installed by `open`.
+    notifications: Option<Weak<Mutex<Option<AppHandle>>>>,
 }
 
 thread_local! {
     static TRANSITIONS: RefCell<NativeSlot> = RefCell::new(NativeSlot::default());
+}
+
+/// Upgrade the thread-local cache handle. Returns `None` before the first
+/// successful `open`, after the owning service is dropped, or off the main
+/// thread (where native operations are rejected anyway).
+fn slot_cache() -> Option<Arc<Mutex<Cache>>> {
+    TRANSITIONS
+        .with(|slot| slot.borrow().cache.clone())
+        .and_then(|weak| weak.upgrade())
+}
+
+fn slot_notifications() -> Option<Weak<Mutex<Option<AppHandle>>>> {
+    TRANSITIONS.with(|slot| slot.borrow().notifications.clone())
 }
 
 fn native_window(app: &AppHandle) -> Result<Retained<NSWindow>, AppError> {
@@ -60,12 +78,12 @@ fn identity(native: &NSWindow) -> WindowId {
 }
 
 fn current(app: &AppHandle, token: Token) -> bool {
-    let Some(service) = app.try_state::<IslandService>() else {
+    let Some(cache) = slot_cache() else {
         return false;
     };
     let (enabled, generation) = {
-        let cache = lock(&service.cache);
-        (cache.enabled, cache.generation)
+        let c = lock(&cache);
+        c.state()
     };
     let valid = TRANSITIONS.with(|slot| {
         let slot = slot.borrow();
@@ -141,16 +159,15 @@ pub(super) fn request(
         },
     );
     if result.is_err() && view == IslandView::Compact {
-        let service = app.state::<IslandService>();
-        let collapsed = {
-            let mut cache = lock(&service.cache);
-            if cache.current(generation) {
-                cache.collapse();
+        let collapsed = slot_cache().is_some_and(|cache| {
+            let mut c = lock(&cache);
+            if c.current(generation) {
+                c.collapse();
                 true
             } else {
                 false
             }
-        };
+        });
         if collapsed {
             invalidate(false);
             let _ = app.emit_to("island", "island:collapsed", ());
@@ -162,8 +179,10 @@ pub(super) fn request(
 }
 
 fn enqueue(app: &AppHandle, generation: u64, request: Request) -> Result<(), AppError> {
-    let service = app.state::<IslandService>();
-    if !lock(&service.cache).current(generation) {
+    let Some(cache) = slot_cache() else {
+        return Err(disabled());
+    };
+    if !lock(&cache).current(generation) {
         return Err(disabled());
     }
 
@@ -184,9 +203,11 @@ fn enqueue(app: &AppHandle, generation: u64, request: Request) -> Result<(), App
 
     if compact {
         {
-            let mut cache = lock(&service.cache);
-            if cache.current(generation) {
-                cache.collapse();
+            if let Some(cache) = slot_cache() {
+                let mut c = lock(&cache);
+                if c.current(generation) {
+                    c.collapse();
+                }
             }
         }
 
@@ -261,7 +282,10 @@ fn start_transition(app: &AppHandle, token: Token) {
         }
     });
     if let Some(duration) = duration {
-        let notifications = app.state::<IslandService>().notifications.clone();
+        let Some(notifications) = slot_notifications() else {
+            complete(Some(app), token, Err(superseded()));
+            return;
+        };
         let retained = native.clone();
         let completion = RcBlock::new(move || {
             let _keep_alive = &retained;
@@ -341,37 +365,34 @@ fn complete(app: Option<&AppHandle>, token: Token, mut result: Result<Placement,
         }
 
         if let Ok(target) = result {
-            let service = app.state::<IslandService>();
-            let previous = {
-                let mut cache = lock(&service.cache);
-                if cache.current(token.generation) {
-                    let previous = cache.set_view(token.generation, view);
-                    cache.notch_width = target.notch_width;
-                    cache.top_inset = target.top_inset;
-                    previous
-                } else {
-                    Err(disabled())
+            match slot_cache() {
+                None => {
+                    result = Err(disabled());
                 }
-            };
-            result = previous.as_ref().map(|_| target).map_err(Clone::clone);
-            if result.is_ok() && explicit && view == IslandView::Expanded && current(app, token) {
-                if let Err(error) = focus(app) {
-                    if current(app, token) {
-                        if let Ok(previous) = previous {
-                            let mut cache = lock(&service.cache);
-                            if cache.current(token.generation) {
-                                cache.view = previous.0;
-                                cache.selected_session = previous.1;
+                Some(cache) => {
+                    let previous = lock(&cache).commit_placement(
+                        token.generation,
+                        view,
+                        target.notch_width,
+                        target.top_inset,
+                    );
+                    result = previous.as_ref().map(|_| target).map_err(Clone::clone);
+                    if result.is_ok() && explicit && view == IslandView::Expanded && current(app, token) {
+                        if let Err(error) = focus(app) {
+                            if current(app, token) {
+                                if let Ok(previous) = previous {
+                                    lock(&cache).restore_view(token.generation, previous);
+                                }
                             }
+                            result = Err(error);
                         }
                     }
-                    result = Err(error);
                 }
             }
         }
 
         if result.is_err() && current(app, token) {
-            let mode = lock(&app.state::<IslandService>().cache).view;
+            let mode = slot_cache().map(|c| lock(&c).current_view()).unwrap_or_default();
             if resize_owned(app, mode, Some(token)).is_err() {
                 eprintln!("failed to restore Mini Island native frame");
             }
@@ -398,9 +419,10 @@ fn complete(app: Option<&AppHandle>, token: Token, mut result: Result<Placement,
                 let slot = slot.borrow();
                 slot.window == Some(token.window) && slot.transitions.serial_matches(token)
             });
-            let enabled = lock(&app.state::<IslandService>().cache).current(token.generation);
-            if latest && enabled {
-                changed(app);
+            if latest {
+                if let Some(cache) = slot_cache().filter(|c| lock(c).current(token.generation)) {
+                    dispatch_changed(&cache, app);
+                }
             }
         }
     }
@@ -449,13 +471,16 @@ pub(super) fn reconcile(app: &AppHandle, display_changed: bool) {
         return;
     }
 
-    let service = app.state::<IslandService>();
+    let Some(cache) = slot_cache() else {
+        return;
+    };
     let (generation, view) = {
-        let cache = lock(&service.cache);
-        if !cache.enabled {
+        let c = lock(&cache);
+        let (enabled, generation) = c.state();
+        if !enabled {
             return;
         }
-        (cache.generation, cache.view)
+        (generation, c.current_view())
     };
     let _ = enqueue(
         app,
@@ -584,7 +609,12 @@ fn open_new_window(
     create()
 }
 
-pub(super) fn open(app: &AppHandle, mode: IslandView) -> Result<Placement, AppError> {
+pub(super) fn open(
+    app: &AppHandle,
+    mode: IslandView,
+    cache: &Arc<Mutex<Cache>>,
+    notifications: &Weak<Mutex<Option<AppHandle>>>,
+) -> Result<Placement, AppError> {
     MainThreadMarker::new().ok_or_else(failure)?;
     open_new_window(app.get_webview_window("island").is_some(), || {
         let target = placement(screen()?, mode);
@@ -609,22 +639,27 @@ pub(super) fn open(app: &AppHandle, mode: IslandView) -> Result<Placement, AppEr
         // Tauri show() makes macOS windows key; orderFront keeps automatic startup non-activating.
         native.orderFront(None);
         readback(&native, screen()?, target, mode, "after-orderFront")?;
-        super::hover::install(app)?;
+        super::hover::install(app, cache, notifications)?;
         let native = native_window(app)?;
         let identity = identity(&native);
-        TRANSITIONS.with(|slot| slot.borrow_mut().window = Some(identity));
-        let service = app.state::<IslandService>();
-        let cache = std::sync::Arc::downgrade(&service.cache);
-        let notifications = service.notifications.clone();
+        TRANSITIONS.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            slot.window = Some(identity);
+            slot.cache = Some(Arc::downgrade(cache));
+            slot.notifications = Some(notifications.clone());
+        });
+        // Weak cache keeps the Destroyed handler decoupled from the service that
+        // owns it; upgrading succeeds while the app is running.
+        let cache_weak = Arc::downgrade(cache);
         window.on_window_event(move |event| {
             if matches!(event, tauri::WindowEvent::Destroyed) && destroyed(identity) {
-                let app = notifications.upgrade().and_then(|slot| lock(&slot).clone());
-                if let Some(service) = app
-                    .as_ref()
-                    .and_then(|app| app.try_state::<IslandService>())
-                {
-                    service.shutdown();
-                } else if let Some(cache) = cache.upgrade() {
+                TRANSITIONS.with(|slot| {
+                    let mut slot = slot.borrow_mut();
+                    slot.window = None;
+                    slot.cache = None;
+                    slot.notifications = None;
+                });
+                if let Some(cache) = cache_weak.upgrade() {
                     lock(&cache).stop();
                 }
             }
@@ -765,10 +800,8 @@ mod tests {
 
     #[test]
     fn delayed_destroy_rejects_reenable_until_label_is_removed() {
-        let mut cache = Cache {
-            enabled: true,
-            ..Default::default()
-        };
+        let mut cache = Cache::default();
+        cache.test_enable();
         let mut native_setup_calls = 0;
         let target = Placement {
             frame: Rect::default(),
@@ -777,9 +810,8 @@ mod tests {
         };
         let mut registered = true;
         cache.stop();
-        cache.enabled = true;
-        cache.connection = Some("connecting");
-        let generation = cache.generation;
+        cache.test_enable();
+        let generation = cache.test_generation();
         assert!(open_new_window(registered, || {
             native_setup_calls += 1;
 
@@ -788,16 +820,11 @@ mod tests {
         .is_err());
         assert_eq!(native_setup_calls, 0);
         assert!(cache.window_failed(generation));
-        assert!(!cache.enabled);
-        assert!(cache.cancel.is_none());
-        assert!(cache.api.is_none());
-        assert_eq!(cache.connection, Some("error"));
+        cache.test_assert_stopped();
 
         // Simulate runtime Destroyed removing the label; no automatic retry occurs.
         registered = false;
-        assert!(!cache.enabled);
-        cache.enabled = true;
-        cache.connection = Some("connecting");
+        cache.test_enable();
         assert_eq!(
             open_new_window(registered, || {
                 native_setup_calls += 1;
@@ -808,6 +835,6 @@ mod tests {
             target
         );
         assert_eq!(native_setup_calls, 1);
-        assert!(cache.enabled);
+        assert!(cache.state().0); // enabled
     }
 }

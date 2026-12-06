@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::sync::{Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use objc2::{
     define_class, msg_send, rc::Retained, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
@@ -8,7 +8,7 @@ use objc2_app_kit::{NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWi
 use objc2_foundation::{NSObject, NSObjectProtocol, NSRect};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{lock, Cache, IslandService, IslandView};
+use super::{lock, Cache, IslandView};
 use crate::error::AppError;
 
 struct HoverIvars {
@@ -66,8 +66,9 @@ impl HoverObserver {
             return;
         };
         let (enabled, view) = {
-            let cache = lock(&cache);
-            (cache.enabled, cache.view)
+            let c = lock(&cache);
+            let (enabled, _) = c.state();
+            (enabled, c.current_view())
         };
         let edge = ivars.inside.replace(entered) != entered;
         if !should_notify(enabled, view, edge, moved) {
@@ -154,7 +155,11 @@ fn should_notify(enabled: bool, view: IslandView, edge: bool, moved: bool) -> bo
     enabled && view != IslandView::Expanded && (edge || (moved && view == IslandView::Compact))
 }
 
-pub(super) fn install(app: &AppHandle) -> Result<(), AppError> {
+pub(super) fn install(
+    app: &AppHandle,
+    cache: &Arc<Mutex<Cache>>,
+    notifications: &Weak<Mutex<Option<AppHandle>>>,
+) -> Result<(), AppError> {
     let failure = || AppError::configuration("Mini Island pointer tracking unavailable");
     let mtm = MainThreadMarker::new().ok_or_else(failure)?;
     let window = app.get_webview_window("island").ok_or_else(failure)?;
@@ -163,10 +168,9 @@ pub(super) fn install(app: &AppHandle) -> Result<(), AppError> {
     // retain accepts null and keeps it alive across reentrant AppKit calls below.
     let native = unsafe { Retained::retain(pointer.cast::<NSWindow>()) }.ok_or_else(failure)?;
     let view = native.contentView().ok_or_else(failure)?;
-    let service = app.state::<IslandService>();
     let this = HoverObserver::alloc(mtm).set_ivars(HoverIvars {
-        notifications: service.notifications.clone(),
-        cache: std::sync::Arc::downgrade(&service.cache),
+        notifications: notifications.clone(),
+        cache: Arc::downgrade(cache),
         window_number: native.windowNumber(),
         active: Cell::new(true),
         inside: Cell::new(false),

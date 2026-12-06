@@ -20,12 +20,12 @@ use super::{finish_cleanup, Observation};
 
 #[derive(Clone)]
 pub struct ModernBridge {
-    pub service: ProxyServiceConfig,
-    pub budget: OwnerBudget,
-    pub events: Option<tokio::sync::mpsc::UnboundedSender<Observation>>,
+    service: ProxyServiceConfig,
+    budget: OwnerBudget,
+    events: Option<tokio::sync::mpsc::UnboundedSender<Observation>>,
     admission: Arc<RwLock<()>>,
     http_token: CancellationToken,
-    pub(crate) proxy_token: CancellationToken,
+    proxy_token: CancellationToken,
 }
 
 impl ModernBridge {
@@ -360,7 +360,7 @@ impl ServerHandler for ModernBridge {
 }
 
 #[derive(Clone)]
-pub struct LowLevelBridge(pub ModernBridge);
+pub struct LowLevelBridge(pub(crate) ModernBridge);
 
 impl Service<RoleServer> for LowLevelBridge {
     async fn handle_request(

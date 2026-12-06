@@ -1046,7 +1046,6 @@ fn http_path_and_cursor_are_encoded_as_one_segment_and_query_value() {
     assert!(connection
         .fetch_page::<Message>(Some("s/?#% x"), Some("c/?#% &="), deadline())
         .unwrap()
-        .data
         .is_empty());
 }
 

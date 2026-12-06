@@ -147,10 +147,10 @@ pub fn rename_model_fields(
     for path in crate::agent_sources::collect_markdown_files_in_roots(paths)? {
         let Some(snap) = Snapshot::read(&path)? else { continue };
         let mut doc = crate::agents_md::MarkdownAgentDocument::parse(&snap.content)?;
-        if doc.frontmatter.get("model").and_then(Value::as_str) != Some(old_ref_str.as_str()) {
+        if doc.get_field("model").and_then(Value::as_str) != Some(old_ref_str.as_str()) {
             continue;
         }
-        doc.frontmatter.insert("model".to_owned(), Value::String(new_ref_str.clone()));
+        doc.set_field("model", Value::String(new_ref_str.clone()));
         md_updates.push((snap, doc.serialize()));
     }
 

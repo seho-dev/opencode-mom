@@ -226,8 +226,7 @@ pub fn validate_config(config: &ProxyConfig) -> Result<(), AppError> {
     Ok(())
 }
 
-pub fn load_config(path: &Path) -> Result<ProxyConfig, AppError> {
-    let Some(bytes) = read_config(path)? else {
+pub fn load_config(path: &Path) -> Result<ProxyConfig, AppError> {    let Some(bytes) = read_config(path)? else {
         return Ok(ProxyConfig::default());
     };
     let config: ProxyConfig = serde_json::from_slice(&bytes.0)
@@ -235,48 +234,6 @@ pub fn load_config(path: &Path) -> Result<ProxyConfig, AppError> {
     validate_config(&config)?;
 
     Ok(config)
-}
-
-pub fn legacy_http_verifier(path: &Path) -> Result<Option<String>, AppError> {
-    let Some(bytes) = read_config(path)
-        .map_err(|_| AppError::configuration("read legacy proxy configuration"))?
-    else {
-        return Ok(None);
-    };
-    #[derive(Deserialize)]
-    struct LegacyConfig {
-        #[serde(default)]
-        gateway: LegacyGateway,
-    }
-
-    #[derive(Default, Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct LegacyGateway {
-        token_verifier: Option<String>,
-    }
-
-    let value: serde_json::Value = serde_json::from_slice(&bytes.0)
-        .map_err(|_| AppError::configuration("invalid legacy proxy configuration"))?;
-    if !value.is_object()
-        || value
-            .get("gateway")
-            .is_some_and(|gateway| !gateway.is_object())
-    {
-        return Err(AppError::configuration(
-            "invalid legacy proxy configuration",
-        ));
-    }
-
-    let value: LegacyConfig = serde_json::from_value(value)
-        .map_err(|_| AppError::configuration("invalid legacy proxy configuration"))?;
-
-    match value.gateway.token_verifier {
-        None => Ok(None),
-        Some(verifier) if crate::http_server::auth::valid_verifier(&verifier) => Ok(Some(verifier)),
-        _ => Err(AppError::configuration(
-            "invalid legacy HTTP authentication verifier",
-        )),
-    }
 }
 
 fn read_config(path: &Path) -> Result<Option<SecretBytes>, AppError> {

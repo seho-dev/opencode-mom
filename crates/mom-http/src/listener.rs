@@ -7,6 +7,18 @@ use tokio::task::JoinHandle;
 
 use crate::server::Management;
 
+/// A `Send + Clone` handle that can re-issue pairing codes from a background
+/// thread. The only capability it exposes is `new_pairing`; callers cannot
+/// reach any other session or work state through it.
+#[derive(Clone)]
+pub struct PairingReissuer(Arc<Management>);
+
+impl PairingReissuer {
+    pub fn new_pairing(&self) -> Option<String> {
+        self.0.sessions.new_pairing()
+    }
+}
+
 pub struct Listener {
     pub owner: Arc<Management>,
     pub address: SocketAddr,
@@ -52,7 +64,7 @@ impl Listener {
         let address = listener.local_addr()?;
         let owner = Management::with_hooks(address.port(), gui_origin, paths, work, hooks)
             .ok_or_else(|| std::io::Error::other("invalid management boundary"))?;
-        let router = owner.router();
+        let router = crate::server::router(owner.clone());
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
             axum::serve(listener, router)
@@ -67,6 +79,43 @@ impl Listener {
             stop: Some(stop),
             task,
         })
+    }
+
+    /// The port this listener is bound to.
+    pub fn port(&self) -> u16 {
+        self.address.port()
+    }
+
+    /// Issue a new one-time pairing code. Used by CLI `web` to print the code to the TTY.
+    pub fn new_pairing(&self) -> Option<String> {
+        self.owner.sessions.new_pairing()
+    }
+
+    /// Return a lightweight `Send + Clone` handle for background threads that
+    /// need to re-issue pairing codes (e.g. CLI TTY refresh thread).
+    pub fn pairing_reissuer(&self) -> PairingReissuer {
+        PairingReissuer(self.owner.clone())
+    }
+
+    /// Issue a bearer token for one-shot callers (CLI `doctor`).
+    pub fn issue_token(&self) -> Option<String> {
+        self.owner.sessions.issue()
+    }
+
+    /// Issue a window-scoped bearer token for the Tauri bootstrap IPC command.
+    pub fn bootstrap_token(&self, label: &str) -> Option<String> {
+        self.owner.sessions.issue_for_window(label)
+    }
+
+    /// Read accepted-work disposition counters for post-shutdown reporting.
+    pub fn work_dispositions(&self) -> [usize; 5] {
+        self.owner.work.dispositions()
+    }
+
+    /// Close the accepted-work gate. Called by callers that manage shutdown
+    /// ordering outside `Listener::shutdown` (e.g. the CLI `web` runtime).
+    pub fn close_work(&self) {
+        self.owner.work.close();
     }
 
     pub async fn shutdown(&mut self) -> std::io::Result<()> {

@@ -2,7 +2,7 @@ pub(crate) use mom_core::accepted_work;
 pub use mom_core::agents;
 pub use mom_core::agents_md;
 pub use mom_core::behavior;
-pub mod commands;
+mod commands;
 pub use mom_core::custom_commands;
 pub use mom_core::document;
 pub(crate) use mom_core::http_server;
@@ -180,13 +180,13 @@ pub fn run() {
             management_bootstrap,
             commands::open_notification_settings,
             commands::open_logs_directory,
-            commands::pick_project_folder,
+            commands::app::pick_project_folder,
             commands::open_project_page,
             commands::get_lid_protection,
             commands::set_lid_protection,
-            commands::open_main_window,
-            commands::hide_tray_window,
-            commands::quit_app,
+            tray::open_main_window,
+            tray::hide_tray_window,
+            tray::quit_app,
             commands::get_autostart,
             commands::set_autostart,
         ])
@@ -739,7 +739,7 @@ fn setup_http<R: tauri::Runtime>(
     proxy: &mcp_proxy::ProxyService,
 ) {
     let http: http_server::HttpServerState =
-        http_server::HttpServer::new(paths, axum::Router::new().merge(proxy.router()))
+        http_server::HttpServer::new(paths, axum::Router::new().merge(mcp_proxy::router(proxy.clone())))
             .map(std::sync::Arc::new);
     app.manage(http.clone());
 

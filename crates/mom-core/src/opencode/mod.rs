@@ -7,6 +7,7 @@ pub mod island;
 pub mod models;
 pub mod plugins;
 pub mod reload;
+mod scan;
 pub mod target;
 pub mod token_usage;
 pub mod transport;

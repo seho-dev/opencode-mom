@@ -145,7 +145,7 @@ async fn generate(
 }
 
 async fn status(State(owner): State<Arc<Management>>) -> Response {
-    providers::execute(owner, false, |_| mom_core::opencode::target::get_status()).await
+    providers::execute(owner, false, |_| mom_core::opencode::transport::get_status()).await
 }
 
 async fn installation(State(owner): State<Arc<Management>>) -> Response {

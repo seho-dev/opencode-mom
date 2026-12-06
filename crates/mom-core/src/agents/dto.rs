@@ -44,7 +44,7 @@ pub struct AgentDefinitionDto {
     pub id: String,
     pub source: AgentSource,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub storage: Option<AgentStorageDto>,
+    pub storage: Option<AgentStorage>,
     #[serde(default)]
     pub sources: Vec<AgentSourcePreviewDto>,
     #[serde(default)]
@@ -77,35 +77,10 @@ pub struct AgentDefinitionDto {
     pub permissions: Option<Vec<AgentPermissionRule>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentStorageDto {
-    Inline,
-    GlobalMarkdown,
-}
-
-impl From<AgentStorageDto> for AgentStorage {
-    fn from(storage: AgentStorageDto) -> Self {
-        match storage {
-            AgentStorageDto::Inline => Self::Inline,
-            AgentStorageDto::GlobalMarkdown => Self::GlobalMarkdown,
-        }
-    }
-}
-
-impl From<AgentStorage> for AgentStorageDto {
-    fn from(storage: AgentStorage) -> Self {
-        match storage {
-            AgentStorage::Inline => Self::Inline,
-            AgentStorage::GlobalMarkdown => Self::GlobalMarkdown,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSourcePreviewDto {
-    pub storage: AgentStorageDto,
+    pub storage: AgentStorage,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(default)]
@@ -120,7 +95,7 @@ pub struct AgentSourcePreviewDto {
 impl From<AgentDefinition> for AgentDefinitionDto {
     fn from(agent: AgentDefinition) -> Self {
         let storage = match agent.source {
-            AgentSource::Inline => Some(AgentStorageDto::Inline),
+            AgentSource::Inline => Some(AgentStorage::Inline),
             AgentSource::Markdown => unique_markdown_storage(&agent),
             AgentSource::Both => None,
         };
@@ -164,7 +139,7 @@ fn source_previews(
     let mut sources = Vec::new();
     for inline in inline {
         sources.push(AgentSourcePreviewDto {
-            storage: AgentStorageDto::Inline,
+            storage: AgentStorage::Inline,
             path: Some(inline.path.display().to_string()),
             resolved_path: inline.resolved_path.display().to_string(),
             // Generate before JavaScript can normalize floats or round large integers.
@@ -178,7 +153,7 @@ fn source_previews(
         let mut fields = source.frontmatter.clone();
         fields.remove("prompt");
         AgentSourcePreviewDto {
-            storage: source.storage.into(),
+            storage: source.storage,
             path: Some(source.path.display().to_string()),
             resolved_path: source.resolved_path.display().to_string(),
             content: source.raw.clone(),
@@ -190,12 +165,10 @@ fn source_previews(
     sources
 }
 
-fn unique_markdown_storage(agent: &AgentDefinition) -> Option<AgentStorageDto> {
+fn unique_markdown_storage(agent: &AgentDefinition) -> Option<AgentStorage> {
     let mut storages = agent.markdown.iter().map(|source| source.storage);
     let storage = storages.next()?;
-    storages
-        .all(|candidate| candidate == storage)
-        .then_some(storage.into())
+    storages.all(|candidate| candidate == storage).then_some(storage)
 }
 
 fn markdown_fields(markdown: &[MarkdownAgentSource]) -> Option<Map<String, Value>> {

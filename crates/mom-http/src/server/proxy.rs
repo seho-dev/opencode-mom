@@ -1,5 +1,5 @@
 use super::*;
-use mom_core::mcp_proxy::dto::{McpProxyServerDto, McpProxySettingsDto};
+use mom_core::mcp_proxy::dto::{McpProxyServerDto, McpProxySettingsDto, ProxyHttpSnapshot};
 
 /// 64 KiB: covers a single server DTO with environment variables and
 /// settings payloads, with headroom for JSON envelope overhead.
@@ -174,11 +174,12 @@ async fn write_server(
                     );
                 }
                 let service =
-                    mom_core::mcp_proxy::config::ProxyServiceConfig::try_from(body.server)
-                        .map_err(|error| {
+                    mom_core::mcp_proxy::dto::server_config_from_dto(body.server).map_err(
+                        |error| {
                             error.with_outcome(mom_core::error::MutationDisposition::NotDispatched)
-                        })?;
-                let response = McpProxyServerDto::from(&service);
+                        },
+                    )?;
+                let response = mom_core::mcp_proxy::dto::server_dto_from_config(&service);
                 if let Some(index) = index {
                     config.services[index] = service;
                 } else {
@@ -314,7 +315,14 @@ async fn state(State(owner): State<Arc<Management>>) -> Response {
     let (Some(proxy), Some(http)) = (owner.hooks.proxy.clone(), owner.hooks.http.clone()) else {
         return unavailable();
     };
-    let task = async move { mom_core::mcp_proxy::dto::proxy_state(&proxy, &http).await };
+    let settings = http.settings().await;
+    let snapshot = ProxyHttpSnapshot {
+        bound_addr: http.bound_addr().await,
+        port: settings.port,
+        allow_lan: settings.allow_lan,
+        auth_ready: http.auth_ready(),
+    };
+    let task = async move { mom_core::mcp_proxy::dto::proxy_state(&proxy, snapshot).await };
     match owner.work.run(task).await {
         Ok(Ok(data)) => Json(json!({"ok":true,"data":data})).into_response(),
         Ok(Err(error)) | Err(error) => core_failure(error),
@@ -405,7 +413,7 @@ async fn server(
                 .services
                 .iter()
                 .find(|service| service.id == id)
-                .map(McpProxyServerDto::from)
+                .map(|s| mom_core::mcp_proxy::dto::server_dto_from_config(s))
                 .ok_or_else(|| mom_core::error::AppError::not_found("Proxy server not found"))
         })
         .await

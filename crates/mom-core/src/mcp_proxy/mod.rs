@@ -1,7 +1,8 @@
 pub mod config;
+pub mod dto;
 pub mod http;
 pub mod process;
-pub mod session;
+mod session;
 
 #[cfg(test)]
 mod tests;
@@ -19,16 +20,30 @@ use crate::error::AppError;
 use crate::logging::{operation, record, LogStatus, LogType};
 use crate::mcp_proxy::config::{GatewaySettings, ProxyConfig};
 use crate::mcp_proxy::process::{CloseReason, OwnerBudget, ProcessOwner};
-use crate::mcp_proxy::session::{LegacySessionManager, Observation};
+use crate::mcp_proxy::session::{
+    finish_cleanup, LegacySessionManager, Observation,
+};
 use crate::paths::ConfigPaths;
 
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Service-owned observational snapshot of unit budget and legacy session
+/// state. DTOs consume these values; they never reach into the budget or
+/// session manager directly.
+#[derive(Debug, Clone)]
+pub struct ProxyRuntimeMetrics {
+    pub active_units: usize,
+    pub available_units: usize,
+    pub max_units: usize,
+    pub active_sessions: usize,
+    pub session_counts_by_service: HashMap<String, usize>,
+}
 
 #[derive(Clone)]
 pub struct ProxyService {
     config_path: PathBuf,
     invalid_source: bool,
-    config: Arc<RwLock<ProxyConfig>>,
+    pub(super) config: Arc<RwLock<ProxyConfig>>,
     budget: OwnerBudget,
     legacy_sessions: LegacySessionManager,
     shutdown_token: Arc<Mutex<CancellationToken>>,
@@ -99,10 +114,6 @@ impl ProxyService {
         self.config.read().await.clone()
     }
 
-    pub fn router(&self) -> axum::Router {
-        http::create_router(self.clone())
-    }
-
     pub fn budget(&self) -> &OwnerBudget {
         &self.budget
     }
@@ -115,8 +126,39 @@ impl ProxyService {
         !self.invalid_source
     }
 
-    pub fn legacy_sessions(&self) -> &LegacySessionManager {
+    pub(super) fn legacy_sessions(&self) -> &LegacySessionManager {
         &self.legacy_sessions
+    }
+
+    pub async fn runtime_metrics(&self) -> ProxyRuntimeMetrics {
+        ProxyRuntimeMetrics {
+            active_units: self.budget.used_permits(),
+            available_units: self.budget.available_permits(),
+            max_units: self.budget.total_permits(),
+            active_sessions: self.legacy_sessions.active_count().await,
+            session_counts_by_service: self.legacy_sessions.session_counts_by_service().await,
+        }
+    }
+
+    /// Acquire a read guard on the config for callers that need to hold the
+    /// lock across multiple field reads (e.g. service lookup in a hot path).
+    pub(super) async fn config_read(
+        &self,
+    ) -> tokio::sync::RwLockReadGuard<'_, crate::mcp_proxy::config::ProxyConfig> {
+        self.config.read().await
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_events(&mut self, tx: tokio::sync::mpsc::UnboundedSender<Observation>) {
+        self.events = Some(tx);
+    }
+
+    pub(super) fn events(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Observation>> {
+        self.events.clone()
+    }
+
+    pub(super) fn admission(&self) -> Arc<RwLock<()>> {
+        self.admission.clone()
     }
 
     pub fn generation(&self) -> u64 {
@@ -341,7 +383,7 @@ impl ProxyService {
             if disabling {
                 self.drain_requests().await
             } else {
-                session::finish_cleanup(
+                finish_cleanup(
                     futures::future::join_all(
                         changed_services
                             .iter()
@@ -438,6 +480,13 @@ impl ProxyService {
     }
 }
 
+/// Build the MCP proxy router from a service handle. Kept outside
+/// `impl ProxyService` so state definition and route assembly stay separate:
+/// handlers consume `ProxyService` one-way, `ProxyService` never builds routing.
+pub fn router(service: ProxyService) -> axum::Router {
+    http::create_router(service)
+}
+
 fn cleanup_timeout(message: &'static str) -> AppError {
     record(
         LogType::McpProxy,
@@ -446,4 +495,3 @@ fn cleanup_timeout(message: &'static str) -> AppError {
     );
     AppError::configuration(message)
 }
-pub mod dto;

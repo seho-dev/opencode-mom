@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -7,56 +6,13 @@ use serde_json::{Map, Value};
 
 use crate::document::{JsoncDoc, OPENCODE_SCHEMA};
 use crate::error::AppError;
+use crate::model_ref::{validate_id, IdKind};
 use crate::models::{ModelDef, ProviderDef};
 
 pub mod editor;
 
-/// A stable OpenCode model reference. Only `provider/model` is valid.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ModelRef {
-    pub provider_id: String,
-    pub model_id: String,
-}
-
-impl ModelRef {
-    pub fn new(
-        provider_id: impl Into<String>,
-        model_id: impl Into<String>,
-    ) -> Result<Self, AppError> {
-        let provider_id = provider_id.into();
-        let model_id = model_id.into();
-        validate_id(&provider_id, IdKind::Provider)?;
-        validate_id(&model_id, IdKind::Model)?;
-        Ok(Self {
-            provider_id,
-            model_id,
-        })
-    }
-
-    pub fn parse(value: &str) -> Result<Self, AppError> {
-        // V2 selectors may carry a `#variant` suffix; it is not part of the model identity.
-        let value = value.split('#').next().unwrap_or(value);
-        let (provider_id, model_id) = value
-            .split_once('/')
-            .filter(|(provider_id, model_id)| !provider_id.is_empty() && !model_id.is_empty())
-            .ok_or_else(|| invalid_model_ref(value))?;
-        Self::new(provider_id, model_id)
-    }
-
-    pub fn as_str(&self) -> String {
-        format!("{}/{}", self.provider_id, self.model_id)
-    }
-}
-
-impl fmt::Display for ModelRef {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.as_str())
-    }
-}
-
-fn invalid_model_ref(value: &str) -> AppError {
-    AppError::validation(format!("invalid model reference: {value}"))
-}
+// ModelRef and related reference types live in `model_ref` to avoid import cycles.
+pub use crate::model_ref::ModelRef;
 
 pub fn list_providers(opencode_file: &Path) -> Result<Vec<ProviderDef>, AppError> {
     providers_from_root(JsoncDoc::read(opencode_file, OPENCODE_SCHEMA)?.raw())
@@ -572,27 +528,6 @@ fn validate_provider(provider: &ProviderDef) -> Result<(), AppError> {
     }
 
     Ok(())
-}
-
-enum IdKind {
-    Provider,
-    Model,
-}
-
-fn validate_id(value: &str, kind: IdKind) -> Result<(), AppError> {
-    // V2 model IDs may contain `/` (e.g. openrouter/anthropic/claude) but never `#`.
-    if !(value.is_empty()
-        || value.trim() != value
-        || value.contains('#')
-        || (matches!(kind, IdKind::Provider) && value.contains('/'))
-        || value.chars().any(char::is_whitespace))
-    {
-        return Ok(());
-    }
-    Err(match kind {
-        IdKind::Provider => AppError::validation(format!("invalid provider ID: {value}")),
-        IdKind::Model => AppError::validation(format!("invalid model ID: {value}")),
-    })
 }
 
 fn ensure_model_exists(root: &Map<String, Value>, model_ref: &ModelRef) -> Result<(), AppError> {

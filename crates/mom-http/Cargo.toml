@@ -3,6 +3,7 @@ name = "mom-http"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.90"
+autotests = false
 
 [features]
 embedded-spa = []
@@ -26,3 +27,35 @@ sha2 = "0.10"
 [dev-dependencies]
 tempfile = "3"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
+
+[[test]]
+name = "auth"
+path = "tests/auth/main.rs"
+
+[[test]]
+name = "config"
+path = "tests/config/main.rs"
+
+[[test]]
+name = "providers"
+path = "tests/providers/main.rs"
+
+[[test]]
+name = "services"
+path = "tests/services/main.rs"
+
+[[test]]
+name = "plugin"
+path = "tests/plugin/main.rs"
+
+[[test]]
+name = "upstream"
+path = "tests/upstream/main.rs"
+
+[[test]]
+name = "app"
+path = "tests/app/main.rs"
+
+[[test]]
+name = "spa"
+path = "tests/spa/main.rs"

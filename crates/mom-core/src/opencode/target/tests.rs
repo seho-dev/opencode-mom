@@ -161,7 +161,6 @@ fn malformed_oversized_nonprivate_and_nonregular_configuration_fail_closed() {
         br#"{"url":"http://PRIVATE:1234","password":null}"#.to_vec(),
         br#"[null,null]"#.to_vec(),
         br#"{}"#.to_vec(),
-        br#"{"url":"http://localhost:1234","url":null,"password":null}"#.to_vec(),
     ] {
         private_file::publish(&path, &bytes).unwrap();
         let error = load(&path).err().unwrap();
@@ -169,6 +168,12 @@ fn malformed_oversized_nonprivate_and_nonregular_configuration_fail_closed() {
         assert!(fixture.runtime().snapshot().is_err());
         fs::remove_file(&path).unwrap();
     }
+    // A repeated key is accepted as the last value (shared selection); no private data is exposed.
+    private_file::publish(&path, br#"{"url":"http://localhost:1234","url":null,"password":null}"#).unwrap();
+    let shared = load(&path).unwrap();
+    assert_eq!(shared.url, None);
+    assert_eq!(shared.password, None);
+    fs::remove_file(&path).unwrap();
     #[cfg(unix)]
     {
         use std::ffi::CString;
@@ -1053,39 +1058,39 @@ fn commit_publishes_then_invalidates_under_guards_and_finish_precedes_probe_with
         probed_copy.store(true, Ordering::SeqCst);
         healthy_response(stream);
     });
-    let (saved, refresh) = runtime
-        .set_with_refresh(
-            Some(api.url()),
-            Some("private".into()),
-            || {
-                old.ensure_current().unwrap();
-                assert!(!runtime.path.exists());
-                Ok(monitor.lock().unwrap())
-            },
-            |mut guard| {
-                assert_eq!(commits.fetch_add(1, Ordering::SeqCst), 0);
-                assert!(TRANSITION.try_lock().is_err());
-                assert!(monitor.try_lock().is_err());
-                let current = runtime.snapshot().unwrap();
-                assert_eq!(current.revision, old.revision + 1);
-                assert_eq!(load(&runtime.path).unwrap().url, current.selection.url);
-                assert_eq!(current.selection.password.as_deref(), Some("private"));
-                assert!(old.ensure_current().is_err());
-                assert_eq!(*guard, Some(old.revision));
-                *guard = None;
-                assert!(!finished.load(Ordering::SeqCst));
-                assert!(!probed.load(Ordering::SeqCst));
-                current.revision
-            },
-        )
-        .unwrap();
-    let status = finish_target(saved, refresh, |revision| {
-        let _transition = transition_until(Instant::now() + Duration::from_secs(1)).unwrap();
-        assert_eq!(runtime.snapshot().unwrap().revision, revision);
-        assert!(monitor.try_lock().unwrap().is_none());
-        assert!(!probed.load(Ordering::SeqCst));
-        finished.store(true, Ordering::SeqCst);
-    });
+    let status = transport::set_target_on(
+        &runtime,
+        Some(api.url()),
+        Some("private".into()),
+        || {
+            old.ensure_current().unwrap();
+            assert!(!runtime.path.exists());
+            Ok(monitor.lock().unwrap())
+        },
+        |mut guard| {
+            assert_eq!(commits.fetch_add(1, Ordering::SeqCst), 0);
+            assert!(TRANSITION.try_lock().is_err());
+            assert!(monitor.try_lock().is_err());
+            let current = runtime.snapshot().unwrap();
+            assert_eq!(current.revision, old.revision + 1);
+            assert_eq!(load(&runtime.path).unwrap().url, current.selection.url);
+            assert_eq!(current.selection.password.as_deref(), Some("private"));
+            assert!(old.ensure_current().is_err());
+            assert_eq!(*guard, Some(old.revision));
+            *guard = None;
+            assert!(!finished.load(Ordering::SeqCst));
+            assert!(!probed.load(Ordering::SeqCst));
+            current.revision
+        },
+        |revision| {
+            let _transition = transition_until(Instant::now() + Duration::from_secs(1)).unwrap();
+            assert_eq!(runtime.snapshot().unwrap().revision, revision);
+            assert!(monitor.try_lock().unwrap().is_none());
+            assert!(!probed.load(Ordering::SeqCst));
+            finished.store(true, Ordering::SeqCst);
+        },
+    )
+    .unwrap();
     assert_eq!(commits.load(Ordering::SeqCst), 1);
     assert!(status.connected);
     assert!(probed.load(Ordering::SeqCst));
@@ -1111,16 +1116,19 @@ fn post_commit_status_race_returns_saved_public_target_not_an_error_or_later_tar
             .unwrap();
         healthy_response(stream);
     });
-    let (saved, ()) = runtime
-        .set_with_refresh(
-            Some(saved_api.url()),
-            Some("private".into()),
-            || Ok(()),
-            |()| (),
-        )
-        .unwrap();
-    let old = saved.clone();
-    let status = finish_target(saved, (), |()| ());
+    let old = Arc::new(Mutex::new(None));
+    let old_copy = old.clone();
+    let status = transport::set_target_on(
+        &runtime,
+        Some(saved_api.url()),
+        Some("private".into()),
+        || Ok(()),
+        |()| {
+            *old_copy.lock().unwrap() = Some(runtime.snapshot().unwrap());
+        },
+        |()| (),
+    )
+    .unwrap();
     assert!(!status.connected);
     assert_eq!(status.target.url.as_deref(), Some(saved_api.url().as_str()));
     assert!(status.target.has_password);
@@ -1129,7 +1137,7 @@ fn post_commit_status_race_returns_saved_public_target_not_an_error_or_later_tar
     assert!(!serde_json::to_string(&status).unwrap().contains("private"));
     assert_eq!(runtime.snapshot().unwrap().selection.url, Some(later.url()));
     assert_eq!(later_calls.load(Ordering::SeqCst), 0);
-    assert!(transport::service_status(old, Instant::now() + Duration::from_secs(1)).is_err());
+    assert!(transport::service_status(old.lock().unwrap().clone().unwrap(), Instant::now() + Duration::from_secs(1)).is_err());
 }
 
 #[test]

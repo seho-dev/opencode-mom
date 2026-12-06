@@ -207,18 +207,9 @@ impl HttpServer {
             return Err(AppError::configuration("invalid MOM HTTP configuration"));
         }
 
-        let mut config: HttpConfig = serde_json::from_value(value.clone())
+        let config: HttpConfig = serde_json::from_value(value)
             .map_err(|_| AppError::configuration("invalid MOM HTTP configuration"))?;
         config.settings.validate()?;
-        if !value
-            .as_object()
-            .is_some_and(|object| object.contains_key("auth"))
-        {
-            config.auth.token_verifier = crate::mcp_proxy::config::legacy_http_verifier(
-                &config_path.with_file_name("mcp-proxy.json"),
-            )?;
-            publish_config(&config_path, &config)?;
-        }
 
         if config
             .auth

@@ -8,17 +8,24 @@ Integrates CLI discovery and guarded upgrades with one selected local OpenCode s
 
 ```text
 opencode/
-├── mod.rs             # Public boundary and DTO exports
-├── target.rs          # Private target persistence and revisions
-├── transport.rs       # Pinned authenticated local HTTP
-├── models.rs          # Service catalog and configured metadata
-├── reload.rs          # Non-retried reload
-├── active.rs          # Validated running-session map
-├── generate.rs        # One-shot prompt assistance
-├── island.rs          # Async Island API boundary
-├── island/            # Projection, SSE and synthetic tests
-├── token_usage.rs     # Bounded paging and fork attribution
-└── token_usage/       # Usage fixtures and regression tests
+├── mod.rs                  # Public boundary and DTO exports
+├── binary.rs               # Ordered CLI discovery
+├── active/                 # Validated running-session map and service tests
+├── command/                # Bounded child-output collection and tests
+├── generate/               # One-shot prompt assistance and tests
+├── installation/           # Ownership inspection, upgrades, and tests
+├── island/                 # Async Island API: projection, SSE, and synthetic tests
+├── models/                 # Service catalog, configured metadata, and tests
+├── plugins/                # Plugin spec, global/removal helpers, and tests
+├── reload/                 # Non-retried reload and tests
+├── target/                 # Private target persistence, revisions, and runtime
+│   ├── mod.rs              # Statics, free fns, JsonObject, re-exports
+│   ├── persistence.rs      # Selection, load/persist/validate/updated
+│   ├── runtime.rs          # State, TargetRuntime, SideEffectReservation, Snapshot
+│   ├── windows.rs          # Windows-specific file protection (cfg(windows))
+│   └── tests.rs            # Target tests
+├── token_usage/            # Bounded paging, fork attribution, cache, and tests
+└── transport/              # Pinned authenticated local HTTP and tests
 ```
 
 All portable OpenCode modules now live in `crates/mom-core/src/opencode`. The desktop uses these modules directly, sharing the target transition and upgrade locks. Native monitor preparations remain in desktop owner hooks.
@@ -26,12 +33,12 @@ All portable OpenCode modules now live in `crates/mom-core/src/opencode`. The de
 The core modules include:
 
 - `binary.rs` — Ordered CLI discovery
-- `command.rs` — Bounded child-output collection
-- `installation.rs` — Ownership inspection and upgrades
-- `active.rs` — Strict shared active-session JSON parser
-- `target.rs`, `transport.rs` — Target publication, identity reservations and authenticated transport
-- `models.rs`, `reload.rs`, `plugins.rs`, `token_usage.rs` — Portable service operations
-- `generate.rs`, `island.rs` — Tokio-based prompt and Island API clients
+- `command/` — Bounded child-output collection
+- `installation/` — Ownership inspection and upgrades
+- `active/` — Strict shared active-session JSON parser
+- `target/`, `transport/` — Target publication, identity reservations and authenticated transport
+- `models/`, `reload/`, `plugins/`, `token_usage/` — Portable service operations
+- `generate/`, `island/` — Tokio-based prompt and Island API clients
 
 The desktop active-session service uses the shared parser. The upgrade lock is owned by mom-core.
 
@@ -39,11 +46,11 @@ The desktop active-session service uses the shared parser. The upgrade lock is o
 
 | Responsibility | File | Description |
 | :--- | :--- | :--- |
-| Target authority | `target.rs`, `transport.rs` | Persist private selections and pin validated identity, credentials, and revision. |
-| CLI ownership | `binary.rs`, `installation.rs`, `command.rs` | Resolve binaries and bound inspection, collection, and explicit upgrades. |
-| Service reads | `models.rs`, `active.rs`, `token_usage.rs` | Validate catalog, active-work, and usage responses. |
-| Mutating requests | `reload.rs`, `generate.rs` | Perform explicit bounded operations without automatic write retries. |
-| Island lane | `island.rs`, `island/` | Project public data and preserve cancellation through asynchronous actions and SSE. |
+| Target authority | `target/`, `transport/` | Persist private selections and pin validated identity, credentials, and revision. |
+| CLI ownership | `binary.rs`, `installation/`, `command/` | Resolve binaries and bound inspection, collection, and explicit upgrades. |
+| Service reads | `models/`, `active/`, `token_usage/` | Validate catalog, active-work, and usage responses. |
+| Mutating requests | `reload/`, `generate/` | Perform explicit bounded operations without automatic write retries. |
+| Island lane | `island/` | Project public data and preserve cancellation through asynchronous actions and SSE. |
 
 ## Conventions
 
@@ -54,7 +61,7 @@ The desktop active-session service uses the shared parser. The upgrade lock is o
 - **Write safety**: Guard fresh identities and cancellation through dispatch, never retry possibly accepted writes or billable generation, and require explicit consent plus fresh server state for privileged answers.
 - **Bounded data**: Apply shared deadlines, response and concurrency limits, validated identifiers, and fork-aware attribution; fail rather than publish partial usage, malformed state, or private provider/tool data.
 - **Installation**: Upgrade only explicitly requested, proven supported installations with expected path/version guards; never use sudo, upgrade bundled binaries, alter service lifecycle, or run real upgrades in tests.
-- **Installation location**: `binary.rs`, `command.rs`, and `installation.rs` live in `crates/mom-core/src/opencode`. The upgrade lock is owned by mom-core.
+- **Installation location**: `binary.rs`, `command/`, and `installation/` live in `crates/mom-core/src/opencode`. The upgrade lock is owned by mom-core.
 
 ## Details
 

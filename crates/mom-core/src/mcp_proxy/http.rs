@@ -6,7 +6,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use rmcp::model::*;
-use rmcp::transport::streamable_http_server::session::{ServerSseMessage, SessionManager};
+use rmcp::transport::streamable_http_server::session::ServerSseMessage;
 use rmcp::transport::OneshotTransport;
 use rmcp::RoleServer;
 use tokio_util::sync::CancellationToken;
@@ -20,21 +20,40 @@ use crate::mcp_proxy::ProxyService;
 
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024; // 8 MiB
 
+/// Narrow Axum state for the MCP proxy routes. Wraps the service so the HTTP
+/// layer only reaches for what the router needs, not the full `ProxyService`
+/// surface (no config writes, shutdown, or generation bumps from handlers).
 #[derive(Clone)]
-pub struct HttpState {
-    pub budget: OwnerBudget,
-    pub legacy_sessions: LegacySessionManager,
-    pub shutdown_token: CancellationToken,
-    pub proxy_token: CancellationToken,
-    pub events: Option<tokio::sync::mpsc::UnboundedSender<Observation>>,
-    pub admission: std::sync::Arc<tokio::sync::RwLock<()>>,
+pub struct ProxyHttpState {
+    service: ProxyService,
+}
+
+impl ProxyHttpState {
+    pub(super) fn new(service: ProxyService) -> Self {
+        Self { service }
+    }
+
+    pub(super) fn service(&self) -> &ProxyService {
+        &self.service
+    }
+}
+
+/// Per-request runtime bundle assembled by `dispatch_mcp` and threaded into handlers.
+#[derive(Clone)]
+struct HttpState {
+    budget: OwnerBudget,
+    legacy_sessions: LegacySessionManager,
+    shutdown_token: CancellationToken,
+    proxy_token: CancellationToken,
+    events: Option<tokio::sync::mpsc::UnboundedSender<Observation>>,
+    admission: std::sync::Arc<tokio::sync::RwLock<()>>,
 }
 
 pub fn create_router(proxy_state: ProxyService) -> axum::Router {
     axum::Router::new()
         .route("/mcp-proxy", axum::routing::any(handle_mcp))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .with_state(proxy_state)
+        .with_state(ProxyHttpState::new(proxy_state))
 }
 
 fn extract_server_id(query_str: &str) -> Result<String, StatusCode> {
@@ -97,7 +116,7 @@ fn legacy_sse_event(
 }
 
 async fn handle_mcp(
-    State(proxy): State<ProxyService>,
+    State(proxy_http): State<ProxyHttpState>,
     Extension(http): Extension<HttpContext>,
     req: Request,
 ) -> Response {
@@ -107,7 +126,7 @@ async fn handle_mcp(
         LogStatus::Success,
         "mcp_proxy_request_received",
     );
-    let response = dispatch_mcp(proxy, http, req).await;
+    let response = dispatch_mcp(proxy_http, http, req).await;
     let result = if response.status().is_success() {
         Ok(())
     } else {
@@ -131,8 +150,9 @@ async fn handle_mcp(
     response
 }
 
-async fn dispatch_mcp(proxy: ProxyService, http: HttpContext, req: Request) -> Response {
-    let config_guard = proxy.config.read().await;
+async fn dispatch_mcp(proxy_http: ProxyHttpState, http: HttpContext, req: Request) -> Response {
+    let proxy = proxy_http.service();
+    let config_guard = proxy.config_read().await;
     let gateway = &config_guard.gateway;
     let proxy_token = proxy.request_token().await;
     let mut state = HttpState {
@@ -140,8 +160,8 @@ async fn dispatch_mcp(proxy: ProxyService, http: HttpContext, req: Request) -> R
         legacy_sessions: proxy.legacy_sessions().clone(),
         shutdown_token: http.shutdown_token,
         proxy_token,
-        events: proxy.events.clone(),
-        admission: proxy.admission.clone(),
+        events: proxy.events(),
+        admission: proxy.admission(),
     };
     if state.shutdown_token.is_cancelled() || state.proxy_token.is_cancelled() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -242,7 +262,7 @@ async fn handle_legacy(
                 Err(_) => return StatusCode::TOO_MANY_REQUESTS.into_response(),
             };
 
-            let session = match state
+            let pending = match state
                 .legacy_sessions
                 .create_session(
                     &service,
@@ -254,24 +274,24 @@ async fn handle_legacy(
                 )
                 .await
             {
-                Ok(s) => s,
+                Ok(p) => p,
                 Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             };
-            let pending = state.legacy_sessions.pending_session(session.clone());
+            let session_id = pending.session_id().clone();
 
             let initialized = tokio::select! {
                 biased;
                 _ = state.shutdown_token.cancelled() => {
-                    let _ = state.legacy_sessions.close_session(&session.id).await;
+                    let _ = state.legacy_sessions.close_session(&session_id).await;
 
                     return StatusCode::SERVICE_UNAVAILABLE.into_response();
                 }
                 _ = state.proxy_token.cancelled() => {
-                    let _ = state.legacy_sessions.close_session(&session.id).await;
+                    let _ = state.legacy_sessions.close_session(&session_id).await;
 
                     return StatusCode::SERVICE_UNAVAILABLE.into_response();
                 }
-                result = session.manager.initialize_session(&session.id, message) => result,
+                result = pending.session().initialize(message) => result,
             };
             let result = match initialized {
                 Ok(res) => res,
@@ -281,7 +301,7 @@ async fn handle_legacy(
                         LogStatus::Error,
                         "mcp_proxy_initialize_failed",
                     );
-                    let _ = state.legacy_sessions.close_session(&session.id).await;
+                    let _ = state.legacy_sessions.close_session(&session_id).await;
 
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
                 }
@@ -293,7 +313,7 @@ async fn handle_legacy(
             };
             let response = Response::builder()
                 .status(StatusCode::OK)
-                .header("Mcp-Session-Id", session.id.as_ref())
+                .header("Mcp-Session-Id", session_id.as_ref())
                 .header("Content-Type", "application/json")
                 .body(Body::from(body));
             return match response {
@@ -319,7 +339,7 @@ async fn handle_legacy(
             return StatusCode::NOT_FOUND.into_response();
         };
 
-        if session.service_id != service.id {
+        if !session.matches_service(&service.id) {
             return StatusCode::NOT_FOUND.into_response();
         }
 
@@ -327,7 +347,7 @@ async fn handle_legacy(
 
         match message {
             JsonRpcMessage::Request(_) => {
-                let sse_stream = match session.manager.create_stream(&session.id, message).await {
+                let sse_stream = match session.create_stream(message).await {
                     Ok(stream) => stream,
                     Err(_) => return StatusCode::NOT_FOUND.into_response(),
                 };
@@ -341,12 +361,7 @@ async fn handle_legacy(
                 sse_response(event_stream, state.shutdown_token, state.proxy_token)
             }
             JsonRpcMessage::Notification(_) | JsonRpcMessage::Response(_) => {
-                if session
-                    .manager
-                    .accept_message(&session.id, message)
-                    .await
-                    .is_err()
-                {
+                if session.accept_message(message).await.is_err() {
                     return StatusCode::NOT_FOUND.into_response();
                 }
                 StatusCode::ACCEPTED.into_response()
@@ -362,13 +377,13 @@ async fn handle_legacy(
             return StatusCode::NOT_FOUND.into_response();
         };
 
-        if session.service_id != service.id {
+        if !session.matches_service(&service.id) {
             return StatusCode::NOT_FOUND.into_response();
         }
 
         session.touch().await;
 
-        let sse_stream = match session.manager.create_standalone_stream(&session.id).await {
+        let sse_stream = match session.create_standalone_stream().await {
             Ok(stream) => stream,
             Err(_) => return StatusCode::NOT_FOUND.into_response(),
         };
@@ -384,7 +399,7 @@ async fn handle_legacy(
             return StatusCode::NOT_FOUND.into_response();
         };
 
-        if session.service_id != service.id {
+        if !session.matches_service(&service.id) {
             return StatusCode::NOT_FOUND.into_response();
         }
 

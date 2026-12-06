@@ -56,7 +56,7 @@ pub(crate) struct IslandState {
 }
 
 #[derive(Default)]
-struct Cache {
+pub(super) struct Cache {
     generation: u64,
     enabled: bool,
     view: IslandView,
@@ -90,11 +90,16 @@ impl Cache {
         }
     }
 
-    fn current(&self, generation: u64) -> bool {
+    pub(super) fn current(&self, generation: u64) -> bool {
         self.enabled && self.generation == generation
     }
 
-    fn set_view(
+    /// Returns `(enabled, generation)` for transition validation.
+    pub(super) fn state(&self) -> (bool, u64) {
+        (self.enabled, self.generation)
+    }
+
+    pub(super) fn set_view(
         &mut self,
         generation: u64,
         view: IslandView,
@@ -112,9 +117,55 @@ impl Cache {
         Ok(previous)
     }
 
-    fn collapse(&mut self) {
+    pub(super) fn collapse(&mut self) {
         self.view = IslandView::Compact;
         self.selected_session = None;
+    }
+
+    /// Clear the selected session and attempt reconnect; returns new generation on success.
+    /// No-op when not enabled — matches `TargetRefresh::invalidate` semantics.
+    pub(crate) fn invalidate_selection(&mut self) -> Option<u64> {
+        if !self.enabled {
+            return None;
+        }
+        self.selected_session = None;
+        self.reconnect().ok()
+    }
+
+    /// Commit a verified native placement after readback. Returns the pre-commit
+    /// view/session pair so focus failures can restore it.
+    pub(super) fn commit_placement(
+        &mut self,
+        generation: u64,
+        view: IslandView,
+        notch_width: f64,
+        top_inset: f64,
+    ) -> Result<(IslandView, Option<String>), AppError> {
+        let previous = self.set_view(generation, view)?;
+        self.notch_width = notch_width;
+        self.top_inset = top_inset;
+        Ok(previous)
+    }
+
+    /// Restore a view/session pair after a failed explicit-expansion focus.
+    pub(super) fn restore_view(&mut self, generation: u64, previous: (IslandView, Option<String>)) {
+        if self.current(generation) {
+            self.view = previous.0;
+            self.selected_session = previous.1;
+        }
+    }
+
+    pub(super) fn current_view(&self) -> IslandView {
+        self.view
+    }
+
+    /// Bump and return the snapshot revision, guarded by the connection generation.
+    pub(super) fn advance_revision(&mut self, generation: u64) -> Result<u64, AppError> {
+        if !self.current(generation) {
+            return Err(disabled());
+        }
+        self.revision += 1;
+        Ok(self.revision)
     }
 
     fn invalidate_api(&mut self) {
@@ -131,8 +182,7 @@ impl Cache {
         self.action_cancel = Some(watch::channel(false).0);
     }
 
-    fn stop(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
+    pub(super) fn stop(&mut self) {        self.generation = self.generation.wrapping_add(1);
         self.enabled = false;
         self.collapse();
         self.connection = None;
@@ -186,6 +236,26 @@ impl Cache {
         self.connection = Some("error");
         self.error = Some("Mini Island window could not be created".into());
         true
+    }
+
+    // Test seams for the window module's delayed-destroy regression.
+    #[cfg(test)]
+    fn test_enable(&mut self) {
+        self.enabled = true;
+        self.connection = Some("connecting");
+    }
+
+    #[cfg(test)]
+    fn test_assert_stopped(&self) {
+        assert!(!self.enabled);
+        assert!(self.cancel.is_none());
+        assert!(self.api.is_none());
+        assert_eq!(self.connection, Some("error"));
+    }
+
+    #[cfg(test)]
+    fn test_generation(&self) -> u64 {
+        self.generation
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -379,11 +449,7 @@ pub(crate) struct TargetRefresh<'a>(MutexGuard<'a, Cache>);
 
 impl TargetRefresh<'_> {
     pub(crate) fn invalidate(mut self) -> Option<u64> {
-        if !self.0.enabled {
-            return None;
-        }
-        self.0.selected_session = None;
-        self.0.reconnect().ok()
+        self.0.invalidate_selection()
     }
 }
 
@@ -399,6 +465,14 @@ impl Default for IslandService {
 }
 
 impl IslandService {
+    fn new(notifications: Weak<Mutex<Option<AppHandle>>>) -> Self {
+        Self {
+            cache: Arc::new(Mutex::new(Cache::default())),
+            task: Mutex::new(None),
+            mutations: tokio::sync::Mutex::new(()),
+            notifications,
+        }
+    }
     #[cfg(feature = "native-safety-test")]
     pub(crate) fn generation_for_safety_test(&self) -> u64 {
         lock(&self.cache).generation
@@ -476,7 +550,7 @@ impl IslandService {
                 window::invalidate(false);
                 window::reconcile(app, true);
                 service.start_monitor(generation);
-                changed(app);
+                dispatch_changed(&service.cache, app);
             }
 
             Ok(())
@@ -535,7 +609,7 @@ impl IslandService {
                 (cache.generation, cache.view)
             };
 
-            match window::open(app, mode) {
+            match window::open(app, mode, &self.cache, &self.notifications) {
                 Ok(placement) => {
                     let mut cache = lock(&self.cache);
                     if !cache.current(generation) {
@@ -855,7 +929,7 @@ impl IslandService {
             window::invalidate(false);
             window::reconcile(app, true);
             self.start_monitor(generation);
-            changed(app);
+            dispatch_changed(&self.cache, app);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = app;
@@ -913,7 +987,7 @@ impl IslandService {
             cache.publish(generation, revision, snapshot)
         };
         if published {
-            changed(app);
+            dispatch_changed(&self.cache, app);
         }
 
         Ok(())
@@ -927,13 +1001,7 @@ impl Drop for IslandService {
 }
 
 fn next_revision(cache: &Mutex<Cache>, generation: u64) -> Result<u64, AppError> {
-    let mut cache = lock(cache);
-    if !cache.current(generation) {
-        return Err(disabled());
-    }
-    cache.revision += 1;
-
-    Ok(cache.revision)
+    lock(cache).advance_revision(generation)
 }
 
 fn persist_enabled(paths: &ConfigPaths, enabled: bool) -> Result<(), AppError> {
@@ -943,26 +1011,24 @@ fn persist_enabled(paths: &ConfigPaths, enabled: bool) -> Result<(), AppError> {
     models::save_config(&paths.config_file(), &config)
 }
 
-fn changed(app: &AppHandle) {
+pub(super) fn dispatch_changed(cache: &Arc<Mutex<Cache>>, app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
-        let Some(service) = app.try_state::<IslandService>() else {
-            return;
-        };
         let generation = {
-            let cache = lock(&service.cache);
-            if !cache.enabled {
+            let c = lock(cache);
+            if !c.enabled {
                 return;
             }
-            cache.generation
+            c.generation
         };
         let handle = app.clone();
+        let cache_weak = Arc::downgrade(cache);
         if app
             .run_on_main_thread(move || {
-                let Some(service) = handle.try_state::<IslandService>() else {
+                let Some(cache) = cache_weak.upgrade() else {
                     return;
                 };
-                let current = lock(&service.cache).current(generation);
+                let current = lock(&cache).current(generation);
                 if current && handle.get_webview_window("island").is_some() {
                     window::changed(&handle);
                 }
@@ -974,7 +1040,10 @@ fn changed(app: &AppHandle) {
     }
 
     #[cfg(not(target_os = "macos"))]
-    let _ = app;
+    {
+        let _ = cache;
+        let _ = app;
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1011,7 +1080,7 @@ async fn monitor(
             }
             state.fail(generation);
             drop(state);
-            notify(&notifications);
+            notify(&notifications, &cache);
         }
 
         let delay = delays[failures.min(delays.len() - 1)];
@@ -1028,7 +1097,7 @@ async fn monitor(
 #[cfg(target_os = "macos")]
 async fn connected(
     notifications: &Weak<Mutex<Option<AppHandle>>>,
-    cache: &Mutex<Cache>,
+    cache: &Arc<Mutex<Cache>>,
     generation: u64,
 ) -> Result<(), AppError> {
     let api = api::connect().await?;
@@ -1045,7 +1114,7 @@ async fn connected(
         state.api = Some(api.clone());
         state.api_generation
     };
-    notify(notifications);
+    notify(notifications, cache);
     let mut pending = Coalescer::default();
     loop {
         if let Some(wake) = pending.deadline {
@@ -1085,7 +1154,7 @@ async fn connected(
                 pending.notify(&state)
             };
             if notify_visible {
-                notify(notifications);
+                notify(notifications, cache);
             }
             pending = Coalescer::default();
         }
@@ -1100,10 +1169,10 @@ async fn connected(
 }
 
 #[cfg(target_os = "macos")]
-fn notify(notifications: &Weak<Mutex<Option<AppHandle>>>) {
+fn notify(notifications: &Weak<Mutex<Option<AppHandle>>>, cache: &Arc<Mutex<Cache>>) {
     let handle = notifications.upgrade().and_then(|slot| lock(&slot).clone());
     if let Some(app) = handle {
-        changed(&app);
+        dispatch_changed(cache, &app);
     }
 }
 
@@ -1112,8 +1181,7 @@ pub(crate) fn setup(
     paths: &ConfigPaths,
     notifications: Weak<Mutex<Option<AppHandle>>>,
 ) {
-    let mut service = IslandService::default();
-    service.notifications = notifications;
+    let service = IslandService::new(notifications);
     app.manage(service);
 
     match models::load_config(&paths.config_file()) {

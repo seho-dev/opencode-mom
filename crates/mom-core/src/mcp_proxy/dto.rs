@@ -3,6 +3,7 @@ use crate::error::AppError;
 use crate::paths::ConfigPaths;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -75,63 +76,67 @@ fn default_execution_secs() -> u64 {
     300
 }
 
-impl TryFrom<McpProxyServerDto> for ProxyServiceConfig {
-    type Error = AppError;
+/// Boundary conversion: wire DTO to domain config. Kept as a plain function
+/// (not a `TryFrom` impl) so the DTO layer does not own a domain trait impl.
+pub fn server_config_from_dto(dto: McpProxyServerDto) -> Result<ProxyServiceConfig, AppError> {
+    let protocol = parse_protocol(&dto.protocol)?;
+    let cwd = if dto.cwd.is_empty() {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .to_string_lossy()
+            .to_string()
+    } else {
+        dto.cwd
+    };
 
-    fn try_from(dto: McpProxyServerDto) -> Result<Self, Self::Error> {
-        let protocol = match dto.protocol.to_ascii_lowercase().as_str() {
-            "legacy" => ProxyProtocol::Legacy,
-            "modern" => ProxyProtocol::Modern,
-            "auto" => ProxyProtocol::Auto,
-            other => {
-                return Err(AppError::validation(format!(
-                    "unsupported proxy protocol '{other}': expected 'legacy', 'modern', or 'auto'"
-                )));
-            }
-        };
+    Ok(ProxyServiceConfig {
+        id: dto.id,
+        name: dto.name,
+        enabled: dto.enabled,
+        command: dto.command,
+        cwd,
+        environment: dto.env,
+        protocol,
+        timeouts: ServiceTimeouts {
+            startup_secs: dto.startup_timeout,
+            execution_secs: dto.execution_timeout,
+        },
+    })
+}
 
-        let cwd = if dto.cwd.is_empty() {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("/"))
-                .to_string_lossy()
-                .to_string()
-        } else {
-            dto.cwd
-        };
-
-        Ok(ProxyServiceConfig {
-            id: dto.id,
-            name: dto.name,
-            enabled: dto.enabled,
-            command: dto.command,
-            cwd,
-            environment: dto.env,
-            protocol,
-            timeouts: ServiceTimeouts {
-                startup_secs: dto.startup_timeout,
-                execution_secs: dto.execution_timeout,
-            },
-        })
+/// Boundary conversion: domain config to wire DTO.
+pub fn server_dto_from_config(cfg: &ProxyServiceConfig) -> McpProxyServerDto {
+    McpProxyServerDto {
+        id: cfg.id.clone(),
+        name: cfg.name.clone(),
+        enabled: cfg.enabled,
+        command: cfg.command.clone(),
+        cwd: cfg.cwd.clone(),
+        env: cfg.environment.clone(),
+        protocol: protocol_label(&cfg.protocol),
+        startup_timeout: cfg.timeouts.startup_secs,
+        execution_timeout: cfg.timeouts.execution_secs,
     }
 }
 
-impl From<&ProxyServiceConfig> for McpProxyServerDto {
-    fn from(cfg: &ProxyServiceConfig) -> Self {
-        Self {
-            id: cfg.id.clone(),
-            name: cfg.name.clone(),
-            enabled: cfg.enabled,
-            command: cfg.command.clone(),
-            cwd: cfg.cwd.clone(),
-            env: cfg.environment.clone(),
-            protocol: match cfg.protocol {
-                ProxyProtocol::Legacy => "legacy".to_string(),
-                ProxyProtocol::Modern => "modern".to_string(),
-                ProxyProtocol::Auto => "auto".to_string(),
-            },
-            startup_timeout: cfg.timeouts.startup_secs,
-            execution_timeout: cfg.timeouts.execution_secs,
-        }
+fn parse_protocol(value: &str) -> Result<ProxyProtocol, AppError> {
+    match value.to_ascii_lowercase().as_str() {
+        "legacy" => Ok(ProxyProtocol::Legacy),
+        "modern" => Ok(ProxyProtocol::Modern),
+        "auto" => Ok(ProxyProtocol::Auto),
+        other => Err(AppError::validation(format!(
+            "unsupported proxy protocol '{other}': expected 'legacy', 'modern', or 'auto'"
+        ))),
+    }
+}
+
+/// Wire label for a protocol. Single source for the string mapping used in
+/// `McpProxyServerDto` and `McpProxyServerSummaryDto`.
+fn protocol_label(protocol: &ProxyProtocol) -> String {
+    match protocol {
+        ProxyProtocol::Legacy => "legacy".to_string(),
+        ProxyProtocol::Modern => "modern".to_string(),
+        ProxyProtocol::Auto => "auto".to_string(),
     }
 }
 
@@ -151,15 +156,24 @@ pub struct CloseMcpProxyUnitRequest {
     pub expected_generation: u64,
 }
 
+/// HTTP-side facts `proxy_state` needs, so the DTO layer does not depend on
+/// the concrete `HttpServer` type. The caller fills this from its listener.
+#[derive(Debug, Clone, Copy)]
+pub struct ProxyHttpSnapshot {
+    pub bound_addr: Option<SocketAddr>,
+    pub port: u16,
+    pub allow_lan: bool,
+    pub auth_ready: bool,
+}
+
 pub async fn proxy_state(
     proxy: &super::ProxyService,
-    http: &crate::http_server::HttpServer,
+    http: ProxyHttpSnapshot,
 ) -> Result<McpProxyStateDto, AppError> {
     let config = proxy.config().await;
-    let bound = http.bound_addr().await;
-    let settings = http.settings().await;
+    let bound = http.bound_addr;
     let is_running =
-        proxy.source_available() && bound.is_some() && config.gateway.enabled && http.auth_ready();
+        proxy.source_available() && bound.is_some() && config.gateway.enabled && http.auth_ready;
     let actual_state = if !proxy.source_available() {
         "configuration_failed".to_string()
     } else if proxy.cleanup_failed() {
@@ -180,15 +194,15 @@ pub async fn proxy_state(
             .push("MCP runtime cleanup failed; process outcome may be uncertain".to_string());
     }
 
-    if !http.auth_ready() {
+    if !http.auth_ready {
         security_errors.push("MOM HTTP authentication is not configured".to_string());
     }
 
-    if settings.allow_lan {
+    if http.allow_lan {
         security_errors.push("LAN access is enabled (0.0.0.0)".to_string());
     }
 
-    let session_counts = proxy.legacy_sessions().session_counts_by_service().await;
+    let metrics = proxy.runtime_metrics().await;
     let services = config
         .services
         .iter()
@@ -196,12 +210,12 @@ pub async fn proxy_state(
             id: s.id.clone(),
             name: s.name.clone(),
             enabled: s.enabled,
-            protocol: match s.protocol {
-                ProxyProtocol::Legacy => "legacy".to_string(),
-                ProxyProtocol::Modern => "modern".to_string(),
-                ProxyProtocol::Auto => "auto".to_string(),
-            },
-            active_sessions: session_counts.get(&s.id).copied().unwrap_or(0),
+            protocol: protocol_label(&s.protocol),
+            active_sessions: metrics
+                .session_counts_by_service
+                .get(&s.id)
+                .copied()
+                .unwrap_or(0),
         })
         .collect();
 
@@ -211,14 +225,14 @@ pub async fn proxy_state(
         actual_state,
         desired_state: config.gateway.enabled,
         bound_addr: bound.map(|addr| addr.to_string()),
-        port: settings.port,
-        allow_lan: settings.allow_lan,
+        port: http.port,
+        allow_lan: http.allow_lan,
         total_services: config.services.len(),
         enabled_services: config.services.iter().filter(|s| s.enabled).count(),
-        active_sessions: proxy.legacy_sessions().active_count().await,
-        active_units: proxy.budget().used_permits(),
-        available_units: proxy.budget().available_permits(),
-        max_units: proxy.budget().total_permits(),
+        active_sessions: metrics.active_sessions,
+        active_units: metrics.active_units,
+        available_units: metrics.available_units,
+        max_units: metrics.max_units,
         security_errors,
         services,
         revision: config.revision,

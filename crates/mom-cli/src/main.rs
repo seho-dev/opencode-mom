@@ -118,8 +118,8 @@ async fn web(args: &[String], json: bool) -> ExitCode {
             return ExitCode::from(6);
         }
     };
-    let url = format!("http://127.0.0.1:{}/", runtime.listener.address.port());
-    let code = runtime.listener.owner.sessions.new_pairing();
+    let url = format!("http://127.0.0.1:{}/", runtime.address().port());
+    let code = runtime.new_pairing();
     if code.as_ref().is_none_or(|code| {
         writeln!(terminal, "Pairing code (expires in 5 minutes): {code}").is_err()
     }) {
@@ -135,7 +135,7 @@ async fn web(args: &[String], json: bool) -> ExitCode {
     let terminal_task = (|| -> std::io::Result<_> {
         use std::io::Read;
         use std::os::unix::fs::OpenOptionsExt;
-        let sessions = runtime.listener.owner.clone();
+        let sessions = runtime.pairing_reissuer();
         let mut reader = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
@@ -152,7 +152,7 @@ async fn web(args: &[String], json: bool) -> ExitCode {
                 match reader.read(&mut byte) {
                     Ok(0) => break,
                     Ok(_) if byte[0] == b'\n' || byte[0] == b'\r' => {
-                        let Some(code) = sessions.sessions.new_pairing() else {
+                        let Some(code) = sessions.new_pairing() else {
                             break;
                         };
                         if writeln!(writer, "Pairing code (expires in 5 minutes): {code}").is_err()
@@ -210,7 +210,7 @@ async fn web(args: &[String], json: bool) -> ExitCode {
         let _ = terminal_task.join();
     }
     let cleanup = runtime.shutdown().await;
-    let dispositions = runtime.listener.owner.work.dispositions();
+    let dispositions = runtime.work_dispositions();
     if dispositions[3] != 0 || dispositions[4] != 0 {
         ExitCode::from(7)
     } else if cleanup.is_err() {
@@ -282,7 +282,7 @@ async fn doctor() -> Result<serde_json::Value, ()> {
         .await
         .map_err(|_| ())?;
     let port = listener.address.port();
-    let Some(token) = listener.owner.sessions.issue() else {
+    let Some(token) = listener.issue_token() else {
         listener.shutdown().await.map_err(|_| ())?;
         return Err(());
     };

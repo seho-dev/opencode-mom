@@ -1,6 +1,6 @@
 use super::*;
 use axum::extract::{Path, Query};
-use mom_core::agents::dto::{AgentDefinitionDto, AgentStorageDto};
+use mom_core::agents::dto::AgentDefinitionDto;
 use mom_core::logging::LogType;
 
 /// 256 KiB: covers the full serialized source document used as the update
@@ -133,7 +133,7 @@ async fn update(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Delete {
     id: String,
-    storage: Option<AgentStorageDto>,
+    storage: Option<mom_core::agent_sources::AgentStorage>,
     project_id: Option<uuid::Uuid>,
 }
 
@@ -149,7 +149,7 @@ async fn delete(
         mom_core::paths::reject_project_write(body.project_id).map_err(not_dispatched)?;
         let operation = mom_core::logging::operation(LogType::Resource, "agent_delete");
         let result =
-            mom_core::agents::delete_guarded(&paths, &body.id, body.storage.map(Into::into))
+            mom_core::agents::delete_guarded(&paths, &body.id, body.storage)
                 .map(|_| ());
         operation.finish(&result);
         result

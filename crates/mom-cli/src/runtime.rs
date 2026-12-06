@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use mom_core::paths::ConfigPaths;
 use mom_http::listener::Listener;
 
 pub struct Runtime {
-    pub listener: Listener,
+    listener: Listener,
     logging: Arc<LoggingService>,
     proxy: Arc<ProxyService>,
     http: Option<Arc<HttpServer>>,
@@ -17,13 +18,32 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// The loopback address the management API serves on.
+    pub fn address(&self) -> SocketAddr {
+        self.listener.address
+    }
+
+    /// Issue a new one-time pairing code for browser `web` mode.
+    pub fn new_pairing(&self) -> Option<String> {
+        self.listener.new_pairing()
+    }
+
+    /// Return a `Send + Clone` handle for the TTY pairing-refresh thread.
+    pub fn pairing_reissuer(&self) -> mom_http::listener::PairingReissuer {
+        self.listener.pairing_reissuer()
+    }
+
+    /// Accepted-work disposition counters for post-shutdown reporting.
+    pub fn work_dispositions(&self) -> [usize; 5] {
+        self.listener.work_dispositions()
+    }
     pub async fn start(paths: ConfigPaths, port: u16) -> Result<Self, ()> {
         mom_core::opencode::target::initialize(&paths).map_err(|_| ())?;
         let proxy = Arc::new(ProxyService::new(&paths).unwrap_or_else(|_| {
             eprintln!("Proxy configuration unavailable; using a disabled, non-writing fallback");
             ProxyService::new_disabled(&paths)
         }));
-        let http = HttpServer::new(&paths, proxy.router()).map(Arc::new).ok();
+        let http = HttpServer::new(&paths, mom_core::mcp_proxy::router((*proxy).clone())).map(Arc::new).ok();
         let logging = LoggingService::new(&paths);
         logging.install();
         let hooks = mom_http::server::OwnerHooks {
@@ -82,7 +102,7 @@ impl Runtime {
     }
 
     pub async fn shutdown(&mut self) -> Result<(), ()> {
-        self.listener.owner.work.close();
+        self.listener.close_work();
         if let Some(http) = &self.http {
             http.close_admission();
         }

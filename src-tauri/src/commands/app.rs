@@ -9,7 +9,7 @@ use crate::paths::ConfigPaths;
 type CommandResult<T> = Result<T, AppError>;
 
 #[tauri::command]
-pub async fn pick_project_folder(app: AppHandle) -> CommandResult<Option<String>> {
+pub(crate) async fn pick_project_folder(app: AppHandle) -> CommandResult<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()

@@ -10,8 +10,9 @@ use crate::error::ErrorCode;
 use crate::http_server::HttpServer;
 use crate::http_server::{HttpServerState, MomHttpSettings};
 use crate::mcp_proxy::config::GatewaySettings;
-use crate::mcp_proxy::config::{ProxyProtocol, ProxyServiceConfig};
+use crate::mcp_proxy::config::ProxyProtocol;
 use crate::mcp_proxy::dto::*;
+use crate::mcp_proxy::router;
 use crate::mcp_proxy::ProxyService;
 use crate::paths::ConfigPaths;
 use tauri::async_runtime::block_on;
@@ -33,7 +34,7 @@ fn dto_conversions_and_protocol_mapping() {
         execution_timeout: 600,
     };
 
-    let config = ProxyServiceConfig::try_from(dto.clone()).expect("valid conversion");
+    let config = server_config_from_dto(dto.clone()).expect("valid conversion");
     assert_eq!(config.id, "test-srv");
     assert_eq!(config.name, "Test Server");
     assert!(config.enabled);
@@ -42,7 +43,7 @@ fn dto_conversions_and_protocol_mapping() {
     assert_eq!(config.timeouts.execution_secs, 600);
     assert_eq!(config.environment.get("FOO").unwrap(), "bar");
 
-    let back = McpProxyServerDto::from(&config);
+    let back = server_dto_from_config(&config);
     assert_eq!(back.id, dto.id);
     assert_eq!(back.protocol, "modern");
     assert_eq!(back.startup_timeout, 45);
@@ -52,7 +53,7 @@ fn dto_conversions_and_protocol_mapping() {
         cwd: String::new(),
         ..dto.clone()
     };
-    let config_empty_cwd = ProxyServiceConfig::try_from(empty_cwd_dto).expect("cwd defaults");
+    let config_empty_cwd = server_config_from_dto(empty_cwd_dto).expect("cwd defaults");
     assert!(!config_empty_cwd.cwd.is_empty());
     assert!(Path::new(&config_empty_cwd.cwd).is_absolute());
 
@@ -60,7 +61,7 @@ fn dto_conversions_and_protocol_mapping() {
         protocol: "invalid_protocol".to_string(),
         ..dto
     };
-    let err = ProxyServiceConfig::try_from(invalid_proto_dto).unwrap_err();
+    let err = server_config_from_dto(invalid_proto_dto).unwrap_err();
     assert_eq!(err.code, ErrorCode::ValidationFailed);
 }
 
@@ -139,15 +140,11 @@ fn http_test_app(paths: ConfigPaths) -> tauri::App<tauri::test::MockRuntime> {
 
 #[test]
 fn http_initialization_failure_preserves_setup_proxy_and_files() {
-    for (config, invalid_legacy_auth) in [
-        (Some(b"invalid HTTP json".as_slice()), false),
-        (Some(br#"{"port":23456,"auth":null}"#.as_slice()), false),
-        (
-            Some(br#"{"port":23456,"auth":{"tokenVerifier":"private-invalid"}}"#.as_slice()),
-            false,
-        ),
-        (Some(br#"{"port":23456}"#.as_slice()), true),
-        (None, false),
+    for config in [
+        Some(b"invalid HTTP json".as_slice()),
+        Some(br#"{"port":23456,"auth":null}"#.as_slice()),
+        Some(br#"{"port":23456,"auth":{"tokenVerifier":"private-invalid"}}"#.as_slice()),
+        None,
     ] {
         let home = tempfile::tempdir().unwrap();
         let paths = ConfigPaths::with_resource_parts(
@@ -169,19 +166,6 @@ fn http_initialization_failure_preserves_setup_proxy_and_files() {
 
         let proxy_path = directory.join("mcp-proxy.json");
         crate::mcp_proxy::config::save_config(&proxy_path, &Default::default()).unwrap();
-        if invalid_legacy_auth {
-            let bytes = serde_json::to_vec(&json!({
-                "gateway": {"tokenVerifier": "private-invalid"},
-            }))
-            .unwrap();
-            #[cfg(windows)]
-            let bytes = serde_json::to_vec(&json!({
-                "version": 1,
-                "encryptedPayload": crate::protected_data::protect(&bytes).unwrap(),
-            }))
-            .unwrap();
-            mom_core::private_file::publish(&proxy_path, &bytes).unwrap();
-        }
 
         let proxy_before = fs::read(&proxy_path).unwrap();
         let app = http_test_app(paths);
@@ -266,7 +250,14 @@ fn occupied_http_port_does_not_block_setup_or_http_reconfiguration() {
     assert_eq!(fs::read(&http_path).unwrap(), bytes);
     let proxy = app.state::<Arc<ProxyService>>();
     assert_eq!(block_on(http.settings()).port, port);
-    let state = block_on(proxy_state(&proxy, http)).unwrap();
+    let settings = block_on(http.settings());
+    let snapshot = ProxyHttpSnapshot {
+        bound_addr: block_on(http.bound_addr()),
+        port: settings.port,
+        allow_lan: settings.allow_lan,
+        auth_ready: http.auth_ready(),
+    };
+    let state = block_on(proxy_state(&proxy, snapshot)).unwrap();
     assert_eq!(state.actual_state, "stopped");
     assert_eq!(state.bound_addr, None);
     let token = block_on(http.rotate_key({
@@ -289,7 +280,14 @@ fn occupied_http_port_does_not_block_setup_or_http_reconfiguration() {
         },
     ))
     .unwrap();
-    let state = block_on(proxy_state(&proxy, http)).unwrap();
+    let settings = block_on(http.settings());
+    let snapshot = ProxyHttpSnapshot {
+        bound_addr: block_on(http.bound_addr()),
+        port: settings.port,
+        allow_lan: settings.allow_lan,
+        auth_ready: http.auth_ready(),
+    };
+    let state = block_on(proxy_state(&proxy, snapshot)).unwrap();
     assert_eq!(state.port, port);
     assert_eq!(state.bound_addr, Some(format!("127.0.0.1:{port}")));
     let proxy = app.state::<Arc<ProxyService>>();
@@ -308,7 +306,7 @@ async fn exit_barrier_and_shutdown_lifecycle() {
     let service = Arc::new(ProxyService::new_with_path(config_path).expect("init service"));
 
     let http =
-        HttpServer::new_with_path(home.path().join("mom-http.json"), service.router()).unwrap();
+        HttpServer::new_with_path(home.path().join("mom-http.json"), router((*service).clone())).unwrap();
     http.rotate_key({
         let service = Arc::clone(&service);
         async move { service.revoke_http_requests().await }

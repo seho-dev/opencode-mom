@@ -6,8 +6,7 @@ import type {
   OpenCodeUpdateCheck,
   ProjectPage,
 } from '$src/types/app.js';
-import type { BehaviorDocument } from '$src/types/behavior.js';
-import type { SlashCommandEntry, SlashCommandList } from '$src/types/commands.js';
+import type { BehaviorDocument, SlashCommandEntry, SlashCommandList } from '$src/types/content.js';
 import type {
   IslandAnswer,
   IslandMessage,
@@ -26,8 +25,7 @@ import type {
   MomHttpSettings,
 } from '$src/types/mcp-proxy.js';
 import type { ModelRef, ModelSection } from '$src/types/models.js';
-import type { NotificationPermission, NotificationSettings } from '$src/types/notifications.js';
-import type { LidState } from '$src/types/power.js';
+import type { LidState, NotificationPermission, NotificationSettings } from '$src/types/platform.js';
 import type { ProviderSection } from '$src/types/providers.js';
 import type { SkillEntry, SkillList } from '$src/types/skills.js';
 import type { CommandAdapter } from './adapter.js';

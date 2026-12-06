@@ -699,10 +699,12 @@ test('project list allows editing, toggling and deletion, hides creation and kee
     '/mcp/docs%2Fa%20b?readonly=1',
   ]);
   expect(listMcps).toHaveBeenCalledTimes(2);
-  const switches = screen.getAllByRole('checkbox', { name: /Disable docs/ });
+  const switches = screen.getAllByRole('checkbox', { name: /docs\/a b enabled in/ });
 
   expect(switches).toHaveLength(2);
+  expect((switches[0] as HTMLInputElement).checked).toBe(true);
   expect((switches[0] as HTMLInputElement).disabled).toBe(false);
+  expect((switches[1] as HTMLInputElement).checked).toBe(true);
   expect((switches[1] as HTMLInputElement).disabled).toBe(true);
   expect(screen.getAllByRole('link', { name: `Edit ${server.name}` })).toHaveLength(1);
   expect(screen.getAllByRole('button', { name: `Delete ${server.name}` })).toHaveLength(1);
@@ -865,7 +867,10 @@ test('MCP disabled store mutation forwards exact source/state snapshots and expl
   const store = createConfigStore(adapter, false, false);
   await store.setMcpDisabled(disabledUpdate);
   await store.setMcpDisabled(projectDraft, 'project-a');
-  expect(calls).toEqual([[disabledUpdate, undefined], [projectDraft, 'project-a']]);
+  expect(calls).toEqual([
+    [disabledUpdate, undefined],
+    [projectDraft, 'project-a'],
+  ]);
 });
 
 test('disabled store mutation returns the backend entry without refresh and sanitizes failed recovery', async () => {
@@ -921,9 +926,10 @@ test('Global switch keeps committed state while pending and on failure; retry us
 
   render(McpList, {}, { wrapper: Harness, wrapperProps: { config } });
   const control = (await screen.findByRole('checkbox', {
-    name: `Disable ${server.name} in Global`,
+    name: `${server.name} enabled in Global`,
   })) as HTMLInputElement;
 
+  expect(control.checked).toBe(true);
   await fireEvent.click(control);
   expect(control.checked).toBe(true);
   expect(control.disabled).toBe(true);
@@ -936,16 +942,11 @@ test('Global switch keeps committed state while pending and on failure; retry us
   expect(control.disabled).toBe(false);
   expect(document.body.innerHTML).not.toContain('secret-header');
   await fireEvent.click(control);
-  await screen.findByRole('checkbox', {
-    name: `Enable ${server.name} in Global`,
-  });
-  expect(
-    (
-      screen.getByRole('checkbox', {
-        name: `Enable ${server.name} in Global`,
-      }) as HTMLInputElement
-    ).checked,
-  ).toBe(false);
+  await waitFor(() =>
+    expect(
+      (screen.getByRole('checkbox', { name: `${server.name} enabled in Global` }) as HTMLInputElement).checked,
+    ).toBe(false),
+  );
   expect(setMcpDisabled).toHaveBeenNthCalledWith(2, disabledUpdate);
   expect(config.listMcps).toHaveBeenCalledTimes(2);
   expect(config.reloadOpencode).not.toHaveBeenCalled();
@@ -968,15 +969,23 @@ test('project switch writes only the owned source, never the Global comparison',
   await screen.findByRole('link', { name: server.name });
   await fireEvent.click(screen.getByRole('checkbox', { name: 'Show global configuration' }));
   const comparison = (await screen.findByRole('checkbox', {
-    name: `Disable ${server.name} in Global`,
+    name: `${server.name} enabled in Global`,
   })) as HTMLInputElement;
 
   await fireEvent.click(comparison);
   expect(setMcpDisabled).not.toHaveBeenCalled();
-  await fireEvent.click(screen.getByRole('checkbox', { name: `Enable ${server.name} in Project` }));
-  await screen.findByRole('checkbox', {
-    name: `Disable ${server.name} in Project`,
-  });
+
+  const projectControl = screen.getByRole('checkbox', {
+    name: `${server.name} enabled in Project`,
+  }) as HTMLInputElement;
+
+  expect(projectControl.checked).toBe(false);
+  await fireEvent.click(projectControl);
+  await waitFor(() =>
+    expect(
+      (screen.getByRole('checkbox', { name: `${server.name} enabled in Project` }) as HTMLInputElement).checked,
+    ).toBe(true),
+  );
   expect(setMcpDisabled).toHaveBeenCalledExactlyOnceWith(
     {
       ...disabledUpdate,
@@ -1008,16 +1017,18 @@ test('successful switch uses only the fresh backend source snapshot for the next
   });
 
   render(McpList, {}, { wrapper: Harness, wrapperProps: { config } });
-  await fireEvent.click(
-    await screen.findByRole('checkbox', {
-      name: `Disable ${server.name} in Global`,
-    }),
+  const firstSwitch = (await screen.findByRole('checkbox', {
+    name: `${server.name} enabled in Global`,
+  })) as HTMLInputElement;
+
+  expect(firstSwitch.checked).toBe(true);
+  await fireEvent.click(firstSwitch);
+  await waitFor(() =>
+    expect(
+      (screen.getByRole('checkbox', { name: `${server.name} enabled in Global` }) as HTMLInputElement).checked,
+    ).toBe(false),
   );
-  await fireEvent.click(
-    await screen.findByRole('checkbox', {
-      name: `Enable ${server.name} in Global`,
-    }),
-  );
+  await fireEvent.click(screen.getByRole('checkbox', { name: `${server.name} enabled in Global` }));
   await waitFor(() => expect(setMcpDisabled).toHaveBeenCalledTimes(2));
   expect(setMcpDisabled).toHaveBeenNthCalledWith(1, disabledUpdate);
   expect(setMcpDisabled).toHaveBeenNthCalledWith(2, {
@@ -1039,7 +1050,7 @@ test('a failed reread after a successful write reports a read error, not a write
   const config = makeConfig({ listMcps, setMcpDisabled });
 
   render(McpList, {}, { wrapper: Harness, wrapperProps: { config } });
-  await fireEvent.click(await screen.findByRole('checkbox', { name: `Disable ${server.name} in Global` }));
+  await fireEvent.click(await screen.findByRole('checkbox', { name: `${server.name} enabled in Global` }));
 
   await screen.findByText(/reread unavailable/);
   expect(screen.queryByText(en['mcp.toggleFailed'])).toBeNull();
@@ -1070,16 +1081,18 @@ test('sequential MCP toggles reread backend between writes so each draft carries
   const config = makeConfig({ setMcpDisabled, listMcps });
 
   render(McpList, {}, { wrapper: Harness, wrapperProps: { config } });
-  await fireEvent.click(
-    await screen.findByRole('checkbox', {
-      name: `Disable ${server.name} in Global`,
-    }),
+  const firstSwitch = (await screen.findByRole('checkbox', {
+    name: `${server.name} enabled in Global`,
+  })) as HTMLInputElement;
+
+  expect(firstSwitch.checked).toBe(true);
+  await fireEvent.click(firstSwitch);
+  await waitFor(() =>
+    expect(
+      (screen.getByRole('checkbox', { name: `${server.name} enabled in Global` }) as HTMLInputElement).checked,
+    ).toBe(false),
   );
-  await fireEvent.click(
-    await screen.findByRole('checkbox', {
-      name: `Enable ${server.name} in Global`,
-    }),
-  );
+  await fireEvent.click(screen.getByRole('checkbox', { name: `${server.name} enabled in Global` }));
   await waitFor(() => expect(setMcpDisabled).toHaveBeenCalledTimes(2));
 
   expect(listMcps).toHaveBeenCalledTimes(3);
@@ -1124,20 +1137,23 @@ test('in-flight MCP toggle blocks a second write instead of reusing the stale to
   });
 
   render(McpList, {}, { wrapper: Harness, wrapperProps: { config } });
-  await fireEvent.click(
-    await screen.findByRole('checkbox', {
-      name: `Disable ${server.name} in Global`,
-    }),
-  );
-  await fireEvent.click(screen.getByRole('checkbox', { name: `Disable ${server.name} in Global` }));
+  const control = (await screen.findByRole('checkbox', {
+    name: `${server.name} enabled in Global`,
+  })) as HTMLInputElement;
+
+  expect(control.checked).toBe(true);
+  await fireEvent.click(control);
+  await fireEvent.click(control);
   expect(setMcpDisabled).toHaveBeenCalledExactlyOnceWith({
     ...disabledUpdate,
     expectedSourceSnapshot: server.sourceSnapshot,
   });
   resolve({ ...server, disabled: true, sourceSnapshot: ' later-token\r\n' });
-  await screen.findByRole('checkbox', {
-    name: `Enable ${server.name} in Global`,
-  });
+  await waitFor(() =>
+    expect(
+      (screen.getByRole('checkbox', { name: `${server.name} enabled in Global` }) as HTMLInputElement).checked,
+    ).toBe(false),
+  );
   expect(setMcpDisabled).toHaveBeenCalledTimes(1);
 });
 
@@ -1159,12 +1175,12 @@ test.each(['resolve', 'reject'])(
     render(McpList, {}, { wrapper: Harness, wrapperProps: { config } });
     await fireEvent.click(
       await screen.findByRole('checkbox', {
-        name: `Disable ${server.name} in Project`,
+        name: `${server.name} enabled in Project`,
       }),
     );
     await config.selectProject(null);
     await screen.findByRole('checkbox', {
-      name: `Disable ${server.name} in Global`,
+      name: `${server.name} enabled in Global`,
     });
     if (completion === 'resolve') resolve({ ...server, disabled: true });
     else reject(new Error('late error'));
@@ -1172,7 +1188,7 @@ test.each(['resolve', 'reject'])(
     expect(
       (
         screen.getByRole('checkbox', {
-          name: `Disable ${server.name} in Global`,
+          name: `${server.name} enabled in Global`,
         }) as HTMLInputElement
       ).checked,
     ).toBe(true);
@@ -1195,7 +1211,7 @@ test('toggle completion after unmount does not reread resources or navigate', as
 
   await fireEvent.click(
     await screen.findByRole('checkbox', {
-      name: `Disable ${server.name} in Global`,
+      name: `${server.name} enabled in Global`,
     }),
   );
   mounted.unmount();

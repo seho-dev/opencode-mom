@@ -29,7 +29,7 @@ let {
     bind:ref
     data-slot="dialog-content"
     class={cn(
-      'fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-32px)] max-w-[420px] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-[2px] border border-[var(--border-default)] bg-[var(--surface-panel)] p-5 text-[13px] leading-5 text-[var(--text-primary)] outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 duration-150 motion-reduce:animate-none',
+      'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-32px)] w-[calc(100%-32px)] max-w-[420px] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-panel)] p-5 text-[13px] leading-5 text-[var(--text-primary)] outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 duration-150 motion-reduce:animate-none',
       variant === 'destructive' &&
         'border-[var(--status-error)] before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-[var(--status-error)]',
       className,

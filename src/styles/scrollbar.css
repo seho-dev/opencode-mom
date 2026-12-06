@@ -3,6 +3,7 @@
 .content,
 .form-body,
 .table-wrap,
+.sidebar,
 .drawer-panel,
 textarea,
 pre {
@@ -17,6 +18,7 @@ body::-webkit-scrollbar,
 .content::-webkit-scrollbar,
 .form-body::-webkit-scrollbar,
 .table-wrap::-webkit-scrollbar,
+.sidebar::-webkit-scrollbar,
 .drawer-panel::-webkit-scrollbar,
 textarea::-webkit-scrollbar,
 pre::-webkit-scrollbar {
@@ -30,12 +32,14 @@ body::-webkit-scrollbar-track,
 .content::-webkit-scrollbar-track,
 .form-body::-webkit-scrollbar-track,
 .table-wrap::-webkit-scrollbar-track,
+.sidebar::-webkit-scrollbar-track,
 .drawer-panel::-webkit-scrollbar-track,
 textarea::-webkit-scrollbar-track,
 pre::-webkit-scrollbar-track {
   background-color: var(--scrollbar-track);
 }
 
+.sidebar::-webkit-scrollbar-track,
 .drawer-panel::-webkit-scrollbar-track,
 textarea::-webkit-scrollbar-track,
 pre::-webkit-scrollbar-track {
@@ -48,6 +52,7 @@ body::-webkit-scrollbar-thumb,
 .content::-webkit-scrollbar-thumb,
 .form-body::-webkit-scrollbar-thumb,
 .table-wrap::-webkit-scrollbar-thumb,
+.sidebar::-webkit-scrollbar-thumb,
 .drawer-panel::-webkit-scrollbar-thumb,
 textarea::-webkit-scrollbar-thumb,
 pre::-webkit-scrollbar-thumb {
@@ -56,6 +61,7 @@ pre::-webkit-scrollbar-thumb {
   border-radius: 9999px;
 }
 
+.sidebar::-webkit-scrollbar-thumb,
 .drawer-panel::-webkit-scrollbar-thumb,
 textarea::-webkit-scrollbar-thumb,
 pre::-webkit-scrollbar-thumb {
@@ -68,6 +74,7 @@ body::-webkit-scrollbar-thumb:hover,
 .content::-webkit-scrollbar-thumb:hover,
 .form-body::-webkit-scrollbar-thumb:hover,
 .table-wrap::-webkit-scrollbar-thumb:hover,
+.sidebar::-webkit-scrollbar-thumb:hover,
 .drawer-panel::-webkit-scrollbar-thumb:hover,
 textarea::-webkit-scrollbar-thumb:hover,
 pre::-webkit-scrollbar-thumb:hover {
@@ -80,6 +87,7 @@ body::-webkit-scrollbar-thumb:active,
 .content::-webkit-scrollbar-thumb:active,
 .form-body::-webkit-scrollbar-thumb:active,
 .table-wrap::-webkit-scrollbar-thumb:active,
+.sidebar::-webkit-scrollbar-thumb:active,
 .drawer-panel::-webkit-scrollbar-thumb:active,
 textarea::-webkit-scrollbar-thumb:active,
 pre::-webkit-scrollbar-thumb:active {
@@ -92,6 +100,7 @@ body::-webkit-scrollbar-corner,
 .content::-webkit-scrollbar-corner,
 .form-body::-webkit-scrollbar-corner,
 .table-wrap::-webkit-scrollbar-corner,
+.sidebar::-webkit-scrollbar-corner,
 .drawer-panel::-webkit-scrollbar-corner,
 textarea::-webkit-scrollbar-corner,
 pre::-webkit-scrollbar-corner {

@@ -44,6 +44,13 @@
   --status-success: #39ff14;
   --status-warning: #f0b429;
   --status-error: #ff5c5c;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
   --radius: 4px;
   --radius-sm: 2px;
   --focus-width: 1px;

@@ -235,18 +235,22 @@ onMount(() => {
 <svelte:head><title>{i18n.t('logs.metaTitle')}</title></svelte:head>
 <div class="min-w-0 w-full max-w-6xl">
   <PageHead eyebrow={i18n.t('logs.eyebrow')} title={i18n.t('logs.title')}>
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={querying || stateLoading || clearing || confirmOpen}
-      aria-busy={querying || stateLoading}
-      onclick={refresh}
-    >
-      <RefreshCw class={querying || stateLoading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
-      {i18n.t('configuration.refresh')}
-    </Button>
+    {#snippet children()}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={querying || stateLoading || clearing || confirmOpen}
+        aria-busy={querying || stateLoading}
+        onclick={refresh}
+      >
+        <RefreshCw
+          class={querying || stateLoading ? 'animate-spin motion-reduce:animate-none' : ''}
+          aria-hidden="true"
+        />
+        {i18n.t('configuration.refresh')}
+      </Button>
+    {/snippet}
   </PageHead>
-  <p class="page-description">{i18n.t('logs.description')}</p>
 
   <section class="panel mb-4 min-w-0 max-w-full rounded-[var(--radius)] p-4" aria-label={i18n.t('logs.settings')}>
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -367,42 +371,52 @@ onMount(() => {
     aria-label={i18n.t('logs.tableLabel')}
     aria-busy={querying}
   >
-    <table class="data-table w-full min-w-0 max-w-full table-fixed">
+    <table class="data-table w-full min-w-[560px] sm:min-w-[680px]">
       <thead>
         <tr>
-          <th scope="col" class="w-[25%] !px-3 sm:w-40">{i18n.t('logs.time')}</th>
-          <th scope="col" class="hidden w-28 !px-2 sm:table-cell">{i18n.t('logs.type')}</th>
-          <th scope="col" class="w-20 !px-2 sm:w-24">{i18n.t('logs.status')}</th>
-          <th scope="col" class="!px-3">{i18n.t('logs.event')}</th>
+          <th scope="col" class="sticky top-0 z-10 w-36 bg-[var(--surface-panel)] px-3 sm:w-40">
+            {i18n.t('logs.time')}
+          </th>
+          <th scope="col" class="sticky top-0 z-10 hidden w-28 bg-[var(--surface-panel)] px-2 sm:table-cell">
+            {i18n.t('logs.type')}
+          </th>
+          <th scope="col" class="sticky top-0 z-10 w-24 bg-[var(--surface-panel)] px-2">{i18n.t('logs.status')}</th>
+          <th scope="col" class="sticky top-0 z-10 bg-[var(--surface-panel)] px-3">{i18n.t('logs.event')}</th>
         </tr>
       </thead>
       <tbody>
         {#if result?.records.length}
           {#each result.records as record (`${record.sessionId}/${record.sequence}`)}
             <tr>
-              <td class="!px-3 !align-top text-[10px] leading-[18px] text-[var(--text-secondary)] sm:text-[11px]">
+              <td
+                class="whitespace-nowrap px-3 align-top text-[10px] leading-[18px] tabular-nums text-[var(--text-secondary)] sm:text-[11px]"
+              >
                 <time datetime={record.timestamp} title={record.timestamp}>{displayTime(record.timestamp)}</time>
               </td>
-              <td class="hidden !px-2 !align-top text-[11px] text-[var(--text-secondary)] sm:table-cell">
+              <td
+                class="hidden whitespace-nowrap px-2 align-top text-[11px] text-[var(--text-secondary)] sm:table-cell"
+              >
                 {i18n.t(`logs.type.${record.type}`)}
               </td>
-              <td class="!px-2 !align-top">
+              <td class="whitespace-nowrap px-2 align-top">
                 <span
-                  class="inline-flex items-center gap-1 text-[10px]"
+                  class="inline-flex items-center gap-1 whitespace-nowrap text-[10px]"
                   class:text-[var(--status-success)]={record.status === 'success'}
                   class:text-[var(--status-error)]={record.status === 'error'}
                 >
                   {#if record.status === 'success'}
-                    <CheckCircle2 size={12} aria-hidden="true" />
+                    <CheckCircle2 size={12} class="shrink-0" aria-hidden="true" />
                   {:else}
-                    <AlertCircle size={12} aria-hidden="true" />
+                    <AlertCircle size={12} class="shrink-0" aria-hidden="true" />
                   {/if}
                   {i18n.t(record.status === 'success' ? 'logs.success' : 'logs.error')}
                 </span>
               </td>
-              <td class="min-w-0 !px-3 !align-top [overflow-wrap:anywhere]">
-                <span class="text-[10px] text-[var(--text-muted)] sm:hidden">{i18n.t(`logs.type.${record.type}`)}</span>
-                <p class="mt-1 mb-0 break-words font-semibold [overflow-wrap:anywhere]">{record.event}</p>
+              <td class="min-w-0 px-3 align-top [overflow-wrap:anywhere]">
+                <span class="mb-1 block text-[10px] text-[var(--text-muted)] sm:hidden"
+                  >{i18n.t(`logs.type.${record.type}`)}</span
+                >
+                <p class="mt-0 mb-0 break-words font-semibold [overflow-wrap:anywhere]">{record.event}</p>
                 <p
                   class="mt-1 mb-0 line-clamp-2 break-words text-[11px] leading-[18px] text-[var(--text-secondary)] [overflow-wrap:anywhere]"
                 >

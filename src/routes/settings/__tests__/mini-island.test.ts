@@ -131,9 +131,9 @@ test('macOS switch reads independently, defaults off, guards pending and uses na
 
   await waitFor(() => expect(control.checked).toBe(false));
   await waitFor(() => expect(control.hasAttribute('disabled')).toBe(false));
-  expect(screen.getByText(/Local OpenCode V2 sessions and pending requests/).textContent).toContain(
-    'enabling may start Shared Service',
-  );
+  const hint = screen.getByText(/Shows local OpenCode V2 sessions/).textContent;
+  expect(hint).toContain('Off by default.');
+  expect(hint).toContain('enabling may start Shared Service');
   await fireEvent.click(control);
   await fireEvent.click(control);
   expect(setIslandEnabled).toHaveBeenCalledExactlyOnceWith(true);

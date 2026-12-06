@@ -7,48 +7,71 @@
   min-width: 0;
   min-height: 0;
   max-width: 860px;
-  padding: 24px;
+  padding: var(--space-6);
   overflow: hidden;
 }
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px 16px;
+  align-items: start;
+  gap: var(--space-5) var(--space-4);
+}
+.form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
 }
 .field {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+  gap: var(--space-2);
 }
-.field.full {
+.field.full,
+.form-grid > .full {
   grid-column: 1 / -1;
 }
 .field label,
 .group-title {
   color: var(--text-secondary);
   font-size: 11px;
+  line-height: 16px;
 }
-.field input:not([type="checkbox"]):not([type="radio"]),
+.field input:where(:not([type="checkbox"]):not([type="radio"])),
 .field textarea {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--border-default);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--surface-input);
   color: var(--text-primary);
+  font-size: 12px;
+  line-height: 16px;
   min-height: 36px;
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
 }
 .field textarea {
   min-height: 132px;
+  line-height: 1.5;
 }
 .check-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
+}
+.check-row label {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.check-row.control-height {
+  min-height: 36px;
 }
 /* Agent storage-source radios: size the raw control to the compact form scale. */
 .check-row.source-options {
-  gap: 16px;
+  gap: var(--space-4);
 }
 .check-row.source-options label {
   display: inline-flex;
@@ -68,11 +91,14 @@
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   justify-content: flex-end;
-  margin-top: 24px;
-  padding-top: 20px;
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
   border-top: 1px solid var(--border-subtle);
+}
+[data-slot="dialog-content"] .form-actions {
+  margin-top: 0;
 }
 /* Only the explicit form page owns the available workspace height. */
 .content:has(> .form-page) {
@@ -98,10 +124,10 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable;
-  scroll-padding-block: 4px 12px;
+  scroll-padding-block: var(--space-1) var(--space-3);
   /* Breathing room so focus outlines on edge fields are not clipped and the
      last field clears the pinned footer. */
-  padding: 4px 4px 8px;
+  padding: var(--space-1) var(--space-1) var(--space-2);
 }
 .form-panel textarea {
   resize: vertical;
@@ -129,7 +155,7 @@
   grid-column: 1 / -1;
   border: 1px solid var(--border-default);
   border-left: 2px solid var(--accent-primary);
-  padding: 12px;
+  padding: var(--space-3);
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 20px;
@@ -156,26 +182,26 @@
   border: 0;
 }
 .group-fieldset legend {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
   color: var(--text-secondary);
   font-size: 11px;
 }
 .group-fieldset legend span {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   color: var(--text-muted);
 }
 /* Model form: numeric sub-fields, variant rows and inline errors. */
-.field textarea.small {
-  min-height: 72px;
-}
 .num-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 8px;
+  align-items: start;
+  gap: var(--space-2);
 }
 .sub-field {
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-1);
   min-width: 0;
 }
 .sub-field label {
@@ -207,21 +233,23 @@
 .variant-row {
   display: grid;
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr) 32px;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: start;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .variant-cell {
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-1);
   min-width: 0;
 }
 .mapping-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.6fr) 32px;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.6fr) 28px;
+  gap: var(--space-2);
   align-items: start;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .mapping-row-slim {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.6fr) 28px 28px;
@@ -236,10 +264,10 @@
 }
 /* Extras-only agents: name + extras button, no model columns. */
 .extras-only-agents {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .mapping-row-extras {
-  grid-template-columns: 1fr 28px;
+  grid-template-columns: minmax(0, 1fr) 28px;
   align-items: center;
 }
 .extras-agent-name {
@@ -249,24 +277,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Copy-from-group: label + select + action on one line. */
-.copy-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.copy-row .combo,
-.copy-row .select {
-  flex: 1;
-  min-width: 0;
-}
 /* Mappings header: tab strip left, Add mapping button right. */
 .mappings-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .variant-row input,
@@ -274,29 +291,34 @@
   width: 100%;
   min-width: 0;
   border: 1px solid var(--border-default);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--surface-input);
   color: var(--text-primary);
   font: inherit;
   font-size: 12px;
-  padding: 6px 8px;
+  line-height: 16px;
+  padding: 6px var(--space-2);
 }
 .variant-row input {
   min-height: 32px;
 }
 .variant-row textarea {
   min-height: 64px;
+  line-height: 1.5;
   resize: vertical;
 }
+.variant-row > [data-slot="button"] {
+  margin-top: 2px;
+}
 .variants-actions {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 /* Agent form: sectioned fieldsets, compact limits grid and permission rule rows. */
 .form-section {
   grid-column: 1 / -1;
   min-width: 0;
   margin: 0;
-  padding-top: 16px;
+  padding-top: var(--space-4);
   border: 0;
   border-top: 1px solid var(--border-subtle);
 }
@@ -315,23 +337,23 @@
   text-transform: uppercase;
 }
 .form-section .form-grid {
-  gap: 16px;
+  gap: var(--space-4);
 }
 .limits-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 14px 16px;
+  gap: 14px var(--space-4);
   align-items: start;
 }
 .field-required {
-  margin-left: 4px;
+  margin-left: var(--space-1);
   color: var(--status-error);
 }
 .permission-rule-head,
 .permission-rule-row {
   display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr) 130px 96px;
-  gap: 8px;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr) 130px 92px;
+  gap: var(--space-2);
   align-items: center;
 }
 .permission-rule-head {
@@ -342,20 +364,23 @@
   text-transform: uppercase;
 }
 .permission-rule-row {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .permission-rule-row input {
   min-width: 0;
-  min-height: 32px;
+  min-height: 36px;
   border: 1px solid var(--border-default);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--surface-input);
   color: var(--text-primary);
-  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  padding: var(--space-2) 10px;
 }
 .permission-rule-actions {
   display: flex;
   justify-content: flex-end;
+  gap: var(--space-1);
 }
 .permission-add {
   margin-bottom: 14px;

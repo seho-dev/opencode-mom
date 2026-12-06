@@ -2,7 +2,7 @@
 import { tv, type VariantProps } from 'tailwind-variants';
 
 export const toastVariants = tv({
-  base: 'grid w-full max-w-sm grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-[2px] border bg-[var(--surface-input)] p-3 text-[12px] leading-5',
+  base: 'flex w-full max-w-sm flex-col gap-2 rounded-[var(--radius-sm)] border bg-[var(--surface-input)] p-3 text-[12px] leading-5',
 
   variants: {
     variant: {
@@ -56,20 +56,34 @@ const buttons = $derived(actions ?? (action ? [action] : []));
   class={cn(toastVariants({ variant }), className)}
   {...restProps}
 >
-  <div class="min-w-0">
-    {#if title}
-      <p class="font-semibold text-[13px] leading-5">{title}</p>
-    {/if}
-    {#if description}
-      <p class="break-words">{description}</p>
+  <div class="flex items-start gap-2">
+    <div class="min-w-0 flex-1">
+      {#if title}
+        <p class="break-words font-semibold text-[13px] leading-5 [overflow-wrap:anywhere]">{title}</p>
+      {/if}
+      {#if description}
+        <p class="break-words [overflow-wrap:anywhere]">{description}</p>
+      {/if}
+    </div>
+    {#if buttons.length === 1 && !title && buttons[0]}
+      {@const button = buttons[0]}
+      <div class="flex shrink-0 items-center gap-1">
+        <Button size="sm" variant="outline" onclick={button.onclick}>{button.label}</Button>
+        {#if onClose}
+          <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onclick={onClose}><X size={13} /></Button>
+        {/if}
+      </div>
+    {:else if onClose}
+      <Button size="icon-sm" variant="ghost" class="shrink-0" aria-label="Dismiss" onclick={onClose}
+        ><X size={13} /></Button
+      >
     {/if}
   </div>
-  <div class="flex items-center gap-1">
-    {#each buttons as button (button.label)}
-      <Button size="sm" variant="outline" onclick={button.onclick}>{button.label}</Button>
-    {/each}
-    {#if onClose}
-      <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onclick={onClose}><X size={13} /></Button>
-    {/if}
-  </div>
+  {#if buttons.length > 1 || (buttons.length === 1 && title)}
+    <div class="flex flex-wrap items-center justify-end gap-1.5">
+      {#each buttons as button (button.label)}
+        <Button size="sm" variant="outline" onclick={button.onclick}>{button.label}</Button>
+      {/each}
+    </div>
+  {/if}
 </div>

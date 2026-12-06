@@ -1,4 +1,5 @@
 <script lang="ts">
+import { X } from '@lucide/svelte';
 import { Checkbox } from '$src/components/checkbox/index.js';
 import { getI18n } from '$src/i18n/context.js';
 import type { IslandAnswer, IslandQuestion, IslandQuestionField } from '$src/types/island.js';
@@ -73,17 +74,19 @@ function submit(event: SubmitEvent) {
 </script>
 
 <form onsubmit={submit} class="space-y-3">
-  <h3 class="m-0 text-[13px] font-semibold">{question.title}</h3>
+  <h3 class="m-0 break-words text-[13px] font-semibold [overflow-wrap:anywhere]">{question.title}</h3>
   {#if !answerable}
-    <p class="m-0 text-xs leading-5 text-[#b6b6bd]">{i18n.t('island.questionReadOnly')}</p>
+    <p class="m-0 break-words text-xs leading-5 text-[#b6b6bd] [overflow-wrap:anywhere]">
+      {i18n.t('island.questionReadOnly')}
+    </p>
   {/if}
   {#each question.fields as field (field.key)}
     <fieldset disabled={fieldDisabled} class="m-0 min-w-0 space-y-2 border-0 p-0">
-      <legend class="mb-1 text-xs font-medium">
+      <legend class="mb-1 break-words text-xs font-medium [overflow-wrap:anywhere]">
         {field.title ?? field.key}{field.required ? ` · ${i18n.t('island.required')}` : ''}
       </legend>
       {#if field.description}
-        <p class="m-0 text-xs leading-5 text-[#b6b6bd]">{field.description}</p>
+        <p class="m-0 break-words text-xs leading-5 text-[#b6b6bd] [overflow-wrap:anywhere]">{field.description}</p>
       {/if}
       {#each field.options as option (option.value)}
         {@const inputId = `${question.id}-${field.key}-${option.value}`}
@@ -96,7 +99,9 @@ function submit(event: SubmitEvent) {
               checked={choices(field).includes(option.value)}
               onCheckedChange={(checked) => toggle(field, option.value, checked)}
             />
-            <label for={inputId} class={fieldDisabled ? 'cursor-default' : 'cursor-pointer'}
+            <label
+              for={inputId}
+              class={`min-w-0 flex-1 break-words [overflow-wrap:anywhere] ${fieldDisabled ? 'cursor-default' : 'cursor-pointer'}`}
               >{option.label}
               {#if option.description}
                 <span class="block text-[#b6b6bd]">{option.description}</span>
@@ -109,11 +114,11 @@ function submit(event: SubmitEvent) {
               id={inputId}
               type="radio"
               name={`${question.id}-${field.key}`}
-              class="mt-1 accent-[#d8b66e]"
+              class="mt-1 shrink-0 accent-[#d8b66e]"
               checked={!custom[field.key] && answers[field.key] === option.value}
               onchange={() => { custom[field.key] = false; answers[field.key] = option.value; }}
             >
-            <span
+            <span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]"
               >{option.label}
               {#if option.description}
                 <span class="block text-[#b6b6bd]">{option.description}</span>
@@ -155,19 +160,20 @@ function submit(event: SubmitEvent) {
           {/if}
         </div>
         {#if field.type === 'multiselect'}
-          {#each choices(field).filter((value) => !field.options.some((option) => option.value === value)) as value, index (value)}
-            {@const customId = `${question.id}-${field.key}-custom-${index}`}
-            <div class="flex items-start gap-2 text-xs leading-5">
-              <Checkbox
-                id={customId}
-                checked={true}
+          {#each choices(field).filter((value) => !field.options.some((option) => option.value === value)) as value (value)}
+            <div
+              class="flex items-center justify-between gap-2 rounded-lg border border-[#35353a] bg-[#18181b] px-2 py-1 text-xs leading-5"
+            >
+              <span class="min-w-0 flex-1 break-all">{value}</span>
+              <button
+                type="button"
+                aria-label={i18n.t('island.removeAnswer', { value })}
                 disabled={fieldDisabled}
-                class="mt-0.5 border-[#35353a] bg-[#18181b] text-black hover:border-[#d8b66e] hover:bg-[#222226] focus-visible:border-[#d8b66e] focus-visible:outline-[#d8b66e] focus-visible:shadow-none data-[state=checked]:border-[#d8b66e] data-[state=checked]:bg-[#d8b66e] data-[state=checked]:hover:border-[#e2c687] data-[state=checked]:hover:bg-[#e2c687]"
-                onCheckedChange={() => toggle(field, value, false)}
-              />
-              <label for={customId} class={['break-all', fieldDisabled ? 'cursor-default' : 'cursor-pointer']}
-                >{value}</label
+                onclick={() => toggle(field, value, false)}
+                class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-[#b6b6bd] hover:bg-[#222226] hover:text-[#f0b3a9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d8b66e] disabled:cursor-default disabled:opacity-40"
               >
+                <X size={12} aria-hidden="true" />
+              </button>
             </div>
           {/each}
         {/if}

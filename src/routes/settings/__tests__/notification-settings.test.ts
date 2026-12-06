@@ -5,7 +5,7 @@ import type { ConfigStore } from '$src/config/store.svelte.js';
 import type { BrowserCapabilities } from '$src/config/transport.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import Harness from '$src/test-utils/harness.svelte';
-import type { NotificationSettings as NotificationPreferences } from '$src/types/notifications.js';
+import type { NotificationSettings as NotificationPreferences } from '$src/types/platform.js';
 import NotificationSettings from '../NotificationSettings.svelte';
 
 const defaults: NotificationPreferences = {

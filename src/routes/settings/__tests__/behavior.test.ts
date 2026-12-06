@@ -5,7 +5,7 @@ import { beforeNavigate } from '$app/navigation';
 import type { ConfigStore } from '$src/config/store.svelte.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import Harness from '$src/test-utils/harness.svelte';
-import type { BehaviorDocument } from '$src/types/behavior.js';
+import type { BehaviorDocument } from '$src/types/content.js';
 import Behavior from '../Behavior.svelte';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn() }));

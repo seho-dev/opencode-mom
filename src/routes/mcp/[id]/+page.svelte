@@ -73,14 +73,14 @@ $effect(() => {
 
 <svelte:head><title>{i18n.t('mcp.detailMetaTitle')}</title></svelte:head>
 <FormPage active={editing && !readonly}>
-  <div class="[&_.page-head]:flex-wrap [&_.page-head>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
-    <PageHead eyebrow={i18n.t('mcp.eyebrow')} title={server?.name ?? i18n.t('mcp.detailTitle')}>
+  <PageHead eyebrow={i18n.t('mcp.eyebrow')} title={server?.name ?? i18n.t('mcp.detailTitle')}>
+    {#snippet children()}
       {#if !editing}
         <div class="flex flex-wrap justify-end gap-2">
           <Button href="/mcp" variant="outline" size="sm"><ArrowLeft size={14} />{i18n.t('mcp.title')}</Button>
           <Button
             variant="outline"
-            size="sm"
+            size="icon-sm"
             disabled={loading || deleting !== null}
             aria-busy={loading}
             onclick={() => load(page.params.id ?? '')}
@@ -103,8 +103,8 @@ $effect(() => {
           {/if}
         </div>
       {/if}
-    </PageHead>
-  </div>
+    {/snippet}
+  </PageHead>
   {#if !editing}
     <ResourceScopeNotice {projectId} {readonly} writable={projectId !== null} />
     {#if projectId !== null && !readonly}
@@ -146,7 +146,7 @@ $effect(() => {
             <dd class="mt-2 ml-0">{i18n.t(server.type === 'local' ? 'mcp.local' : 'mcp.remote')}</dd>
           </div>
           <div>
-            <dt class="text-xs text-[var(--text-muted)]">{i18n.t('mcp.configuration')}</dt>
+            <dt class="text-xs text-[var(--text-muted)]">{i18n.t('common.status')}</dt>
             <dd class="mt-2 ml-0">{i18n.t(server.disabled ? 'common.disabled' : 'common.enabled')}</dd>
           </div>
           <div class="min-w-0 sm:col-span-2">
@@ -160,7 +160,7 @@ $effect(() => {
               {i18n.t(projectId !== null ? 'configuration.source' : 'configuration.globalSources')}
             </dt>
             <dd class="mt-2 ml-0">
-              <ul class="m-0 pl-4 space-y-1 break-words [overflow-wrap:anywhere]">
+              <ul class="m-0 list-disc pl-5 space-y-1 break-words [overflow-wrap:anywhere]">
                 {#each server.sourcePaths.length ? server.sourcePaths : [server.sourcePath] as path}
                   <li>{path}</li>
                 {/each}

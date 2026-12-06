@@ -97,7 +97,7 @@ $effect(() => {
 
 /* brand title, matching the sidebar "O"PENCODE-MOM lockup */
 .splash-title {
-  margin: 28px 0 0;
+  margin: 0;
   font-family: var(--font-heading);
   font-size: 30px;
   font-weight: 600;

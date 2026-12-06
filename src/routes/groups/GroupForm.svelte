@@ -1,14 +1,12 @@
 <script lang="ts">
-import { SlidersHorizontal, Trash2 } from '@lucide/svelte';
 import { createForm } from '@tanstack/svelte-form';
 import { untrack } from 'svelte';
 import { z } from 'zod';
 import { goto } from '$app/navigation';
 import { Button } from '$src/components/button/index.js';
-import { Combobox } from '$src/components/combobox/index.js';
-import * as Dialog from '$src/components/dialog/index.js';
 import FormActions from '$src/components/FormActions.svelte';
 import Select from '$src/components/Select.svelte';
+import { Switch } from '$src/components/switch/index.js';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
 import { toast } from '$src/shell/toast.svelte.js';
@@ -16,7 +14,6 @@ import type { CommandError } from '$src/types/app.js';
 import type { AgentModelBinding, CategoryMapping, Group } from '$src/types/groups.js';
 import {
   BUILTIN_CATEGORIES,
-  GROUP_TYPE_LABELS,
   GROUP_TYPE_NATIVE,
   GROUP_TYPE_OMO,
   GROUP_TYPE_OPTIONS,
@@ -26,13 +23,16 @@ import {
 } from '$src/utils/constants.js';
 import { BUILTIN_AGENTS, buildModelVariants, prettyJson, safeParseJsonObject } from '$src/utils/index.js';
 import { buildSlimPreview, mergeSlimLayers, serializeSlimPreview } from '$src/utils/slimPreviewHelper.js';
+import GroupExtrasDialog from './GroupExtrasDialog.svelte';
+import GroupMappingsPanel from './GroupMappingsPanel.svelte';
+import GroupTypeDialog from './GroupTypeDialog.svelte';
+import { buildModelOptions, buildVariantOptions, defaultTab } from './groupForm.js';
 
 const config = getConfig();
 const i18n = getI18n();
 let { group, initialGroup }: { group?: Group; initialGroup?: Omit<Group, 'id' | 'updatedAt'> } = $props();
 const source = $derived(group ?? initialGroup);
 let writeWarning = $state<'applied' | 'partial' | 'unknown' | null>(null);
-// ID of the selected copy source.
 let copySource = $state<string | null>(null);
 // extras mini-dialog state
 let extrasOpen = $state(false);
@@ -177,44 +177,23 @@ const mappingOptions = $derived(
 const mappingPlaceholder = $derived(
   tab === 'category' ? i18n.t('groupForm.selectCategory') : i18n.t('groupForm.selectAgent'),
 );
-// Model refs come from the CLI catalog plus already-bound refs missing from a stale catalog.
-const modelOptions = $derived.by(() => {
-  const options: { value: string; label?: string }[] = config.catalogModels().map((entry) => ({ value: entry.ref }));
-  const known = new Set(options.map((option) => option.value));
+const allEntries = $derived([...native, ...slim, ...omo, ...categories]);
+const modelOptions = $derived(
+  buildModelOptions(config, allEntries, (name) => i18n.t('agents.optionUnavailable', { name })),
+);
 
-  for (const entry of [...native, ...slim, ...omo, ...categories]) {
-    if (entry.modelRef && !known.has(entry.modelRef)) {
-      known.add(entry.modelRef);
-      options.push({ value: entry.modelRef, label: i18n.t('agents.optionUnavailable', { name: entry.modelRef }) });
-    }
-  }
-
-  return options;
-});
-
-// Variant choices come from the selected model's catalog entry; keep an out-of-catalog value selectable-but-flagged.
-function variantOptions(ref: string, current?: string): { value: string; label: string; disabled?: boolean }[] {
-  const names = buildModelVariants(config.catalogModels(), config.models(), ref);
-  const options: { value: string; label: string; disabled?: boolean }[] = [
-    { value: '', label: i18n.t('agents.optionNone') },
-    ...names.map((name) => ({ value: name, label: name })),
-  ];
-
-  if (current && !names.includes(current)) {
-    options.push({ value: current, label: i18n.t('agents.optionUnavailable', { name: current }), disabled: true });
-  }
-
-  return options;
+function variantOptions(ref: string, current?: string) {
+  return buildVariantOptions(config, ref, current, i18n.t('agents.optionNone'), (name) =>
+    i18n.t('agents.optionUnavailable', { name }),
+  );
 }
 
-// Source group selected via the copy-from combobox
 const copySourceGroup = $derived(copySource ? (config.groups?.find((g) => g.id === copySource) ?? null) : null);
 
-// Binding layer only — the form's own values. Baseline for extras diffing.
+// Binding layer only — baseline for extras diffing.
 const slimDefaults = $derived(buildSlimPreview({ bindings: slim }));
 
-// Merged preview rows — source as base, form overrides on top (by agent/category name).
-// Valid for all group types; shown whenever there is something to display.
+// Merged previews — source as base, form overrides on top.
 const mergedNative = $derived.by(() => {
   const map = new Map<string, (typeof native)[0]>();
   for (const b of copySourceGroup?.openCodeAgentOverrides ?? []) if (b.agentName.trim()) map.set(b.agentName, b);
@@ -245,8 +224,6 @@ const slimPreview = $derived(
 );
 const slimPreviewText = $derived(serializeSlimPreview(slimPreview));
 
-// Flat rows for the universal preview block: { key, label, model, variant? }
-// Merged preview JSON for all group types — shown as a read-only <pre> block.
 const mergedPreviewJson = $derived.by(() => {
   if (type === GROUP_TYPE_SLIM) return slimPreviewText;
   const out: Record<string, unknown> = {};
@@ -273,7 +250,6 @@ const mergedPreviewJson = $derived.by(() => {
 
 function openExtras(agentName: string) {
   extrasAgent = agentName;
-  // Pre-populate with the full merged config (binding + existing extras).
   const mergedEntry = slimPreview?.agents[agentName];
   const mergedConfig = mergedEntry ? mergedEntry.config : (slimAgentConfig[agentName] ?? {});
   extrasText = prettyJson(mergedConfig);
@@ -294,27 +270,18 @@ function applyExtras() {
   }
   extrasError = '';
 
-  // Baseline = binding layer only (no extras). Diff edited config against it;
-  // only persist keys that differ — intentional overrides. Keys matching the
-  // binding baseline are dropped so they can be cleared later without stale extras.
+  // Baseline = binding layer only. Diff edited config against it; only persist intentional overrides.
   const baseline = slimDefaults.agents[agentName]?.config ?? {};
-
   const overrides: Record<string, unknown> = {};
   if (parsed) {
     for (const [k, v] of Object.entries(parsed)) {
-      // Keep key if value differs from baseline (deep comparison via JSON for simplicity).
-      if (JSON.stringify(v) !== JSON.stringify(baseline[k])) {
-        overrides[k] = v;
-      }
+      if (JSON.stringify(v) !== JSON.stringify(baseline[k])) overrides[k] = v;
     }
   }
 
   const next = { ...slimAgentConfig };
-  if (Object.keys(overrides).length === 0) {
-    delete next[agentName];
-  } else {
-    next[agentName] = overrides;
-  }
+  if (Object.keys(overrides).length === 0) delete next[agentName];
+  else next[agentName] = overrides;
   form.setFieldValue('slimAgentConfig', next);
   extrasOpen = false;
 }
@@ -324,19 +291,17 @@ function discardExtras() {
   extrasOpen = false;
 }
 
-// Agents in slimAgentConfig with no binding row — editable via the extras dialog
+// Agents in slimAgentConfig with no binding row — editable via extras dialog only.
 const extrasOnlyAgents = $derived.by(() => {
   if (type !== GROUP_TYPE_SLIM) return [] as string[];
   const bound = new Set(slim.map((b) => b.agentName).filter(Boolean));
   return Object.keys(slimAgentConfig).filter((n) => !bound.has(n));
 });
 
-// Groups available as copy sources: all groups excluding the one being edited
 const copySourceOptions = $derived(
   (config.groups ?? []).filter((g) => g.id !== group?.id).map((g) => ({ value: g.id, label: g.name, hint: g.type })),
 );
 
-// Fill draft: copies config fields from the selected source into form; identity fields untouched
 function fillDraft() {
   if (!copySourceGroup) return;
   const src = structuredClone($state.snapshot(copySourceGroup));
@@ -348,12 +313,10 @@ function fillDraft() {
   form.setFieldValue('slimAgentConfig', src.slimAgentConfig ?? {});
   tab = defaultTab(src.type);
   toast({ variant: 'success', description: i18n.t('groupForm.fillDraftDone', { name: src.name }) });
-  // Clear selection so the preview uses the form's own fields after fill,
-  // preventing a resurrected baseline from overriding deliberate deletions.
+  // Clear selection so the preview uses the form's own fields after fill.
   copySource = null;
 }
 
-// Rename slimAgentConfig key when an agent binding's name changes
 function updateSlimAgentConfigKey(oldName: string, newName: string) {
   if (!oldName || oldName === newName) return;
   const existing = slimAgentConfig[oldName];
@@ -364,17 +327,8 @@ function updateSlimAgentConfigKey(oldName: string, newName: string) {
   form.setFieldValue('slimAgentConfig', next);
 }
 
-function defaultTab(value: GroupType): MappingKind {
-  if (value === GROUP_TYPE_SLIM) return GROUP_TYPE_SLIM;
-
-  if (value === GROUP_TYPE_OMO) return GROUP_TYPE_OMO;
-
-  return GROUP_TYPE_NATIVE;
-}
-
 function loadGroup() {
   if (!group) return;
-
   initialized = group.id;
   form.reset(defaultValues);
   tab = defaultTab(group.type);
@@ -383,7 +337,6 @@ function loadGroup() {
 
 $effect(() => {
   if (!group) return;
-
   if (initialized !== group.id) {
     seenReset = config.formResetVersion;
     loadGroup();
@@ -413,21 +366,15 @@ function resolve(choice: 'confirm' | 'cancel') {
     form.setFieldValue('type', pending);
     tab = defaultTab(pending);
   }
-
   pending = null;
 }
 
 function add(kind: MappingKind) {
   const model = config.catalogModels()[0]?.ref;
-
   if (!model) {
-    toast({
-      variant: 'error',
-      description: i18n.t('groupForm.noModelCatalog'),
-    });
+    toast({ variant: 'error', description: i18n.t('groupForm.noModelCatalog') });
     return;
   }
-
   if (kind === GROUP_TYPE_NATIVE) form.setFieldValue('native', [...native, { agentName: '', modelRef: model }]);
   if (kind === GROUP_TYPE_SLIM) form.setFieldValue('slim', [...slim, { agentName: '', modelRef: model }]);
   if (kind === GROUP_TYPE_OMO) form.setFieldValue('omo', [...omo, { agentName: '', modelRef: model }]);
@@ -440,7 +387,6 @@ function update(kind: MappingKind, index: number, field: string, value: string) 
   const prevEntry = list[index];
   const next = list.map((entry, i) => {
     if (i !== index) return entry;
-
     if (
       field === 'modelRef' &&
       entry.variant &&
@@ -448,14 +394,12 @@ function update(kind: MappingKind, index: number, field: string, value: string) 
     ) {
       return { ...entry, modelRef: value, variant: '' };
     }
-
     return { ...entry, [field]: value };
   });
 
   if (kind === GROUP_TYPE_NATIVE) form.setFieldValue('native', next as AgentModelBinding[]);
   if (kind === GROUP_TYPE_SLIM) {
     form.setFieldValue('slim', next as AgentModelBinding[]);
-    // keep slimAgentConfig key in sync when the agent name changes
     if (field === 'agentName' && prevEntry && 'agentName' in prevEntry) {
       updateSlimAgentConfigKey(prevEntry.agentName, value);
     }
@@ -470,21 +414,16 @@ function remove(kind: MappingKind, index: number) {
       'native',
       native.filter((_, i) => i !== index),
     );
-
-  if (kind === GROUP_TYPE_SLIM) {
+  if (kind === GROUP_TYPE_SLIM)
     form.setFieldValue(
       'slim',
       slim.filter((_, i) => i !== index),
     );
-    // extras are keyed independently; removing a binding row leaves them intact
-  }
-
   if (kind === GROUP_TYPE_OMO)
     form.setFieldValue(
       'omo',
       omo.filter((_, i) => i !== index),
     );
-
   if (kind === 'category')
     form.setFieldValue(
       'categories',
@@ -553,18 +492,14 @@ function remove(kind: MappingKind, index: number) {
     <form.Field name="isEnabled">
       {#snippet children(field)}
         <div class="check-row full">
-          <input
-            type="checkbox"
+          <Switch
             id="group-enabled"
             name={field.name}
             checked={field.state.value}
-            onchange={(event) => field.handleChange(event.currentTarget.checked)}
+            onCheckedChange={(checked) => field.handleChange(checked)}
             onblur={field.handleBlur}
-            class="cursor-pointer"
-          >
-          <label for="group-enabled" class="cursor-pointer text-[11px] text-[var(--text-secondary)]"
-            >{i18n.t('groupForm.enable')}</label
-          >
+          />
+          <label for="group-enabled">{i18n.t('common.enabled')}</label>
         </div>
       {/snippet}
     </form.Field>
@@ -582,8 +517,7 @@ function remove(kind: MappingKind, index: number) {
                   checked={field.state.value === option.value}
                   onchange={(event) => {
                     changeType(option.value);
-                    // Native radios toggle before the type switch is confirmed; re-assert the
-                    // controlled state so the checked input always matches `type`.
+                    // Re-assert controlled state so checked always matches `type`.
                     for (const input of event.currentTarget.closest('.architecture-grid')?.querySelectorAll('input') ??
                       []) {
                       input.checked = input.value === form.state.values.type;
@@ -597,158 +531,48 @@ function remove(kind: MappingKind, index: number) {
       </div>
     </fieldset>
     <div class="field full">
-      <div class="copy-row">
-        <label for="group-copy-source" class="field-label-text flex-none whitespace-nowrap"
-          >{i18n.t('groupForm.copyFromGroup')}</label
-        >
-        <Select
-          id="group-copy-source"
-          ariaLabel={i18n.t('groupForm.copyFromGroup')}
-          value={copySource ?? ''}
-          options={copySourceOptions}
-          placeholder={i18n.t('groupForm.copyFromGroup')}
-          alwaysSearch
-          stacked
-          onchange={(value) => {
-            copySource = value || null;
-            if (copySource) fillDraft();
-          }}
-        />
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          class="flex-none"
-          disabled={!copySourceGroup}
-          onclick={fillDraft}
-          >{i18n.t('groupForm.fillDraft')}</Button
-        >
-      </div>
+      <label for="group-copy-source" class="field-label-text">{i18n.t('groupForm.copyFromGroup')}</label>
+      <Select
+        id="group-copy-source"
+        ariaLabel={i18n.t('groupForm.copyFromGroup')}
+        value={copySource ?? ''}
+        options={copySourceOptions}
+        placeholder={i18n.t('groupForm.copyFromGroup')}
+        alwaysSearch
+        stacked
+        onchange={(value) => {
+          copySource = value || null;
+          if (copySource) fillDraft();
+        }}
+      />
+      <small class="field-hint">{i18n.t('groupForm.copyFromGroupHint')}</small>
     </div>
     {#if config.providers.length === 0}
       <div class="state-banner error full" role="alert">
         {i18n.t('groupForm.noModels')}
       </div>
     {:else}
-      <div class="field full">
-        <div class="mappings-header">
-          <div class="tabs" role="tablist" aria-label={i18n.t('groupForm.mappings')}>
-            {#if type === GROUP_TYPE_NATIVE}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === GROUP_TYPE_NATIVE}
-                onclick={() => (tab = GROUP_TYPE_NATIVE)}
-              >
-                {i18n.t('groupForm.tabNative')}
-              </button>
-            {/if}
-            {#if type === GROUP_TYPE_SLIM}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === GROUP_TYPE_SLIM}
-                onclick={() => (tab = GROUP_TYPE_SLIM)}
-              >
-                {i18n.t('groupForm.tabSlim')}
-              </button>
-            {/if}
-            {#if type === GROUP_TYPE_OMO}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === GROUP_TYPE_OMO}
-                onclick={() => (tab = GROUP_TYPE_OMO)}
-              >
-                {i18n.t('groupForm.tabOmo')}
-              </button><button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'category'}
-                onclick={() => (tab = 'category')}
-              >
-                {i18n.t('groupForm.tabCategories')}
-              </button>
-            {/if}
-          </div>
-          <Button type="button" size="sm" variant="outline" onclick={() => add(tab)}
-            >{i18n.t('groupForm.addMapping')}</Button
-          >
-        </div>
-        {#each tab === GROUP_TYPE_NATIVE ? native : tab === GROUP_TYPE_SLIM ? slim : tab === GROUP_TYPE_OMO ? omo : categories as entry, index (`${tab}:${index}`)}
-          <div class="mapping-row" class:mapping-row-slim={tab === GROUP_TYPE_SLIM}>
-            <Combobox
-              aria-label={i18n.t('groupForm.mappingName')}
-              value={'agentName' in entry ? entry.agentName : entry.categoryName}
-              options={mappingOptions}
-              placeholder={mappingPlaceholder}
-              onchange={(value) => update(tab, index, 'agentName' in entry ? 'agentName' : 'categoryName', value)}
-            /><Select
-              ariaLabel={i18n.t('groupForm.modelRef')}
-              value={entry.modelRef}
-              onchange={(value) => update(tab, index, 'modelRef', value)}
-              options={modelOptions}
-            /><Select
-              ariaLabel={i18n.t('groupForm.mappingVariant')}
-              value={entry.variant ?? ''}
-              disabled={!entry.modelRef || config.catalogLoading}
-              options={variantOptions(entry.modelRef, entry.variant)}
-              onchange={(value) => update(tab, index, 'variant', value)}
-            />
-            {#if tab === GROUP_TYPE_SLIM}
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                aria-label={i18n.t('groupForm.agentExtras')}
-                onclick={() => openExtras('agentName' in entry ? entry.agentName : '')}
-                ><SlidersHorizontal size={14} /></Button
-              >
-            {/if}
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={i18n.t('groupForm.removeMapping')}
-              onclick={() => remove(tab, index)}
-              ><Trash2 size={14} /></Button
-            >
-          </div>
-        {/each}
-        {#if type === GROUP_TYPE_SLIM && extrasOnlyAgents.length}
-          <div class="extras-only-agents">
-            {#each extrasOnlyAgents as agentName (agentName)}
-              <div class="mapping-row mapping-row-extras">
-                <span class="extras-agent-name">{agentName}</span>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={i18n.t('groupForm.agentExtras')}
-                  onclick={() => openExtras(agentName)}
-                  ><SlidersHorizontal size={14} /></Button
-                >
-              </div>
-            {/each}
-          </div>
-        {/if}
-        {#if mergedPreviewJson && mergedPreviewJson !== '{}'}
-          <div class="mt-4 rounded border border-[var(--border-default)]/50 bg-[var(--surface-input)]/40 p-3">
-            <p class="mb-1 text-[11px] font-medium">{i18n.t('groupForm.mergedPreview')}</p>
-            {#if type === GROUP_TYPE_SLIM && slimPreview.errors.length}
-              <p class="mb-2 text-[11px] font-medium text-[var(--error)]">{i18n.t('groupForm.slimPreviewErrors')}</p>
-              <ul class="mb-2 list-inside list-disc text-[11px] text-[var(--error)]">
-                {#each slimPreview.errors as err}
-                  <li>{err}</li>
-                {/each}
-              </ul>
-            {/if}
-            <pre
-              class="overflow-x-auto whitespace-pre-wrap break-all font-[var(--font-mono)] text-[11px] leading-5"
-            >{mergedPreviewJson}</pre>
-          </div>
-        {/if}
-      </div>
+      <GroupMappingsPanel
+        {type}
+        {tab}
+        {native}
+        {slim}
+        {omo}
+        {categories}
+        {extrasOnlyAgents}
+        {modelOptions}
+        {mappingOptions}
+        {mappingPlaceholder}
+        catalogLoading={config.catalogLoading}
+        {mergedPreviewJson}
+        {slimPreview}
+        onTabChange={(t) => (tab = t)}
+        onAdd={add}
+        onUpdate={update}
+        onRemove={remove}
+        onOpenExtras={openExtras}
+        {variantOptions}
+      />
     {/if}
   </div>
   <FormActions
@@ -757,55 +581,13 @@ function remove(kind: MappingKind, index: number) {
   </FormActions>
 </form>
 
-<Dialog.Root
-  open={pending !== null}
-  onOpenChange={(open) => {
-    if (!open) resolve('cancel');
-  }}
->
-  <Dialog.Content class="max-h-[calc(100vh-64px)] max-w-[560px] overflow-y-auto">
-    <Dialog.Header>
-      <Dialog.Title>{i18n.t('groupForm.switchTitle')}</Dialog.Title>
-      <Dialog.Description
-        >{i18n.t('groupForm.switchDescription', {
-          type: pending ? i18n.t(GROUP_TYPE_LABELS[pending]) : '',
-        })}</Dialog.Description
-      >
-    </Dialog.Header>
-    <Dialog.Footer>
-      <Button variant="outline" onclick={() => resolve('cancel')}>{i18n.t('common.cancel')}</Button
-      ><Button onclick={() => resolve('confirm')}>{i18n.t('common.confirm')}</Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<GroupTypeDialog {pending} onResolve={resolve} />
 
-<!-- per-agent extras JSON editor -->
-<Dialog.Root
+<GroupExtrasDialog
   open={extrasOpen}
-  onOpenChange={(open) => {
-    if (!open) extrasOpen = false;
-  }}
->
-  <Dialog.Content class="max-w-[480px]">
-    <Dialog.Header>
-      <Dialog.Title>{i18n.t('groupForm.agentExtrasTitle', { name: extrasAgent || '?' })}</Dialog.Title>
-      <Dialog.Description>{i18n.t('groupForm.agentExtrasHint')}</Dialog.Description>
-    </Dialog.Header>
-    <div class="flex flex-col gap-2 px-1 py-2">
-      {#if extrasError}
-        <p class="field-error" role="alert">{extrasError}</p>
-      {/if}
-      <textarea
-        class="!min-h-40 resize-y font-[var(--font-mono)] text-xs leading-6"
-        bind:value={extrasText}
-        autocomplete="off"
-        spellcheck="false"
-        oninput={() => { extrasError = ''; }}
-      ></textarea>
-    </div>
-    <Dialog.Footer>
-      <Button type="button" variant="ghost" onclick={discardExtras}>{i18n.t('common.close')}</Button>
-      <Button type="button" onclick={applyExtras}>{i18n.t('groupForm.agentExtrasApply')}</Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+  agentName={extrasAgent}
+  bind:text={extrasText}
+  bind:error={extrasError}
+  onApply={applyExtras}
+  onDiscard={discardExtras}
+/>

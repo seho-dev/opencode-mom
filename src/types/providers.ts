@@ -1,12 +1,4 @@
-import type { ModelDef, ModelSummary } from './models.js';
-
-export type FieldOp<T> = { op: 'preserve' } | { op: 'replace'; value: T } | { op: 'clear' };
-
-export interface Editor<T> {
-  summary: T;
-  revision: string;
-  reloadRecommended?: boolean;
-}
+import type { Editor, FieldOp, ModelDef, ModelSummary } from './models.js';
 
 export interface ProviderSummary {
   name: string;

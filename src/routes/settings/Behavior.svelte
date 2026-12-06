@@ -7,7 +7,7 @@ import FormActions from '$src/components/FormActions.svelte';
 import PromptGenerator from '$src/components/PromptGenerator.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
-import type { BehaviorDocument } from '$src/types/behavior.js';
+import type { BehaviorDocument } from '$src/types/content.js';
 
 let { active = true }: { active?: boolean } = $props();
 const config = getConfig();
@@ -105,7 +105,7 @@ async function save() {
 }
 </script>
 
-<section class="max-w-4xl min-w-0" aria-labelledby="settings-behavior-title" aria-busy={busy}>
+<section class="max-w-3xl min-w-0" aria-labelledby="settings-behavior-title" aria-busy={busy}>
   <h2 id="settings-behavior-title" tabindex="-1" class="mt-0 mb-2 font-[var(--font-heading)] text-sm font-semibold">
     {i18n.t('settings.behaviorTitle')}
   </h2>
@@ -133,7 +133,7 @@ async function save() {
     aria-label={i18n.t('settings.behaviorTitle')}
     onsubmit={(event) => { event.preventDefault(); void save(); }}
   >
-    <div class="form-body form-grid">
+    <div class="form-body form-stack">
       <div class="type-note min-w-0">
         <p class="m-0">{i18n.t('settings.behaviorScope')}</p>
         {#if snapshot}
@@ -143,7 +143,7 @@ async function save() {
       {#if snapshot && !snapshot.exists}
         <p class="form-hint" role="status">{i18n.t('settings.behaviorMissing')}</p>
       {/if}
-      <div class="field full min-w-0">
+      <div class="field min-w-0">
         <label for="settings-behavior-content">{i18n.t('settings.behaviorContent')}</label>
         <textarea
           id="settings-behavior-content"

@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { CommandError } from '$src/types/app.js';
-import type { NotificationPermission, NotificationSettings } from '$src/types/notifications.js';
+import type { NotificationPermission, NotificationSettings } from '$src/types/platform.js';
 import { type CommandAdapter, createTauriAdapter, groupTypeFromWire, groupTypeToWire } from './adapter.js';
 
 export type BrowserCapabilities = Record<string, boolean>;

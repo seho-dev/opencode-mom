@@ -115,7 +115,7 @@ function handleKeydown(event: KeyboardEvent) {
             href={item.href}
             aria-current={isNavigationItemActive(page.url.pathname, item.href) ? 'page' : undefined}
             onclick={(event) => navigateFromDrawer(event, item.href)}
-            ><item.icon size={16} />{i18n.t(item.labelKey)}</a
+            ><item.icon size={16} class="shrink-0" />{i18n.t(item.labelKey)}</a
           >
         {/each}
       </nav>

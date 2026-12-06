@@ -337,7 +337,7 @@ onMount(() => {
                 >
                 {#if active}
                   <span
-                    class="shrink-0 rounded border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/20 px-1.5 py-0.5 text-[9px] font-semibold leading-3 text-[var(--accent-primary)]"
+                    class="shrink-0 rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase leading-3 text-[var(--accent-primary)]"
                     >{i18n.t('tray.active')}</span
                   >
                 {:else}
@@ -365,7 +365,7 @@ onMount(() => {
     {/if}
     {#if error}
       <p
-        class="m-0 max-h-10 shrink-0 overflow-y-auto px-1 text-[10px] leading-[14px] text-[var(--status-error)]"
+        class="m-0 max-h-10 shrink-0 overflow-y-auto break-words px-1 text-[10px] leading-[14px] text-[var(--status-error)] [overflow-wrap:anywhere]"
         role="alert"
       >
         {error}
@@ -431,6 +431,9 @@ header > div > span {
 header > div > span.healthy {
   background: var(--accent-primary);
   box-shadow: var(--focus-glow-strong);
+}
+header > div > span.unhealthy {
+  background: var(--status-warning);
 }
 .runtime-status.healthy {
   color: var(--status-success);

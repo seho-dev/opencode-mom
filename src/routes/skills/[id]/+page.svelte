@@ -67,14 +67,14 @@ $effect(() => {
 
 <svelte:head><title>{i18n.t('skills.detailMetaTitle')}</title></svelte:head>
 <FormPage active={editing && skill?.kind === 'local' && !readonly}>
-  <div class="[&_.page-head]:flex-wrap [&_.page-head>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
-    <PageHead eyebrow={i18n.t('skills.eyebrow')} title={skill?.name ?? i18n.t('skills.detailTitle')}>
+  <PageHead eyebrow={i18n.t('skills.eyebrow')} title={skill?.name ?? i18n.t('skills.detailTitle')}>
+    {#snippet children()}
       {#if !editing}
         <div class="flex flex-wrap justify-end gap-2">
           <Button href={listHref} variant="outline" size="sm"><ArrowLeft size={14} />{i18n.t('skills.title')}</Button>
           <Button
             variant="outline"
-            size="sm"
+            size="icon-sm"
             disabled={loading}
             aria-busy={loading}
             aria-label={i18n.t('configuration.refresh')}
@@ -92,8 +92,8 @@ $effect(() => {
           {/if}
         </div>
       {/if}
-    </PageHead>
-  </div>
+    {/snippet}
+  </PageHead>
   <ResourceScopeNotice {projectId} {readonly} />
   {#if !readonly && page.url.searchParams.get('saved') === '1'}
     <div class="state-banner success" role="status">{i18n.t('configuration.saved')}</div>

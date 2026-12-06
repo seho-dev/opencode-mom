@@ -173,14 +173,17 @@ $effect(() => {
 <style>
 .combo {
   position: relative;
+  min-width: 0;
 }
 .combo input {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--border-default);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--surface-input);
   color: var(--text-primary);
+  font-size: 12px;
+  line-height: 16px;
   min-height: 36px;
   padding: 8px 10px;
 }
@@ -218,8 +221,15 @@ $effect(() => {
 .combo-list button.active {
   background: var(--surface-hover);
 }
+.combo-list button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .combo-list small {
   margin-left: auto;
+  flex-shrink: 0;
   color: var(--text-muted);
   font-size: 11px;
 }

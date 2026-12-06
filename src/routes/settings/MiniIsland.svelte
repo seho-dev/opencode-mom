@@ -132,6 +132,7 @@ $effect(() => {
     </div>
     <Switch
       id="mini-island"
+      class="mt-0.5"
       name="mini-island"
       checked={islandState?.enabled ?? false}
       disabled={!supported || !macos || !islandState?.supported || loading || saving}

@@ -399,7 +399,8 @@ test('pending status is not fake online; failed status is unavailable with an ho
 
   expect(unavailable.getAttribute('title')).toContain('CLI unavailable');
   expect(unavailable.getAttribute('title')).toContain('does not confirm OpenCode is offline');
-  expect(unavailable.getAttribute('title')).toContain('may start the local OpenCode service');
+  expect(unavailable.getAttribute('title')).toContain('may start local OpenCode');
+  expect(unavailable.getAttribute('title')).toContain('never in the background');
   native.invoke.mockImplementation(required(fallback));
   await emit('tauri://blur');
   await emit('tray:shown');

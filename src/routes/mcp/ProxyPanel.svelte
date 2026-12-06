@@ -282,13 +282,13 @@ export function refresh() {
 <div class="space-y-4">
   <!-- Status Overview Banner -->
   <div class="panel p-4 bg-[var(--surface-input)] flex flex-wrap items-center justify-between gap-4">
-    <div class="flex items-center gap-3">
+    <div class="flex min-w-0 items-center gap-3">
       <span
         class={`h-2.5 w-2.5 shrink-0 rounded-full ${isRunning ? 'bg-[var(--status-success)]' : 'bg-[var(--text-muted)]'}`}
         aria-hidden="true"
       ></span>
-      <div>
-        <div class="flex items-center gap-2">
+      <div class="min-w-0">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="font-semibold text-xs text-[var(--text-primary)]">
             {i18n.t(loading ? 'common.loadingConfiguration' : error || !proxyState ? 'common.unknownStatus' : isRunning ? 'mcp.proxy.running' : 'mcp.proxy.stopped')}
           </span>
@@ -307,7 +307,7 @@ export function refresh() {
       </div>
     </div>
 
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <div class="flex items-center gap-2 mr-2">
         <label for="proxy-gateway-master-switch" class="font-medium text-xs text-[var(--text-primary)] cursor-pointer">
           {i18n.t('settings.proxy.enableGateway')}
@@ -345,7 +345,7 @@ export function refresh() {
   </div>
 
   {#if proxyState?.securityErrors && proxyState.securityErrors.length > 0}
-    <div class="state-banner warning space-y-1" role="alert">
+    <div class="state-banner warning flex-col items-start gap-1" role="alert">
       <div class="flex items-center gap-2 font-medium text-xs">
         <ShieldAlert size={15} />
         {i18n.t('mcp.proxy.securityErrors')}
@@ -398,33 +398,34 @@ export function refresh() {
       {:else}
         {#each rows as srv (srv.id)}
           <tr>
-            <td class="model-name">
-              <span class="font-medium text-[var(--text-primary)] block">{srv.name}</span>
-              <span class="text-[10px] text-[var(--text-muted)] font-mono">{srv.id}</span>
-            </td>
             <td>
-              <span class="border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase">
-                {srv.protocol}
-              </span>
+              <span class="model-name block max-w-64 break-words [overflow-wrap:anywhere]">{srv.name}</span>
+              <span
+                class="block max-w-64 break-words font-mono text-[10px] text-[var(--text-muted)] [overflow-wrap:anywhere]"
+                >{srv.id}</span
+              >
             </td>
-            <td>
-              <span class="inline-flex items-center gap-1.5 text-xs">
+            <td class="w-[1%] whitespace-nowrap">
+              <span class="table-badge uppercase">{srv.protocol}</span>
+            </td>
+            <td class="w-[1%] whitespace-nowrap">
+              <span class="inline-flex items-center gap-1.5 whitespace-nowrap text-xs">
                 <span
-                  class={`size-1.5 rounded-full ${srv.enabled ? 'bg-[var(--accent-primary)]' : 'bg-[var(--text-muted)]'}`}
+                  class={`size-1.5 shrink-0 rounded-full ${srv.enabled ? 'bg-[var(--status-success)]' : 'bg-[var(--text-muted)]'}`}
                   aria-hidden="true"
                 ></span>
                 {i18n.t(srv.enabled ? 'common.enabled' : 'common.disabled')}
               </span>
             </td>
-            <td>
+            <td class="w-[1%] whitespace-nowrap tabular-nums">
               <span class="text-xs">{srv.activeSessions}</span>
             </td>
             <td class="row-actions">
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={srv.enabled ? i18n.t('common.disabled') : i18n.t('common.enabled')}
-                title={srv.enabled ? i18n.t('common.disabled') : i18n.t('common.enabled')}
+                aria-label={i18n.t(srv.enabled ? 'mcp.proxy.disableAria' : 'mcp.proxy.enableAria', { name: srv.name })}
+                title={i18n.t(srv.enabled ? 'mcp.proxy.disableAria' : 'mcp.proxy.enableAria', { name: srv.name })}
                 onclick={() => toggleEnabled(srv)}
               >
                 {#if srv.enabled}
@@ -474,7 +475,7 @@ export function refresh() {
 >
   <Dialog.Content variant="destructive" aria-busy={deletePending}>
     <Dialog.Header>
-      <Dialog.Title>{i18n.t('mcp.proxy.deleteServer')}</Dialog.Title>
+      <Dialog.Title>{i18n.t('mcp.proxy.deleteTitle')}</Dialog.Title>
       <Dialog.Description class="break-words [overflow-wrap:anywhere]">
         {i18n.t('mcp.proxy.deleteConfirm', { name: deletingServer?.name ?? '' })}
       </Dialog.Description>
@@ -487,7 +488,7 @@ export function refresh() {
         {i18n.t('common.cancel')}
       </Button>
       <Button variant="destructive" disabled={deletePending} onclick={confirmDelete}>
-        {deletePending ? i18n.t('settings.saving') : i18n.t('mcp.proxy.deleteServer')}
+        {deletePending ? i18n.t('configuration.deleting') : i18n.t('common.delete')}
       </Button>
     </Dialog.Footer>
   </Dialog.Content>
@@ -537,7 +538,7 @@ export function refresh() {
             <div class="space-y-2" role="radiogroup" aria-label={i18n.t('mcp.proxy.closeUnit')}>
               {#each filteredProcesses as process (process.id)}
                 <label
-                  class="flex items-start gap-3 rounded-[2px] border border-[var(--border-default)] p-3 hover:bg-[var(--surface-hover)] has-checked:border-[var(--accent-primary)]"
+                  class="flex items-start gap-3 rounded-[var(--radius-sm)] border border-[var(--border-default)] p-3 hover:bg-[var(--surface-hover)] has-checked:border-[var(--accent-primary)]"
                 >
                   <input
                     class="mt-1 shrink-0 accent-[var(--accent-primary)]"

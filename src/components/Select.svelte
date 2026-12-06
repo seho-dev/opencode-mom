@@ -217,9 +217,9 @@ $effect(() => {
     >
       <span class="select-label option-label"
         >{#if selected?.globe}
-          <Globe size={14} aria-hidden="true" />
+          <Globe size={14} class="shrink-0" aria-hidden="true" />
         {/if}
-        {label}</span
+        <span class="select-label-text">{label}</span></span
       >
       <span class="select-chevron" class:open><ChevronDown size={14} /></span>
     </button>
@@ -281,9 +281,9 @@ $effect(() => {
                       >
                         <span class="option-label"
                           >{#if option.globe}
-                            <Globe size={14} aria-hidden="true" />
+                            <Globe size={14} class="shrink-0" aria-hidden="true" />
                           {/if}
-                          {option.label ?? option.value}</span
+                          <span class="select-label-text">{option.label ?? option.value}</span></span
                         >
                         {#if option.hint}
                           <small>{option.hint}</small>
@@ -309,9 +309,9 @@ $effect(() => {
                       >
                         <span class="option-label"
                           >{#if option.globe}
-                            <Globe size={14} aria-hidden="true" />
+                            <Globe size={14} class="shrink-0" aria-hidden="true" />
                           {/if}
-                          {option.label ?? option.value}</span
+                          <span class="select-label-text">{option.label ?? option.value}</span></span
                         >
                         {#if option.hint}
                           <small>{option.hint}</small>
@@ -332,6 +332,7 @@ $effect(() => {
 <style>
 .select {
   position: relative;
+  min-width: 0;
 }
 .select-trigger {
   display: flex;
@@ -341,13 +342,14 @@ $effect(() => {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--border-default);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--surface-input);
   color: var(--text-primary);
   min-height: 36px;
   padding: 8px 10px;
   font-family: var(--font-primary);
   font-size: 12px;
+  line-height: 16px;
   text-align: left;
 }
 .select-trigger:disabled {
@@ -355,6 +357,11 @@ $effect(() => {
   opacity: var(--disabled-opacity);
 }
 .select-label {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.select-label-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -427,6 +434,7 @@ $effect(() => {
 }
 .select-option small {
   margin-left: auto;
+  flex-shrink: 0;
   color: var(--text-muted);
   font-size: 11px;
 }
@@ -438,6 +446,7 @@ $effect(() => {
 }
 .option-label {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 8px;
 }

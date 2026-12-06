@@ -157,7 +157,6 @@ function apply() {
   >
     <Dialog.Header>
       <Dialog.Title>{i18n.t(`promptGenerator.${kind}Title`)}</Dialog.Title>
-      <Dialog.Description>{i18n.t('promptGenerator.description')}</Dialog.Description>
     </Dialog.Header>
 
     <div class="form-body flex flex-col gap-4">

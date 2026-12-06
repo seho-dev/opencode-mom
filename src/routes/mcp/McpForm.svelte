@@ -154,7 +154,7 @@ async function save() {
   onsubmit={(event) => { event.preventDefault(); void save(); }}
 >
   <div class="form-body form-grid">
-    <div class="col-span-full"><ResourceScopeNotice projectId={scope} {readonly} writable /></div>
+    <ResourceScopeNotice projectId={scope} {readonly} writable />
     {#if !initial}
       <p class="form-hint">{i18n.t(scope === null ? 'mcp.newDescription' : 'mcp.projectEditOnly')}</p>
     {/if}
@@ -204,8 +204,7 @@ async function save() {
         aria-invalid={!!syntaxError}
         aria-describedby={syntaxError ? 'mcp-config-hint mcp-config-error' : 'mcp-config-hint'}
       ></textarea>
-      <small id="mcp-config-hint" class="field-hint">{i18n.t('mcp.jsonHint')}</small>
-      <small class="field-hint">{i18n.t('mcp.v2ConfigHint')}</small>
+      <small id="mcp-config-hint" class="field-hint">{i18n.t('mcp.jsonFullHint')}</small>
     </div>
     <p class="type-note m-0">{i18n.t('configuration.manualReload')}</p>
   </div>

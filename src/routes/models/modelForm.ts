@@ -1,5 +1,14 @@
+import type { FormApi } from '@tanstack/form-core';
+import type { SvelteFormApi } from '@tanstack/svelte-form';
 import type { ModelFields, ModelModality, ModelSummary, ModelVariant } from '$src/types/models.js';
 import { safeParseJsonObject } from '$src/utils/index.js';
+
+export type { ModelVariant };
+
+/** Typed form instance for ModelForm sections. Using `any` for validator params avoids
+ *  the 11-generic-param chain while preserving `form.Field` and `useSelector` signatures. */
+export type ModelForm = FormApi<ModelFormValues, any, any, any, any, any, any, any, any, any, any, any> &
+  SvelteFormApi<ModelFormValues, any, any, any, any, any, any, any, any, any, any, any>;
 
 export type VariantRow = { key: string; json: string };
 

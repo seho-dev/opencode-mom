@@ -1,3 +1,19 @@
+// User-editable content resources: behavior documents and slash commands.
+// behavior.ts + commands.ts merged here.
+
+export type BehaviorDocument = {
+  path: string;
+  resolvedPath: string | null;
+  content: string;
+  exists: boolean;
+};
+
+export type BehaviorUpdate = {
+  content: string;
+  expectedPath: string | null;
+  expectedContent: string | null;
+};
+
 export type SlashCommandEntry = {
   id: string;
   name: string;

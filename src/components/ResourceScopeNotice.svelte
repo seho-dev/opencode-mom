@@ -23,7 +23,7 @@ const notice = $derived(
 );
 </script>
 {#if projectId !== null || readonly || writable}
-  <div class="state-banner mb-4 min-w-0 flex-col items-start gap-1" role="status">
+  <div class="state-banner min-w-0 flex-col items-start gap-1" role="status">
     <span class="text-xs text-[var(--text-muted)]">{i18n.t(notice)}</span>
     {#if projectId !== null}
       <span class="min-w-0 break-words text-xs [overflow-wrap:anywhere]">{path}</span>

@@ -208,7 +208,7 @@ function recordWriteWarning(cause: unknown) {
   </Button>
 {/snippet}
 
-<div class="flex gap-2 mb-3" role="tablist" aria-label={i18n.t('groups.title')}>
+<div class="mb-3 flex flex-wrap gap-2" role="tablist" aria-label={i18n.t('groups.title')}>
   {#each tabOrder as type (type)}
     {@render tabButton(type)}
   {/each}
@@ -232,23 +232,30 @@ function recordWriteWarning(cause: unknown) {
       {:else}
         {#each pagedGroups as group (group.id)}
           <tr>
-            <td class="model-name">
-              {group.name}
-              <div class="muted">{group.description}</div>
-            </td>
-            <td>{i18n.t(GROUP_TYPE_LABELS[group.type])}</td>
             <td>
+              <span class="model-name block max-w-64 break-words [overflow-wrap:anywhere]">{group.name}</span>
+              {#if group.description}
+                <p
+                  class="mt-0.5 mb-0 line-clamp-2 max-w-md break-words text-[11px] text-[var(--text-secondary)] [overflow-wrap:anywhere]"
+                  title={group.description}
+                >
+                  {group.description}
+                </p>
+              {/if}
+            </td>
+            <td class="w-[1%] whitespace-nowrap">{i18n.t(GROUP_TYPE_LABELS[group.type])}</td>
+            <td class="w-[1%] whitespace-nowrap tabular-nums">
               {group.openCodeAgentOverrides.length +
                 (group.slimAgentOverrides?.length ?? 0) +
                 (group.omoAgentOverrides?.length ?? 0) +
                 (group.omoCategoryMappings?.length ?? 0)}
             </td>
-            <td>
+            <td class="w-[1%] whitespace-nowrap">
               <div class="flex items-center">
                 <Switch
                   checked={group.isEnabled}
                   disabled={busy || writeWarning !== null || group.id === config.selectedGroupId}
-                  aria-label={i18n.t(group.isEnabled ? 'groups.disableAria' : 'groups.enableAria', { name: group.name })}
+                  aria-label={i18n.t('groups.enabledAria', { name: group.name })}
                   aria-busy={changingGroup === group.id}
                   title={group.id === config.selectedGroupId ? i18n.t('dashboard.selected') : undefined}
                   onclick={(event) => {

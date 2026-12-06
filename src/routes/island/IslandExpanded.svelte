@@ -110,7 +110,7 @@ const i18n = getI18n();
   <div class="border-y border-[#262629] px-5 py-2 text-[11px] text-[#b6b6bd]" role="status">
     {i18n.t(`island.connection.${store.connection}`)}
     {#if store.snapshot?.error}
-      <span class="ml-2 text-[#f0b3a9]">{store.snapshot.error}</span>
+      <span class="ml-2 break-words text-[#f0b3a9] [overflow-wrap:anywhere]">{store.snapshot.error}</span>
     {/if}
   </div>
   {#if store.queryError || store.operationError || store.listenerError || store.permissionAttempt?.error}
@@ -208,7 +208,7 @@ const i18n = getI18n();
                   </div>
                   <button
                     type="button"
-                    class="rounded-lg border border-[#35353a] px-3 py-1.5 text-xs disabled:opacity-40"
+                    class="reject-button disabled:opacity-40"
                     disabled={!store.canReplyPermission(permission)}
                     onclick={() => store.replyPermission(permission, 'reject', generation)}
                   >

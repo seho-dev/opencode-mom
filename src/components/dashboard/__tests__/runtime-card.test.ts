@@ -64,8 +64,10 @@ test('featured variant shows the mapping roster without the tile trigger', () =>
   mount('featured', [group('native', 'Alpha', true)]);
 
   expect(screen.queryByRole('button', { name: 'Switch Native group' })).toBeNull();
-  expect(screen.getByText('Runtime workbench')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Native runtime' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Agent & model bindings' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Switch group' })).toBeTruthy();
+  expect(screen.getByText('1 enabled / 1 groups')).toBeTruthy();
 
   const editLinks = screen.getAllByRole('link', { name: 'Edit Alpha' });
 

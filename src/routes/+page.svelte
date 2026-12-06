@@ -251,7 +251,7 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
       <!-- Quick Actions -->
       <section
         aria-label={i18n.t('dashboard.quickActions')}
-        class="rounded-[3px] border border-[var(--border-default)] bg-[var(--surface-panel)] p-4"
+        class="rounded-[var(--radius)] border border-[var(--border-default)] bg-[var(--surface-panel)] p-4"
       >
         <div class="mb-3 flex items-center gap-3">
           <h2
@@ -265,10 +265,10 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
           {#each quickActions as action (action.href)}
             <a
               href={action.href}
-              class="quick-action group flex min-w-0 items-center gap-2.5 rounded-[2px] border border-[var(--border-default)]/80 bg-[var(--surface-input)] px-3 py-2.5 font-[var(--font-heading)] text-xs font-semibold tracking-wide text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)] hover:bg-[var(--surface-active)] hover:text-[var(--accent-primary)]"
+              class="quick-action group flex min-w-0 items-center gap-2.5 rounded-[var(--radius-sm)] border border-[var(--border-default)]/80 bg-[var(--surface-input)] px-3 py-2.5 font-[var(--font-heading)] text-xs font-semibold tracking-wide text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)] hover:bg-[var(--surface-active)] hover:text-[var(--accent-primary)]"
             >
               <span
-                class="flex size-7 shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-default)]/70 bg-[var(--surface-panel)] text-[var(--accent-primary)] transition-colors group-hover:border-[var(--accent-primary)]/50"
+                class="flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)]/70 bg-[var(--surface-panel)] text-[var(--accent-primary)] transition-colors group-hover:border-[var(--accent-primary)]/50"
               >
                 <action.Icon size={14} aria-hidden="true" />
               </span>
@@ -281,7 +281,7 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
       <!-- System Status (2x2 compact grid) -->
       <section
         aria-label={i18n.t('dashboard.systemStatus')}
-        class="flex flex-1 flex-col rounded-[3px] border border-[var(--border-default)] bg-[var(--surface-panel)] p-4"
+        class="flex flex-1 flex-col rounded-[var(--radius)] border border-[var(--border-default)] bg-[var(--surface-panel)] p-4"
       >
         <div class="mb-3 flex items-center gap-3">
           <h2
@@ -294,7 +294,7 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
         <div class="grid flex-1 grid-cols-2 gap-2.5">
           <a
             href="/providers"
-            class="metric flex flex-col justify-between rounded-[2px] border border-[var(--border-default)]/70 bg-[var(--surface-input)] p-3.5 transition-colors"
+            class="metric flex flex-col justify-between rounded-[var(--radius-sm)] border border-[var(--border-default)]/70 bg-[var(--surface-input)] p-3.5 transition-colors"
           >
             <div class="metric-label">
               <h2>{i18n.t('dashboard.providers')}</h2>
@@ -311,7 +311,7 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
           </a>
           <a
             href="/models"
-            class="metric flex flex-col justify-between rounded-[2px] border border-[var(--border-default)]/70 bg-[var(--surface-input)] p-3.5 transition-colors"
+            class="metric flex flex-col justify-between rounded-[var(--radius-sm)] border border-[var(--border-default)]/70 bg-[var(--surface-input)] p-3.5 transition-colors"
           >
             <div class="metric-label">
               <h2>{i18n.t('dashboard.models')}</h2>
@@ -322,7 +322,7 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
           </a>
           <a
             href="/groups"
-            class="metric flex flex-col justify-between rounded-[2px] border border-[var(--border-default)]/70 bg-[var(--surface-input)] p-3.5 transition-colors"
+            class="metric flex flex-col justify-between rounded-[var(--radius-sm)] border border-[var(--border-default)]/70 bg-[var(--surface-input)] p-3.5 transition-colors"
           >
             <div class="metric-label">
               <h2>{i18n.t('dashboard.enabledGroups')}</h2>
@@ -333,7 +333,7 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
           </a>
           <a
             href="/mcp?tab=proxy"
-            class="status-card flex flex-col justify-between rounded-[2px] border border-[var(--border-default)]/70 bg-[var(--surface-input)] p-3.5 transition-colors"
+            class="status-card flex flex-col justify-between rounded-[var(--radius-sm)] border border-[var(--border-default)]/70 bg-[var(--surface-input)] p-3.5 transition-colors"
           >
             <div class="metric-label">
               <h2>{i18n.t('dashboard.mcpProxy')}</h2>
@@ -379,28 +379,6 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
     aria-label={i18n.t('dashboard.eyebrow')}
   >
     <div class="flex min-w-0 flex-col @min-[960px]:col-span-8">
-      <div class="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]" aria-live="polite">
-        {#if refreshing}
-          <span>{i18n.t('dashboard.usageRefreshing')}</span>
-        {/if}
-        {#if updatedAt !== null}
-          <span>{i18n.t('dashboard.usageUpdated')} {new Date(updatedAt).toLocaleString()}</span>
-        {/if}
-        {#if stale && dailyUsage !== null}
-          <span>{i18n.t('dashboard.usageStale')}</span>
-        {/if}
-        {#if error && dailyUsage !== null}
-          <span role="alert">{i18n.t('dashboard.usageRefreshFailed')}</span>
-          <Button
-            variant="outline"
-            size="icon-sm"
-            onclick={() => void refreshActivity(true)}
-            disabled={refreshing}
-            aria-label={i18n.t('dashboard.retryTokenUsage')}
-            ><RefreshCw size={12} /></Button
-          >
-        {/if}
-      </div>
       <ActivityHeatmap
         available={dailyUsage !== null}
         {loading}
@@ -414,11 +392,35 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
         onyear={changeHeatmapYear}
         onrefresh={() => refreshActivity(true)}
       />
+      {#if refreshing || updatedAt !== null || (stale && dailyUsage !== null) || (error && dailyUsage !== null)}
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]" aria-live="polite">
+          {#if refreshing}
+            <span>{i18n.t('dashboard.usageRefreshing')}</span>
+          {/if}
+          {#if updatedAt !== null}
+            <span>{i18n.t('dashboard.usageUpdated')} {new Date(updatedAt).toLocaleString()}</span>
+          {/if}
+          {#if stale && dailyUsage !== null}
+            <span>{i18n.t('dashboard.usageStale')}</span>
+          {/if}
+          {#if error && dailyUsage !== null}
+            <span role="alert">{i18n.t('dashboard.usageRefreshFailed')}</span>
+            <Button
+              variant="outline"
+              size="icon-sm"
+              onclick={() => void refreshActivity(true)}
+              disabled={refreshing}
+              aria-label={i18n.t('dashboard.retryTokenUsage')}
+              ><RefreshCw size={12} /></Button
+            >
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <div class="flex min-w-0 flex-col @min-[960px]:col-span-4">
       <div
-        class="usage-panel flex flex-1 flex-col rounded-[3px] border border-[var(--border-default)] bg-[var(--surface-panel)] p-5"
+        class="usage-panel flex flex-1 flex-col rounded-[var(--radius)] border border-[var(--border-default)] bg-[var(--surface-panel)] p-5"
       >
         <div
           class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)]/40 pb-4"
@@ -476,7 +478,7 @@ function openSwitch(type: GroupType, trigger: HTMLElement) {
           <dl class="grid grid-cols-2 gap-2.5" aria-live="polite">
             {#each ['input', 'output'] as const as kind (kind)}
               <div
-                class="rounded-[2px] border border-[var(--border-default)]/55 bg-[var(--surface-input)] px-3 py-2.5"
+                class="rounded-[var(--radius-sm)] border border-[var(--border-default)]/55 bg-[var(--surface-input)] px-3 py-2.5"
                 class:border-t-2={true}
                 class:border-t-[var(--accent-primary)]={kind === 'input'}
                 class:border-t-[var(--status-success)]={kind === 'output'}
@@ -616,7 +618,7 @@ a.status-card:is(:hover, :focus-visible) {
   max-width: 100%;
   min-width: 0;
   padding: 3px 9px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);
   background: var(--surface-panel);
   font-family: var(--font-heading);

@@ -4,7 +4,7 @@ import { Button } from '$src/components/button/index.js';
 import { Switch } from '$src/components/switch/index.js';
 import { getCapabilities, getConfig, getHostCapabilities } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
-import type { NotificationSettings } from '$src/types/notifications.js';
+import type { NotificationSettings } from '$src/types/platform.js';
 
 let { active = true }: { active?: boolean } = $props();
 const config = getConfig();

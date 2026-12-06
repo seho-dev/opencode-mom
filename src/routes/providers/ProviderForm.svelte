@@ -5,6 +5,7 @@ import { onDestroy } from 'svelte';
 import { goto } from '$app/navigation';
 import { Button } from '$src/components/button/index.js';
 import { Combobox } from '$src/components/combobox/index.js';
+import FieldIntentActions from '$src/components/FieldIntentActions.svelte';
 import FormActions from '$src/components/FormActions.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
@@ -68,6 +69,7 @@ let saved = $state(false);
 let blocked = $state(false);
 let mounted = true;
 const busy = $derived(config.saving || submitting || saved);
+const mode = $derived(source ? 'edit' : 'new');
 const errorText = (errors: readonly unknown[]) =>
   errors
     .map((error) => (typeof error === 'string' ? error : String((error as { message?: string })?.message ?? '')))
@@ -209,43 +211,6 @@ onDestroy(() => {
 });
 </script>
 
-{#snippet fieldActions(field: Field, label: string, present: boolean)}
-  <div class="flex flex-wrap items-center gap-2">
-    <small class="field-hint"
-      >{i18n.t(intent[field] === 'clear' ? 'editor.willClear' : intent[field] === 'replace' ? 'editor.willReplace' : present ? 'editor.preserved' : 'editor.notSet')}</small
-    >
-    {#if source && (field !== 'package' || (source.summary.hasPackage && source.summary.package === null))}
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={busy || sectionLoading[field] || sectionLoaded[field] || intent[field] !== 'preserve'}
-        aria-busy={sectionLoading[field]}
-        onclick={() => loadSection(field)}
-      >
-        {i18n.t(sectionLoading[field] ? 'common.loading' : 'editor.loadField', { field: label })}
-      </Button>
-    {/if}
-    <Button
-      size="sm"
-      variant="ghost"
-      disabled={busy || intent[field] === 'clear'}
-      onclick={() => setIntent(field, 'clear')}
-      aria-label={i18n.t('editor.clearField', { field: label })}
-      >{i18n.t('editor.clear')}</Button
-    >
-    <Button
-      size="sm"
-      variant="ghost"
-      disabled={busy || (intent[field] === 'preserve' && !sectionLoaded[field])}
-      onclick={() => setIntent(field, 'preserve')}
-      >{i18n.t(source ? 'editor.keepExisting' : 'editor.reset')}</Button
-    >
-  </div>
-  {#if sectionError[field]}
-    <p class="field-error" role="alert">{i18n.t('editor.sectionFailed')}</p>
-  {/if}
-{/snippet}
-
 <form
   class="panel form-panel"
   onsubmit={(event) => {
@@ -254,7 +219,6 @@ onDestroy(() => {
   }}
 >
   <div class="form-body form-grid">
-    <p class="form-hint">{i18n.t('editor.blankPreserves')}</p>
     {#if saved}
       <p class="state-banner success" role="status">{i18n.t('configuration.saved')}</p>
     {/if}
@@ -319,7 +283,22 @@ onDestroy(() => {
         {/snippet}
       </form.Field>
       <small id="provider-npm-hint" class="field-hint">{i18n.t('providers.npmHint')}</small>
-      {@render fieldActions('package', i18n.t('providers.npmLabel'), source?.summary.hasPackage ?? false)}
+      <FieldIntentActions
+        {mode}
+        label={i18n.t('providers.npmLabel')}
+        intent={intent.package}
+        {busy}
+        showStatus
+        present={source?.summary.hasPackage ?? false}
+        canLoad={!!source && source.summary.hasPackage && source.summary.package === null}
+        sectionLoading={sectionLoading.package}
+        sectionError={sectionError.package}
+        loadDisabled={sectionLoading.package || sectionLoaded.package || intent.package !== 'preserve'}
+        resetDisabled={intent.package === 'preserve' && !sectionLoaded.package}
+        onLoad={() => loadSection('package')}
+        onClear={() => setIntent('package', 'clear')}
+        onReset={() => setIntent('package', 'preserve')}
+      />
     </div>
     <div class="field full">
       <label for="provider-base-url">{i18n.t('providers.baseUrlLabel')}</label>
@@ -345,13 +324,28 @@ onDestroy(() => {
           {/if}
         {/snippet}
       </form.Field>
-      {@render fieldActions('baseURL', i18n.t('providers.baseUrlLabel'), source?.summary.hasBaseUrl ?? false)}
+      <FieldIntentActions
+        {mode}
+        label={i18n.t('providers.baseUrlLabel')}
+        intent={intent.baseURL}
+        {busy}
+        showStatus
+        present={source?.summary.hasBaseUrl ?? false}
+        canLoad={!!source}
+        sectionLoading={sectionLoading.baseURL}
+        sectionError={sectionError.baseURL}
+        loadDisabled={sectionLoading.baseURL || sectionLoaded.baseURL || intent.baseURL !== 'preserve'}
+        resetDisabled={intent.baseURL === 'preserve' && !sectionLoaded.baseURL}
+        onLoad={() => loadSection('baseURL')}
+        onClear={() => setIntent('baseURL', 'clear')}
+        onReset={() => setIntent('baseURL', 'preserve')}
+      />
     </div>
     <div class="field full">
       <label for="provider-api-key">{i18n.t('providers.apiKeyLabel')}</label>
-      <div class="flex gap-2">
-        <form.Field name="apiKey">
-          {#snippet children(field)}
+      <form.Field name="apiKey">
+        {#snippet children(field)}
+          <div class="flex items-center gap-2">
             <input
               id="provider-api-key"
               class="min-w-0 flex-1"
@@ -365,30 +359,44 @@ onDestroy(() => {
               aria-invalid={field.state.meta.errors.length ? 'true' : undefined}
               aria-describedby={field.state.meta.errors.length ? 'provider-api-key-error' : undefined}
             >
-            {#if field.state.meta.errors.length}
-              <p id="provider-api-key-error" class="field-error" role="alert">
-                {errorText(field.state.meta.errors)}
-              </p>
-            {/if}
-          {/snippet}
-        </form.Field>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={apiKeyVisible ? i18n.t('providers.hideApiKey') : i18n.t('providers.showApiKey')}
-          disabled={busy}
-          onclick={() => (apiKeyVisible = !apiKeyVisible)}
-        >
-          {#if apiKeyVisible}
-            <EyeOff size={14} />
-          {:else}
-            <Eye size={14} />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={apiKeyVisible ? i18n.t('providers.hideApiKey') : i18n.t('providers.showApiKey')}
+              disabled={busy}
+              onclick={() => (apiKeyVisible = !apiKeyVisible)}
+            >
+              {#if apiKeyVisible}
+                <EyeOff size={14} />
+              {:else}
+                <Eye size={14} />
+              {/if}
+            </Button>
+          </div>
+          {#if field.state.meta.errors.length}
+            <p id="provider-api-key-error" class="field-error" role="alert">
+              {errorText(field.state.meta.errors)}
+            </p>
           {/if}
-        </Button>
-      </div>
-      <small class="field-hint">{i18n.t('providers.keepKeyHint')}</small>
-      {@render fieldActions('apiKey', i18n.t('providers.apiKeyLabel'), source?.summary.hasApiKey ?? false)}
+        {/snippet}
+      </form.Field>
+      <FieldIntentActions
+        {mode}
+        label={i18n.t('providers.apiKeyLabel')}
+        intent={intent.apiKey}
+        {busy}
+        showStatus
+        present={source?.summary.hasApiKey ?? false}
+        canLoad={!!source}
+        sectionLoading={sectionLoading.apiKey}
+        sectionError={sectionError.apiKey}
+        loadDisabled={sectionLoading.apiKey || sectionLoaded.apiKey || intent.apiKey !== 'preserve'}
+        resetDisabled={intent.apiKey === 'preserve' && !sectionLoaded.apiKey}
+        onLoad={() => loadSection('apiKey')}
+        onClear={() => setIntent('apiKey', 'clear')}
+        onReset={() => setIntent('apiKey', 'preserve')}
+      />
     </div>
     <div class="field full">
       <label for="provider-headers">{i18n.t('providers.headersLabel')}</label>
@@ -414,8 +422,25 @@ onDestroy(() => {
         {/snippet}
       </form.Field>
       <small class="field-hint">{i18n.t('providers.headersHint')}</small>
-      <small class="field-hint">{i18n.t('editor.replaceObjectHint')}</small>
-      {@render fieldActions('headers', i18n.t('providers.headersLabel'), source?.summary.hasHeaders ?? false)}
+      {#if source}
+        <small class="field-hint">{i18n.t('editor.replaceObjectHint')}</small>
+      {/if}
+      <FieldIntentActions
+        {mode}
+        label={i18n.t('providers.headersLabel')}
+        intent={intent.headers}
+        {busy}
+        showStatus
+        present={source?.summary.hasHeaders ?? false}
+        canLoad={!!source}
+        sectionLoading={sectionLoading.headers}
+        sectionError={sectionError.headers}
+        loadDisabled={sectionLoading.headers || sectionLoaded.headers || intent.headers !== 'preserve'}
+        resetDisabled={intent.headers === 'preserve' && !sectionLoaded.headers}
+        onLoad={() => loadSection('headers')}
+        onClear={() => setIntent('headers', 'clear')}
+        onReset={() => setIntent('headers', 'preserve')}
+      />
     </div>
   </div>
   <FormActions>

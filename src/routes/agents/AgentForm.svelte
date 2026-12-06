@@ -274,9 +274,9 @@ function changeModel(model: string) {
                 {/snippet}
               </form.Field>
             </div>
-            <fieldset class="group-fieldset">
-              <legend>{i18n.t('agents.storageSource')}</legend>
-              <div class="check-row source-options">
+            <fieldset class="m-0 min-w-0 border-0 p-0">
+              <legend class="group-title mb-2 p-0">{i18n.t('agents.storageSource')}</legend>
+              <div class="check-row control-height source-options">
                 <label
                   ><input type="radio" name="source" value="markdown" bind:group={source}>
                   {i18n.t('agents.markdown')}</label
@@ -408,40 +408,44 @@ function changeModel(model: string) {
               {/each}
             </datalist>
           </div>
+        </div>
+      </fieldset>
+      <fieldset class="form-section">
+        <legend>{i18n.t('agents.legendStatus')}</legend>
+        <div class="form-grid">
+          <div class="field">
+            <div class="check-row">
+              <form.Field name="disabled">
+                {#snippet children(field)}
+                  <Switch
+                    id="agent-enabled"
+                    checked={!field.state.value}
+                    onCheckedChange={(enabled) => field.handleChange(!enabled)}
+                    onblur={field.handleBlur}
+                  />
+                {/snippet}
+              </form.Field>
+              <label for="agent-enabled">{i18n.t('common.enabled')}</label>
+            </div>
+            <small class="field-hint">{i18n.t('agents.enabledHint')}</small>
+          </div>
           <div class="field">
             <div class="check-row">
               <form.Field name="hidden">
                 {#snippet children(field)}
                   <Switch
-                    id="agent-hidden"
-                    checked={field.state.value}
-                    onchange={(event) => field.handleChange(event.currentTarget.checked)}
+                    id="agent-visible"
+                    checked={!field.state.value}
+                    onCheckedChange={(visible) => field.handleChange(!visible)}
                     onblur={field.handleBlur}
                   />
                 {/snippet}
               </form.Field>
-              <label for="agent-hidden">{i18n.t('agents.hidden')}</label>
+              <label for="agent-visible">{i18n.t('agents.visible')}</label>
             </div>
-            <small class="field-hint">{i18n.t('agents.hiddenHint')}</small>
+            <small class="field-hint">{i18n.t('agents.visibleHint')}</small>
           </div>
         </div>
-      </fieldset>
-      <fieldset class="form-section">
-        <legend>{i18n.t('agents.legendStatus')}</legend>
-        <div class="check-row">
-          <form.Field name="disabled">
-            {#snippet children(field)}
-              <Switch
-                id="agent-disabled"
-                checked={field.state.value}
-                onchange={(event) => field.handleChange(event.currentTarget.checked)}
-                onblur={field.handleBlur}
-              />
-            {/snippet}
-          </form.Field>
-          <label for="agent-disabled">{i18n.t('agents.disable')}</label>
-        </div>
-        <small class="field-hint">{i18n.t('agents.disableHint')}</small>
       </fieldset>
       <fieldset class="form-section">
         <legend>{i18n.t('agents.legendPrompt')}</legend>

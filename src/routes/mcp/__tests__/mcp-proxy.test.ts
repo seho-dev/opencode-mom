@@ -151,7 +151,7 @@ test.each(['edit', 'toggle'] as const)(
     await vi.advanceTimersByTimeAsync(0);
     await tick();
 
-    const button = screen.getByRole('button', { name: action === 'edit' ? 'Edit' : 'Disabled' });
+    const button = screen.getByRole('button', { name: action === 'edit' ? 'Edit' : 'Disable Filesystem Server' });
 
     await fireEvent.click(button);
     await fireEvent.click(button);
@@ -204,9 +204,9 @@ const mutations = [
 
 async function startMutation(action: (typeof mutations)[number][0]) {
   if (action === 'gateway') {
-    await fireEvent.click(screen.getByRole('checkbox', { name: 'Enable MCP Gateway' }));
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'MCP Proxy gateway' }));
   } else if (action === 'toggle') {
-    await fireEvent.click(screen.getByRole('button', { name: 'Disabled' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Disable Filesystem Server' }));
   } else if (action === 'save') {
     await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Save Server' }));
@@ -250,7 +250,9 @@ test.each(mutations)('%s queues one successful readback behind an in-flight manu
   } else if (action === 'save') {
     await fireEvent.click(screen.getByRole('button', { name: 'Saving…' }));
   } else {
-    await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Updating…' }));
+    await fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: action === 'delete' ? 'Deleting…' : 'Updating…' }),
+    );
   }
 
   expect(mutation).toHaveBeenCalledOnce();
@@ -412,7 +414,7 @@ test('gateway does not save settings read after unmount', async () => {
   const { unmount } = render(ProxyPanel, {}, { wrapper: Harness, wrapperProps: { config } });
 
   await screen.findByText('Filesystem Server');
-  await fireEvent.click(screen.getByRole('checkbox', { name: 'Enable MCP Gateway' }));
+  await fireEvent.click(screen.getByRole('checkbox', { name: 'MCP Proxy gateway' }));
   unmount();
   resolve(settings);
   await pending;
@@ -433,7 +435,7 @@ test.each(['edit', 'toggle'] as const)('%s ignores a server lookup completed aft
   await screen.findByText('Filesystem Server');
   expect(screen.getByText('Active Units: 2 / 32')).toBeDefined();
   expect(screen.getByText('Active Sessions: 7')).toBeDefined();
-  await fireEvent.click(screen.getByRole('button', { name: action === 'edit' ? 'Edit' : 'Disabled' }));
+  await fireEvent.click(screen.getByRole('button', { name: action === 'edit' ? 'Edit' : 'Disable Filesystem Server' }));
   expect(getMcpProxyServer).toHaveBeenCalledWith('fs-server');
   unmount();
   resolve(fullServer);
@@ -846,7 +848,7 @@ test('ProxyPanel master switch toggles gateway enablement', async () => {
   render(McpPage, {}, { wrapper: Harness, wrapperProps: { config } });
   await waitFor(() => expect(config.getMcpProxyState).toHaveBeenCalled());
 
-  const masterSwitch = screen.getByRole('checkbox', { name: 'Enable MCP Gateway' });
+  const masterSwitch = screen.getByRole('checkbox', { name: 'MCP Proxy gateway' });
 
   expect((masterSwitch as HTMLInputElement).checked).toBe(true);
 

@@ -26,6 +26,10 @@
   border-color: var(--status-error);
   color: var(--status-error);
 }
+.state-banner.warning {
+  border-color: var(--status-warning);
+  color: var(--status-warning);
+}
 .state-banner.success {
   border-color: var(--status-success);
   color: var(--status-success);

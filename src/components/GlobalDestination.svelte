@@ -6,5 +6,5 @@ const config = getConfig();
 const i18n = getI18n();
 </script>
 {#if config.selectedProjectId}
-  <div class="state-banner mb-4" role="status">{i18n.t('scope.globalDestination')}</div>
+  <div class="state-banner" role="status">{i18n.t('scope.globalDestination')}</div>
 {/if}

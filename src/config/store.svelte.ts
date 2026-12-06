@@ -13,14 +13,15 @@ import type {
   ThemePreference,
   UpdateCheck,
 } from '$src/types/app.js';
-import type { BehaviorDocument, BehaviorUpdate } from '$src/types/behavior.js';
 import type {
+  BehaviorDocument,
+  BehaviorUpdate,
   SlashCommandDelete,
   SlashCommandDraft,
   SlashCommandEntry,
   SlashCommandList,
   SlashCommandUpdate,
-} from '$src/types/commands.js';
+} from '$src/types/content.js';
 import type { Group, SlimPreset } from '$src/types/groups.js';
 import type {
   IslandAnswer,
@@ -40,9 +41,8 @@ import type {
   MomHttpSettings,
 } from '$src/types/mcp-proxy.js';
 import type { ModelCatalogEntry, ModelFields, ModelRef, ModelSection } from '$src/types/models.js';
-import type { NotificationPermission, NotificationSettings } from '$src/types/notifications.js';
+import type { LidState, NotificationPermission, NotificationSettings } from '$src/types/platform.js';
 import type { PluginRemovalPlan, PluginRemovalTarget, PluginRuntime } from '$src/types/plugins.js';
-import type { LidState } from '$src/types/power.js';
 import type { PromptGenerationRequest } from '$src/types/prompt-generation.js';
 import type { ProviderFields, ProviderSection, ProviderSummary } from '$src/types/providers.js';
 import type { SkillDraft, SkillEntry, SkillList, SkillUpdate } from '$src/types/skills.js';

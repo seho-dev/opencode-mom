@@ -624,3 +624,81 @@ test('editing a model keeps the ID as the rename handle', async () => {
   // Route receives the new ID as the second argument so it can request a rename.
   expect(onSave).toHaveBeenCalledWith('example', 'renamed', expect.anything());
 });
+
+test('new mode hides partial-update intent actions and hints while edit and copy expose mode-appropriate labels', () => {
+  const newView = mount({ mode: 'new', providers: [provider], onSave: vi.fn() });
+
+  expect(screen.queryByRole('button', { name: /^Clear / })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Keep existing' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+  expect(screen.queryByText(/Editing replaces this section/)).toBeNull();
+  newView.unmount();
+
+  const editView = mount({
+    mode: 'edit',
+    editor: editor(),
+    sourceRef: 'example/existing' as ModelRef,
+    defaultProviderId: 'example',
+    onSave: vi.fn(),
+  });
+
+  expect(screen.getByRole('button', { name: 'Clear Options' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Clear Headers' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Clear Variants' })).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: 'Keep existing' }).length).toBeGreaterThan(0);
+  expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+  editView.unmount();
+
+  mount({
+    mode: 'copy',
+    providers: [provider],
+    editor: editor(),
+    sourceRef: 'example/existing' as ModelRef,
+    defaultProviderId: 'example',
+    initialId: 'existing-copy',
+    onSave: vi.fn(),
+  });
+
+  expect(screen.getByRole('button', { name: 'Clear Options' })).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: 'Discard changes' }).length).toBeGreaterThan(0);
+  expect(screen.queryByRole('button', { name: 'Keep existing' })).toBeNull();
+});
+
+test('model-enabled switch uses positive polarity in new and edit modes', async () => {
+  const onNewSave = vi.fn().mockResolvedValue(editor());
+  const newView = mount({ mode: 'new', providers: [provider], onSave: onNewSave });
+
+  await selectProvider();
+  await fireEvent.input(screen.getByRole('textbox', { name: 'Model ID' }), { target: { value: 'toggle-model' } });
+
+  const newEnabled = screen.getByRole('checkbox', { name: 'Enabled' }) as HTMLInputElement;
+
+  expect(newEnabled.id).toBe('model-enabled');
+  expect(newEnabled.checked).toBe(true);
+  await fireEvent.click(newEnabled);
+  expect(newEnabled.checked).toBe(false);
+  await fireEvent.click(screen.getByRole('button', { name: 'Save model' }));
+
+  await waitFor(() => expect(onNewSave).toHaveBeenCalledOnce());
+  expect(firstCall<ModelFields>(onNewSave, 2).disabled).toEqual({ op: 'replace', value: true });
+  newView.unmount();
+
+  const onEditSave = vi.fn().mockResolvedValue(editor({ disabled: false }));
+  mount({
+    mode: 'edit',
+    editor: editor({ disabled: true }),
+    sourceRef: 'example/existing' as ModelRef,
+    defaultProviderId: 'example',
+    onSave: onEditSave,
+  });
+
+  const editEnabled = screen.getByRole('checkbox', { name: 'Enabled' }) as HTMLInputElement;
+
+  await waitFor(() => expect(editEnabled.checked).toBe(false));
+  await fireEvent.click(editEnabled);
+  expect(editEnabled.checked).toBe(true);
+  await fireEvent.click(screen.getByRole('button', { name: 'Save model' }));
+
+  await waitFor(() => expect(onEditSave).toHaveBeenCalledOnce());
+  expect(firstCall<ModelFields>(onEditSave, 2).disabled).toEqual({ op: 'replace', value: false });
+});

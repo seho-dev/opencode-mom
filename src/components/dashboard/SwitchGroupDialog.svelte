@@ -99,7 +99,7 @@ async function reloadNow() {
     >
       <div class="flex items-center gap-3">
         <span
-          class="flex size-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-default)]/50 bg-[var(--surface-hover)] text-[var(--accent-primary)]"
+          class="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)]/50 bg-[var(--surface-hover)] text-[var(--accent-primary)]"
           ><ArrowLeftRight size={18} /></span
         >
         <Dialog.Header class="gap-1">
@@ -120,7 +120,7 @@ async function reloadNow() {
     </div>
     <div class="border-b border-[var(--border-default)]/30 bg-[var(--surface-input)]/20 p-5">
       <div
-        class="flex items-center gap-2 rounded-[2px] border border-[var(--border-default)] bg-[var(--surface-input)] px-3 focus-within:border-[var(--accent-primary)]"
+        class="flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-input)] px-3 focus-within:border-[var(--accent-primary)]"
       >
         <Search size={14} class="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
         <input
@@ -138,7 +138,7 @@ async function reloadNow() {
       {#each filtered as group (group.id)}
         {@const bindings = groupBindings(group)}
         <label
-          class="group-option flex cursor-pointer items-start gap-3 rounded-[3px] border border-[var(--border-default)]/60 bg-[var(--surface-input)]/40 p-3.5 transition-colors hover:border-[var(--accent-primary)]/60"
+          class="group-option flex cursor-pointer items-start gap-3 rounded-[var(--radius)] border border-[var(--border-default)]/60 bg-[var(--surface-input)]/40 p-3.5 transition-colors hover:border-[var(--accent-primary)]/60"
           class:selected={selected === group.id}
           class:unavailable={!group.isEnabled}
         >
@@ -159,7 +159,7 @@ async function reloadNow() {
               >
               {#if group.id === config.selectedGroupId}
                 <span
-                  class="rounded-[2px] border border-[var(--accent-solid)] bg-[var(--accent-solid)] px-1.5 font-[var(--font-heading)] text-[9px] font-bold uppercase tracking-wide text-[var(--text-on-accent)]"
+                  class="rounded-[var(--radius-sm)] border border-[var(--accent-solid)] bg-[var(--accent-solid)] px-1.5 font-[var(--font-heading)] text-[9px] font-bold uppercase tracking-wide text-[var(--text-on-accent)]"
                   >{i18n.t('dashboard.current')}</span
                 >
               {/if}
@@ -183,11 +183,13 @@ async function reloadNow() {
               {/if}
             </span>
             {#if group.description}
-              <span class="mt-1 block text-[10px] text-[var(--text-secondary)]">{group.description}</span>
+              <span class="mt-1 block break-words text-[10px] text-[var(--text-secondary)] [overflow-wrap:anywhere]"
+                >{group.description}</span
+              >
             {/if}
           </span>
           <span
-            class="selection-label mt-0.5 shrink-0 rounded-[2px] border border-[var(--border-default)] px-2 py-1 font-[var(--font-heading)] text-[10px] font-semibold uppercase text-[var(--text-secondary)]"
+            class="selection-label mt-0.5 shrink-0 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2 py-1 font-[var(--font-heading)] text-[10px] font-semibold uppercase text-[var(--text-secondary)]"
             >{i18n.t(!group.isEnabled ? 'groups.disabled' : selected === group.id ? 'dashboard.selected' : 'dashboard.select')}</span
           >
         </label>

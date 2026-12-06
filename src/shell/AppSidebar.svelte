@@ -44,7 +44,7 @@ onDestroy(() => {
   <nav class="nav">
     {#each navigationItems as item}
       <a href={item.href} aria-current={isNavigationItemActive(page.url.pathname, item.href) ? 'page' : undefined}
-        ><item.icon size={16} />{i18n.t(item.labelKey)}</a
+        ><item.icon size={16} class="shrink-0" />{i18n.t(item.labelKey)}</a
       >
     {/each}
   </nav>

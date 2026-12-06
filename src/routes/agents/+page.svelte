@@ -266,7 +266,7 @@ async function remove() {
 {/if}
 
 {#snippet builtinTable(label: string, list: BuiltinAgent[])}
-  <DataTable {label} total={list.length} pageSize={list.length}
+  <DataTable {label} tableClass="min-w-[600px]" total={list.length} pageSize={list.length}
     ><thead>
       <tr>
         <th>{i18n.t('agents.colId')}</th>
@@ -280,8 +280,8 @@ async function remove() {
       {:else}
         {#each list as agent}
           <tr>
-            <td class="model-name">{agent.id}</td>
-            <td>{agent.type}</td>
+            <td class="model-name whitespace-nowrap">{agent.id}</td>
+            <td class="w-[1%] whitespace-nowrap"><span class="table-badge">{agent.type}</span></td>
             <td>{agent.description}</td>
           </tr>
         {/each}
@@ -367,25 +367,30 @@ async function remove() {
               <td class="model-name">
                 {#if projectId !== null}
                   <a
-                    class="break-words [overflow-wrap:anywhere] hover:underline"
+                    class="inline-block max-w-56 break-words [overflow-wrap:anywhere] hover:text-[var(--accent-primary)] hover:underline"
                     href={`/agents/${encodeURIComponent(agent.id)}${rowProjectId !== null ? `?project=${encodeURIComponent(rowProjectId)}` : ''}`}
                     >{agent.id}</a
                   >
                 {:else}
-                  {agent.id}
+                  <span class="block max-w-56 break-words [overflow-wrap:anywhere]">{agent.id}</span>
                 {/if}
               </td>
-              <td>{agent.mode ?? i18n.t('common.unset')}</td>
+              <td class="w-[1%] whitespace-nowrap">{agent.mode ?? i18n.t('common.unset')}</td>
+              <td class="whitespace-nowrap">
+                <span class="inline-flex items-center gap-2">
+                  {#if projectId !== null}
+                    <span class="table-badge table-badge-muted"
+                      >{i18n.t(rowProjectId ? 'scope.project' : 'scope.global')}</span
+                    >
+                  {/if}
+                  <span>{agent.source}</span>
+                </span>
+              </td>
               <td>
-                {#if projectId !== null}
-                  <span
-                    class="mr-2 inline-block border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]"
-                    >{i18n.t(rowProjectId ? 'scope.project' : 'scope.global')}</span
-                  >
-                {/if}
-                {agent.source}
+                <span class="block max-w-64 break-words [overflow-wrap:anywhere]"
+                  >{agent.modelRef ?? i18n.t('common.inherited')}</span
+                >
               </td>
-              <td>{agent.modelRef ?? i18n.t('common.inherited')}</td>
               <td class="row-actions">
                 {#if projectId !== null}
                   <Button
@@ -452,7 +457,7 @@ async function remove() {
           bind:value={storage}
           options={STORAGE_OPTIONS.map((option) => ({ value: option.value, label: i18n.t(option.label) }))}
         />
-        <p class="text-xs text-muted-foreground">{i18n.t('agents.sourceDeleteHint')}</p>
+        <p class="text-xs text-[var(--text-muted)]">{i18n.t('agents.sourceDeleteHint')}</p>
       </div>
     {/if}
     <Dialog.Footer>

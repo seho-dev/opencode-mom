@@ -4,6 +4,7 @@ import { onDestroy } from 'svelte';
 import { Button } from '$src/components/button/index.js';
 import { readError } from '$src/components/configuration/read-error.js';
 import * as Dialog from '$src/components/dialog/index.js';
+import { Input } from '$src/components/input/index.js';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
 
@@ -130,15 +131,15 @@ async function copy() {
           {i18n.t('settings.http.rotateKeyWarning')}
         </div>
         <div class="flex items-center gap-2">
-          <input
+          <Input
             type="text"
             id="mom-http-new-token"
             name="mom-http-new-token"
             readonly
             value={newKey}
-            class="input-field font-mono text-xs flex-1 select-all break-all"
+            class="min-w-0 flex-1 font-mono text-xs select-all"
             aria-label={i18n.t('settings.http.rotateKeySuccess')}
-          >
+          />
           <Button variant="outline" size="sm" onclick={copy}>
             {#if copied}
               <Check size={14} class="text-[var(--status-success)]" />
@@ -154,7 +155,7 @@ async function copy() {
 
     <Dialog.Footer>
       {#if newKey}
-        <Button variant="default" onclick={close}>{i18n.t('settings.http.close')}</Button>
+        <Button variant="default" onclick={close}>{i18n.t('common.close')}</Button>
       {:else}
         <Button variant="outline" disabled={pending} onclick={close}>{i18n.t('common.cancel')}</Button>
         <Button variant="destructive" disabled={pending} onclick={rotate}>

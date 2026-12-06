@@ -150,24 +150,26 @@ function href(id: string, scope: string | null) {
 
 <svelte:head><title>{i18n.t('skills.metaTitle')}</title></svelte:head>
 <PageHead eyebrow={i18n.t('skills.eyebrow')} title={i18n.t('skills.title')}>
-  <div class="flex flex-wrap justify-end gap-2">
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={loading || globalLoading || config.saving}
-      aria-busy={loading || globalLoading}
-      onclick={refresh}
-    >
-      <RefreshCw
-        size={14}
-        class={loading || globalLoading ? 'animate-spin motion-reduce:animate-none' : ''}
-        aria-hidden="true"
-      /> {i18n.t('configuration.refresh')}
-    </Button>
-    {#if projectId === null}
-      <Button size="sm" href="/skills/new"><Plus size={14} />{i18n.t('skills.newTitle')}</Button>
-    {/if}
-  </div>
+  {#snippet children()}
+    <div class="flex flex-wrap justify-end gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={loading || globalLoading || config.saving}
+        aria-busy={loading || globalLoading}
+        onclick={refresh}
+      >
+        <RefreshCw
+          size={14}
+          class={loading || globalLoading ? 'animate-spin motion-reduce:animate-none' : ''}
+          aria-hidden="true"
+        /> {i18n.t('configuration.refresh')}
+      </Button>
+      {#if projectId === null}
+        <Button size="sm" href="/skills/new"><Plus size={14} />{i18n.t('skills.newTitle')}</Button>
+      {/if}
+    </div>
+  {/snippet}
 </PageHead>
 <ResourceScope disabled={config.saving} bind:showGlobal />
 {#if route.url.searchParams.get('saved') === '1' && route.url.searchParams.get('project') === projectId}
@@ -198,6 +200,7 @@ function href(id: string, scope: string | null) {
 </div>
 <DataTable
   label={i18n.t('skills.title')}
+  tableClass="min-w-[980px]"
   total={loading || error ? 0 : filtered.length}
   bind:page={pagination.page}
   {pageSize}
@@ -233,22 +236,19 @@ function href(id: string, scope: string | null) {
             >
           </td>
           <td><span class="block max-w-64 break-words [overflow-wrap:anywhere]">{skill.id}</span></td>
-          <td>
-            <span
-              class="inline-flex border border-[var(--border-default)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]"
-              >{i18n.t(skill.kind === 'local' ? 'skills.local' : 'skills.remote')}</span
-            >
+          <td class="w-[1%] whitespace-nowrap">
+            <span class="table-badge">{i18n.t(skill.kind === 'local' ? 'skills.local' : 'skills.remote')}</span>
           </td>
           <td>
             <span
-              class="block max-w-md whitespace-pre-wrap break-words text-[var(--text-secondary)] [overflow-wrap:anywhere]"
+              class="line-clamp-3 max-w-md whitespace-pre-wrap break-words text-[var(--text-secondary)] [overflow-wrap:anywhere]"
+              title={skill.description || undefined}
               >{skill.description || '—'}</span
             >
           </td>
           <td>
             {#if projectId}
-              <span
-                class="mb-1 inline-block border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]"
+              <span class="table-badge table-badge-muted mb-1"
                 >{i18n.t(rowProjectId ? 'scope.project' : 'scope.global')}</span
               >
             {/if}

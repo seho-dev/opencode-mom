@@ -188,7 +188,7 @@ $effect(() => {
       <div class="grid gap-2 sm:grid-cols-2">
         {#each modes as choice}
           <label
-            class={['flex cursor-pointer items-start gap-2.5 rounded-[2px] border px-3 py-2.5 text-xs leading-5', mode === choice ? 'border-[var(--accent-primary)] bg-[var(--surface-active)]' : 'border-[var(--border-default)]', disabled && 'cursor-default opacity-[var(--disabled-opacity)]']}
+            class={['flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-sm)] border px-3 py-2.5 text-xs leading-5', mode === choice ? 'border-[var(--accent-primary)] bg-[var(--surface-active)]' : 'border-[var(--border-default)]', disabled && 'cursor-default opacity-[var(--disabled-opacity)]']}
           >
             <input
               type="radio"
@@ -255,6 +255,7 @@ $effect(() => {
               name="opencode-service-clear-password"
               bind:checked={clearPassword}
               {disabled}
+              class="border-[var(--status-error)]/60 hover:border-[var(--status-error)] focus-visible:border-[var(--status-error)] focus-visible:outline-[var(--status-error)] data-[state=checked]:border-[var(--status-error)] data-[state=checked]:bg-[var(--status-error)] data-[state=checked]:hover:border-[var(--status-error)] data-[state=checked]:hover:bg-[var(--status-error)]"
               onCheckedChange={() => {
                 edited = true;
                 saved = false;
@@ -262,7 +263,7 @@ $effect(() => {
             />
             <label
               for="opencode-service-clear-password"
-              class={disabled ? 'cursor-default opacity-[var(--disabled-opacity)]' : 'cursor-pointer'}
+              class={['text-[var(--status-error)]', disabled ? 'cursor-default opacity-[var(--disabled-opacity)]' : 'cursor-pointer']}
             >
               {i18n.t('settings.serviceClearPassword')}
             </label>

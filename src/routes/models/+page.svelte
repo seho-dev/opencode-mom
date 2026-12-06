@@ -139,7 +139,7 @@ async function remove() {
 <div class="search-toolbar">
   <input aria-label={i18n.t('models.searchLabel')} bind:value={query} placeholder={i18n.t('models.searchPlaceholder')}>
 </div>
-<div class="flex gap-2 mb-3" role="tablist" aria-label={i18n.t('models.title')}>
+<div class="mb-3 flex flex-wrap gap-2" role="tablist" aria-label={i18n.t('models.title')}>
   <Button
     bind:ref={customTabEl}
     id="models-tab-custom"
@@ -170,7 +170,12 @@ async function remove() {
   </Button>
 </div>
 <div id={`models-tabpanel-${activeTab}`} role="tabpanel" aria-labelledby={`models-tab-${activeTab}`}>
-  <DataTable label={i18n.t('models.tableLabel')} total={visibleModels.length} bind:page={pagination.page} {pageSize}
+  <DataTable
+    label={i18n.t('models.tableLabel')}
+    tableClass="min-w-[720px]"
+    total={visibleModels.length}
+    bind:page={pagination.page}
+    {pageSize}
     ><thead>
       <tr>
         <th>{i18n.t('models.colProvider')}</th>
@@ -190,9 +195,15 @@ async function remove() {
       {:else}
         {#each pagedModels as model}
           <tr>
-            <td>{model.providerId}</td>
-            <td>{model.name ?? ('id' in model ? model.id : i18n.t('common.unnamed'))}</td>
-            <td>{(model.limit as { context?: number })?.context ?? i18n.t('common.unset')}</td>
+            <td class="w-[1%] whitespace-nowrap">{model.providerId}</td>
+            <td class="model-name">
+              <span class="block max-w-72 break-words [overflow-wrap:anywhere]"
+                >{model.name ?? ('id' in model ? model.id : i18n.t('common.unnamed'))}</span
+              >
+            </td>
+            <td class="w-[1%] whitespace-nowrap tabular-nums">
+              {(model.limit as { context?: number })?.context ?? i18n.t('common.unset')}
+            </td>
             <td class="row-actions">
               {#if activeTab === 'custom'}
                 <Button
@@ -220,7 +231,7 @@ async function remove() {
                   ><Trash2 size={14} /></Button
                 >
               {:else}
-                <span class="text-xs text-muted-foreground">{i18n.t('common.readOnly')}</span>
+                <span class="whitespace-nowrap text-xs text-[var(--text-muted)]">{i18n.t('common.readOnly')}</span>
               {/if}
             </td>
           </tr>

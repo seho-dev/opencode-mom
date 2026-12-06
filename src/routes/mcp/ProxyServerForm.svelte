@@ -264,8 +264,7 @@ async function save() {
 
   {#if importMode}
     <div class="space-y-4 py-2">
-      <div class="flex items-center justify-between">
-        <p class="form-hint m-0">{i18n.t('mcp.proxy.import.select')}</p>
+      <div class="flex items-center justify-end">
         <Button
           variant="ghost"
           size="sm"
@@ -319,15 +318,9 @@ async function save() {
       </div>
 
       <!-- Enabled Switch -->
-      <div class="flex items-center justify-between gap-4 py-1">
-        <span class="font-medium text-[var(--text-primary)]">{i18n.t('mcp.proxy.form.enabled')}</span>
-        <Switch
-          id="proxy-srv-enabled"
-          name="proxy-srv-enabled"
-          aria-label={i18n.t('mcp.proxy.form.enabled')}
-          bind:checked={enabled}
-          disabled={pending}
-        />
+      <div class="check-row py-1">
+        <Switch id="proxy-srv-enabled" name="proxy-srv-enabled" bind:checked={enabled} disabled={pending} />
+        <label for="proxy-srv-enabled">{i18n.t('common.enabled')}</label>
       </div>
 
       <!-- Protocol Select -->

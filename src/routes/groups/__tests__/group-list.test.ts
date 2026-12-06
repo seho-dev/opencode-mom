@@ -79,7 +79,7 @@ test.each(['native', 'slim', 'omo'] as const)(
     if (type !== 'native')
       await fireEvent.click(screen.getByRole('tab', { name: `${type === 'slim' ? 'Slim' : 'OMO'} (1)` }));
 
-    const control = screen.getByRole('checkbox', { name: `Enable ${initial.name}` }) as HTMLInputElement;
+    const control = screen.getByRole('checkbox', { name: `${initial.name} enabled` }) as HTMLInputElement;
 
     expect(control.type).toBe('checkbox');
     expect(control.checked).toBe(false);
@@ -90,7 +90,7 @@ test.each(['native', 'slim', 'omo'] as const)(
     await fireEvent.click(control);
     await waitFor(() => expect(control.disabled).toBe(false));
     expect(view.adapter.saveGroup).toHaveBeenCalledExactlyOnceWith({ ...initial, isEnabled: true });
-    expect(screen.getByRole('checkbox', { name: `Disable ${initial.name}` })).toBe(control);
+    expect(screen.getByRole('checkbox', { name: `${initial.name} enabled` })).toBe(control);
     expect(control.checked).toBe(true);
 
     await fireEvent.click(control);
@@ -100,7 +100,7 @@ test.each(['native', 'slim', 'omo'] as const)(
       isEnabled: false,
       updatedAt: '2026-10-22T00:00:00Z',
     });
-    expect(screen.getByRole('checkbox', { name: `Enable ${initial.name}` })).toBe(control);
+    expect(screen.getByRole('checkbox', { name: `${initial.name} enabled` })).toBe(control);
     expect(control.checked).toBe(false);
     expect(view.config.selectedGroupId).toBe(selected.id);
     expect(view.adapter.switchGroup).not.toHaveBeenCalled();
@@ -116,7 +116,7 @@ test.each(['partial', 'applied'] as const)(
     const view = await mount({
       groups: [group('native'), { ...group('native', true), id: 'other', name: 'Other lane' }],
     });
-    const toggle = screen.getByRole('checkbox', { name: 'Enable native lane' }) as HTMLInputElement;
+    const toggle = screen.getByRole('checkbox', { name: 'native lane enabled' }) as HTMLInputElement;
     view.adapter.saveGroup.mockRejectedValueOnce({
       code: 'configuration_failed',
       message: 'Write outcome requires review',
@@ -152,7 +152,7 @@ test('pending toggle retains confirmed status and blocks duplicate saves and con
   view.adapter.saveGroup.mockReturnValueOnce(save.promise);
   view.adapter.loadAppState.mockReturnValueOnce(readback.promise);
 
-  const control = screen.getByRole('checkbox', { name: 'Enable native lane' }) as HTMLInputElement;
+  const control = screen.getByRole('checkbox', { name: 'native lane enabled' }) as HTMLInputElement;
 
   await fireEvent.click(control);
   expect(control.checked).toBe(false);
@@ -162,7 +162,7 @@ test('pending toggle retains confirmed status and blocks duplicate saves and con
   expect(screen.getByRole('link', { name: 'Edit native lane' }).getAttribute('aria-disabled')).toBe('true');
   expect(screen.getByRole('link', { name: 'New group' }).getAttribute('aria-disabled')).toBe('true');
   expect(screen.getByRole('button', { name: 'Delete Other lane' }).hasAttribute('disabled')).toBe(true);
-  expect((screen.getByRole('checkbox', { name: 'Disable Other lane' }) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole('checkbox', { name: 'Other lane enabled' }) as HTMLInputElement).disabled).toBe(true);
   await fireEvent.click(control);
   await fireEvent.click(screen.getByRole('button', { name: 'Switch to Other lane' }));
   await fireEvent.click(screen.getByRole('button', { name: 'Delete Other lane' }));
@@ -175,7 +175,7 @@ test('pending toggle retains confirmed status and blocks duplicate saves and con
   save.resolve({ ...group('native'), isEnabled: true });
   await waitFor(() => expect(view.adapter.loadAppState).toHaveBeenCalledTimes(2));
   expect(view.config.loading).toBe(true);
-  expect(screen.getByRole('checkbox', { name: 'Enable native lane' })).toBe(control);
+  expect(screen.getByRole('checkbox', { name: 'native lane enabled' })).toBe(control);
   expect(control.checked).toBe(false);
   expect(control.disabled).toBe(true);
   readback.resolve({ ...view.state, groups: [{ ...group('native'), isEnabled: true }] });
@@ -194,7 +194,7 @@ test.each([false, true])(
     view.adapter.saveGroup.mockReturnValueOnce(save.promise);
 
     const control = screen.getByRole('checkbox', {
-      name: `${isEnabled ? 'Disable' : 'Enable'} native lane`,
+      name: 'native lane enabled',
     }) as HTMLInputElement;
 
     await fireEvent.click(control);
@@ -223,7 +223,7 @@ test.each([true, false])(
 
     view.adapter.saveGroup.mockReturnValueOnce(save.promise);
 
-    const control = screen.getByRole('checkbox', { name: 'Enable native lane' }) as HTMLInputElement;
+    const control = screen.getByRole('checkbox', { name: 'native lane enabled' }) as HTMLInputElement;
 
     control.click();
     await tick();
@@ -243,9 +243,7 @@ test.each([true, false])(
     await tick();
     expect(control.checked).toBe(succeeds);
     expect(view.config.groups[0]?.isEnabled).toBe(succeeds);
-    expect(
-      screen.getByRole('checkbox', { name: `${succeeds ? 'Disable' : 'Enable'} ${view.config.groups[0]?.name}` }),
-    ).toBe(control);
+    expect(screen.getByRole('checkbox', { name: `${view.config.groups[0]?.name} enabled` })).toBe(control);
     expect(view.adapter.saveGroup).toHaveBeenCalledOnce();
   },
 );
@@ -254,14 +252,14 @@ test('selected group cannot be disabled while another enabled group remains inde
   const selected = group('native', true);
   const other = { ...selected, id: 'other', name: 'Other lane' };
   const view = await mount({ groups: [selected, other], selectedGroupId: selected.id });
-  const selectedControl = screen.getByRole('checkbox', { name: 'Disable native lane' }) as HTMLInputElement;
+  const selectedControl = screen.getByRole('checkbox', { name: 'native lane enabled' }) as HTMLInputElement;
 
   expect(selectedControl.checked).toBe(true);
   expect(selectedControl.disabled).toBe(true);
   expect(selectedControl.title).toBe('Selected');
   await fireEvent.click(selectedControl);
   expect(view.adapter.saveGroup).not.toHaveBeenCalled();
-  await fireEvent.click(screen.getByRole('checkbox', { name: 'Disable Other lane' }));
+  await fireEvent.click(screen.getByRole('checkbox', { name: 'Other lane enabled' }));
   await waitFor(() => expect(view.adapter.saveGroup).toHaveBeenCalledOnce());
   expect(view.adapter.saveGroup).toHaveBeenCalledWith({ ...other, isEnabled: false });
   expect(view.config.selectedGroupId).toBe(selected.id);
@@ -274,7 +272,7 @@ test('manual refresh blocks toggle until latest group fields arrive', async () =
   view.adapter.loadAppState.mockReturnValueOnce(pending.promise);
   await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
 
-  const control = screen.getByRole('checkbox', { name: 'Enable native lane' }) as HTMLInputElement;
+  const control = screen.getByRole('checkbox', { name: 'native lane enabled' }) as HTMLInputElement;
 
   expect(control.disabled).toBe(true);
   await fireEvent.click(control);
@@ -305,7 +303,7 @@ test.each(['loading', 'saving', 'switching', 'reloading'])('%s blocks toggle and
 
   render(GroupList, {}, { wrapper: Harness, wrapperProps: { config: config as unknown as ConfigStore } });
 
-  const control = screen.getByRole('checkbox', { name: 'Enable native lane' }) as HTMLInputElement;
+  const control = screen.getByRole('checkbox', { name: 'native lane enabled' }) as HTMLInputElement;
 
   expect(control.disabled).toBe(true);
   await fireEvent.click(control);
@@ -315,14 +313,15 @@ test.each(['loading', 'saving', 'switching', 'reloading'])('%s blocks toggle and
   expect(config.refresh).not.toHaveBeenCalled();
 });
 
-test('Chinese accessible names identify the group and follow confirmed enabled state', async () => {
+test('Chinese accessible names identify the group and preserve checked state across toggles', async () => {
   await mount({ groups: [group('native')], locale: 'zh' });
 
-  const control = (await screen.findByRole('checkbox', { name: '启用 native lane' })) as HTMLInputElement;
+  const control = (await screen.findByRole('checkbox', { name: 'native lane 已启用' })) as HTMLInputElement;
 
+  expect(control.checked).toBe(false);
   await fireEvent.click(control);
   await waitFor(() => expect(control.disabled).toBe(false));
-  expect(screen.getByRole('checkbox', { name: '停用 native lane' })).toBe(control);
+  expect(screen.getByRole('checkbox', { name: 'native lane 已启用' })).toBe(control);
   expect(control.checked).toBe(true);
 });
 

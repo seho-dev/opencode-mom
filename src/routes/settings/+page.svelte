@@ -244,27 +244,28 @@ onDestroy(() => {
 <svelte:head><title>{i18n.t('settings.metaTitle')}</title></svelte:head>
 <div class="[&_h1]:text-2xl [&_h1]:leading-8 max-[760px]:[&_h1]:text-[22px] max-[760px]:[&_h1]:leading-7">
   <PageHead eyebrow={i18n.t('settings.eyebrow')} title={i18n.t('settings.title')}>
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={activeTab === 'general' ? loading || saving : false}
-      aria-busy={activeTab === 'general' ? loading || saving : false}
-      onclick={handleRefresh}
-    >
-      <RefreshCw
-        size={14}
-        class={activeTab === 'general' && (loading || saving) ? 'animate-spin motion-reduce:animate-none' : ''}
-        aria-hidden="true"
-      /> {i18n.t('configuration.refresh')}
-    </Button>
+    {#snippet children()}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={activeTab === 'general' ? loading || saving : false}
+        aria-busy={activeTab === 'general' ? loading || saving : false}
+        onclick={handleRefresh}
+      >
+        <RefreshCw
+          size={14}
+          class={activeTab === 'general' && (loading || saving) ? 'animate-spin motion-reduce:animate-none' : ''}
+          aria-hidden="true"
+        /> {i18n.t('configuration.refresh')}
+      </Button>
+    {/snippet}
   </PageHead>
 </div>
-<p class="page-description">{i18n.t('settings.description')}</p>
 
 <SettingsSearch onselect={navigateToSetting} />
 
 <!-- Tab navigation -->
-<div class="flex flex-wrap gap-2 mb-4" role="tablist" aria-label={i18n.t('settings.title')}>
+<div class="flex flex-wrap gap-2 mb-3" role="tablist" aria-label={i18n.t('settings.title')}>
   <Button
     bind:ref={generalTabEl}
     id="settings-tab-general"
@@ -343,11 +344,8 @@ onDestroy(() => {
           <label for="launch-at-login" class="font-[var(--font-heading)] text-[13px] leading-5 font-semibold"
             >{i18n.t('settings.autostart')}</label
           >
-          <p id="autostart-description" class="field-hint mt-1">
-            {i18n.t('settings.autostartHint')}
-          </p>
           {#if !native}
-            <p class="field-hint mt-1">{i18n.t('settings.nativeOnlyReason')}</p>
+            <p id="autostart-description" class="field-hint mt-1">{i18n.t('settings.nativeOnlyReason')}</p>
           {/if}
           {#if loading || saving}
             <p class="mt-1 mb-0 text-xs text-[var(--text-muted)]" role="status">
@@ -360,7 +358,7 @@ onDestroy(() => {
           name="launch-at-login"
           checked={enabled}
           disabled={!native || !known || loading || saving}
-          aria-describedby="autostart-description"
+          aria-describedby={!native ? 'autostart-description' : undefined}
           onclick={(event) => { event.preventDefault(); void toggle(); }}
         />
       </div>

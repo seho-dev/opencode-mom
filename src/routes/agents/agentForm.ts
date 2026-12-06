@@ -1,8 +1,7 @@
 import { createForm } from '@tanstack/svelte-form';
 import { z } from 'zod';
 import { readError } from '$src/components/configuration/read-error.js';
-import type { PermissionRule } from '$src/types/agents.js';
-import type { PermissionParse, PermissionView } from '$src/types/ui.js';
+import type { PermissionParse, PermissionRule, PermissionView } from '$src/types/agents.js';
 import { isBuiltinAgentId, isJsonObject, joinModelSelector, prettyJson, splitModelSelector } from '$src/utils/index.js';
 
 export { joinModelSelector, splitModelSelector };

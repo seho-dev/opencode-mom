@@ -125,7 +125,7 @@ test('selecting a source group fills its mappings into the draft; identity/statu
   // Identity and enabled status stay with the draft.
   expect((screen.getByRole('textbox', { name: 'Group name' }) as HTMLInputElement).value).toBe('Draft Lane');
   expect((screen.getByRole('textbox', { name: 'Description' }) as HTMLInputElement).value).toBe('draft description');
-  expect((screen.getByRole('checkbox', { name: 'Enable this group' }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole('checkbox', { name: 'Enabled' }) as HTMLInputElement).checked).toBe(false);
   expect(store.saveGroup).not.toHaveBeenCalled();
 });
 
@@ -136,11 +136,10 @@ test('Copy group settings snapshots source config into the draft, keeps destinat
   });
 
   await selectSourceGroup(/Source Lane/);
-  await fireEvent.click(screen.getByRole('button', { name: /copy group settings/i }));
 
-  // Destination identity/status stay; configuration is copied as an independent snapshot.
+  // Selecting the source fills the draft as an independent snapshot; identity/status stay.
   expect((screen.getByRole('textbox', { name: 'Group name' }) as HTMLInputElement).value).toBe('Self Lane');
-  expect((screen.getByRole('checkbox', { name: 'Enable this group' }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole('checkbox', { name: 'Enabled' }) as HTMLInputElement).checked).toBe(false);
   expect((screen.getByRole('combobox', { name: 'Mapping name' }) as HTMLInputElement).value).toBe('reviewer');
   expect(store.saveGroup).not.toHaveBeenCalled();
 
@@ -172,7 +171,6 @@ test('after Copy group settings, independent edits do not mutate the source grou
   });
 
   await selectSourceGroup(/Source Lane/);
-  await fireEvent.click(screen.getByRole('button', { name: /copy group settings/i }));
 
   await fireEvent.click(screen.getByRole('button', { name: 'Remove mapping' }));
   await fireEvent.input(screen.getByRole('textbox', { name: 'Group name' }), { target: { value: 'Edited Lane' } });

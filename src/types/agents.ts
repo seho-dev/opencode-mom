@@ -56,3 +56,8 @@ export type AgentMutation = {
 };
 
 export type AgentWrite = AgentDefinition & { mutation?: AgentMutation };
+
+// Permission parse/view result unions (ui.ts merged here — only consumers are agent-domain files)
+export type PermissionParse = { ok: true; rules: PermissionRule[] } | { ok: false };
+
+export type PermissionView = { mode: 'rules'; rules: PermissionRule[] } | { mode: 'json' } | { mode: 'invalid' };

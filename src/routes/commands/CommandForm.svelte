@@ -8,7 +8,7 @@ import PromptGenerator from '$src/components/PromptGenerator.svelte';
 import ResourceScopeNotice from '$src/components/ResourceScopeNotice.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
-import type { SlashCommandEntry } from '$src/types/commands.js';
+import type { SlashCommandEntry } from '$src/types/content.js';
 
 let {
   source,
@@ -85,21 +85,21 @@ async function save() {
   aria-busy={pending}
   onsubmit={(event) => { event.preventDefault(); void save(); }}
 >
-  <div class="form-body form-grid">
-    <div class="col-span-full"><ResourceScopeNotice projectId={scope} {readonly} writable /></div>
+  <div class="form-body form-stack">
+    <ResourceScopeNotice projectId={scope} {readonly} writable />
     {#if error}
-      <p class="field-error col-span-full break-words [overflow-wrap:anywhere]" role="alert">
+      <p class="field-error break-words [overflow-wrap:anywhere]" role="alert">
         {i18n.t('configuration.draftKept')} {error}
       </p>
     {/if}
     {#if initial?.parseError}
-      <div id="command-parse-error" class="type-note col-span-full !border-l-[var(--status-error)]" role="alert">
+      <div id="command-parse-error" class="type-note !border-l-[var(--status-error)]" role="alert">
         <strong class="text-[var(--status-error)]">{i18n.t('commands.parseError')}</strong>
         <p class="my-2">{i18n.t('commands.repairHint')}</p>
         <p class="m-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{initial.parseError}</p>
       </div>
     {/if}
-    <div class="field full">
+    <div class="field">
       <label for="command-name">{i18n.t('commands.name')}</label>
       <input
         id="command-name"
@@ -117,7 +117,7 @@ async function save() {
     {#if initial}
       <p class="type-note m-0 break-words [overflow-wrap:anywhere]">{initial.sourcePath}</p>
     {/if}
-    <div class="field full min-w-0">
+    <div class="field min-w-0">
       <label for="command-document">{i18n.t('commands.content')}</label>
       <textarea
         id="command-document"

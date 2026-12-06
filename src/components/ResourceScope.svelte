@@ -141,7 +141,7 @@ async function remove(id: string) {
     <form class="mt-3 min-w-0" onsubmit={(event) => { event.preventDefault(); void add(); }}>
       <label for="project-path-{showGlobalId}" class="text-xs font-medium">{i18n.t('scope.pathLabel')}</label>
       <p id="project-path-hint-{showGlobalId}" class="field-hint mt-1">{i18n.t('scope.pathHint')}</p>
-      <div class="mt-2 flex flex-wrap gap-2">
+      <div class="mt-2 flex flex-wrap items-center gap-2">
         <Input
           id="project-path-{showGlobalId}"
           bind:value={folderPath}

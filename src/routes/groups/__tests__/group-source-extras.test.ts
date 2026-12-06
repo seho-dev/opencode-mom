@@ -124,8 +124,7 @@ test('Copy group settings snapshots source skills/mcps into independent draft; p
   expect(previewText()).toContain('acme/fast');
   expect(previewText()).not.toContain('acme/slow');
 
-  // Explicit copy keeps the now-filled config, does not duplicate rows or re-inherit presets.
-  await fireEvent.click(screen.getByRole('button', { name: /copy group settings/i }));
+  // The filled draft keeps its config, does not duplicate rows or re-inherit presets.
   await waitFor(() => expect(screen.getAllByRole('combobox', { name: 'Mapping name' })).toHaveLength(1));
   expect(previewText()).toContain('deepwork');
   expect(previewText()).not.toContain('"mode"');

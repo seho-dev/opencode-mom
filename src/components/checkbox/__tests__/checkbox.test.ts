@@ -122,7 +122,7 @@ test('synchronizes hidden form input with name/value for FormData and omits it w
   expect(standalone.container.querySelector('input[type="checkbox"]')).toBeNull();
 });
 
-test('QuestionForm uses Space for selection and Enter never submits option or custom checkboxes', async () => {
+test('QuestionForm uses Space for option selection, ignores Enter, and removes custom answers via remove button', async () => {
   const onanswer = vi.fn();
   const onskip = vi.fn();
   const question: IslandQuestion = {
@@ -154,28 +154,73 @@ test('QuestionForm uses Space for selection and Enter never submits option or cu
   option.focus();
   await fireEvent.keyDown(option, { key: ' ' });
   expect(option.getAttribute('aria-checked')).toBe('true');
+  expect(option.type).toBe('button');
 
-  await fireEvent.input(screen.getByRole('textbox', { name: 'Custom answer for Targets' }), {
-    target: { value: 'Custom value' },
-  });
+  const enter = createEvent.keyDown(option, { key: 'Enter' });
+
+  await fireEvent(option, enter);
+  expect(enter.defaultPrevented).toBe(true);
+  expect(option.getAttribute('aria-checked')).toBe('true');
+
+  const customInput = screen.getByRole('textbox', { name: 'Custom answer for Targets' });
+
+  await fireEvent.input(customInput, { target: { value: 'Custom value' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await fireEvent.input(customInput, { target: { value: 'Remove me' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
-  const custom = screen.getByRole('checkbox', { name: 'Custom value' }) as HTMLButtonElement;
+  // Custom multiselect answers render a dedicated remove button rather than a fake-delete checkbox.
+  expect(screen.queryByRole('checkbox', { name: 'Custom value' })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: 'Remove me' })).toBeNull();
 
-  for (const checkbox of [option, custom]) {
-    expect(checkbox.type).toBe('button');
-    checkbox.focus();
+  const removeCustom = screen.getByRole('button', { name: 'Remove Remove me' }) as HTMLButtonElement;
 
-    const enter = createEvent.keyDown(checkbox, { key: 'Enter' });
-
-    await fireEvent(checkbox, enter);
-    expect(enter.defaultPrevented).toBe(true);
-    expect(checkbox.getAttribute('aria-checked')).toBe('true');
-  }
+  expect(removeCustom.type).toBe('button');
+  await fireEvent.click(removeCustom);
+  expect(screen.queryByText('Remove me')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Remove Custom value' })).toBeTruthy();
 
   expect(onanswer).not.toHaveBeenCalled();
   expect(onskip).not.toHaveBeenCalled();
 
   await fireEvent.click(screen.getByRole('button', { name: 'Submit answers' }));
   expect(onanswer).toHaveBeenCalledExactlyOnceWith({ targets_key: ['web_value', 'Custom value'] });
+});
+
+test('QuestionForm blocks required submission when the only custom answer is removed', async () => {
+  const onanswer = vi.fn();
+  const question: IslandQuestion = {
+    id: 'question_remove_required',
+    sessionId: 'session',
+    title: 'Choose targets',
+    answerable: true,
+    fields: [
+      {
+        key: 'targets_key',
+        type: 'multiselect',
+        title: 'Targets',
+        options: [],
+        custom: true,
+        required: true,
+      },
+    ],
+  };
+  const config = { preferences: { locale: 'en' } } as unknown as ConfigStore;
+
+  render(
+    QuestionForm,
+    { question, busy: false, onanswer, onskip: vi.fn() },
+    { wrapper: ContextHarness, wrapperProps: { config } },
+  );
+
+  await fireEvent.input(screen.getByRole('textbox', { name: 'Custom answer for Targets' }), {
+    target: { value: 'Only custom' },
+  });
+  await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove Only custom' }));
+  expect(screen.queryByText('Only custom')).toBeNull();
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Submit answers' }));
+  expect(onanswer).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toContain('Answer all required questions.');
 });

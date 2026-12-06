@@ -199,13 +199,12 @@ $effect(() => {
     {/if}
 
     <div
-      class="mt-4 flex flex-col items-start justify-between gap-3 border-t border-[var(--border-default)] pt-4 sm:flex-row sm:gap-6"
+      class="mt-4 flex flex-col items-start justify-between gap-3 border-t border-[var(--border-default)] pt-4 sm:flex-row sm:items-center sm:gap-6"
     >
       <div class="min-w-0">
         <h3 id="settings-support" tabindex="-1" class="m-0 font-[var(--font-heading)] text-xs leading-5 font-semibold">
           {i18n.t('settings.supportProject')}
         </h3>
-        <p class="field-hint mt-1">{i18n.t('settings.starRequest')}</p>
       </div>
       <Button
         variant="outline"

@@ -57,7 +57,7 @@ onDestroy(() => {
     <MobileNavigation />
   </div>
   <div class="header-meta">
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center justify-end gap-2">
       <AppearanceControls />
       {#if onLogout}
         <Button variant="outline" size="sm" aria-busy={loggingOut} disabled={loggingOut} onclick={logout}

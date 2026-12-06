@@ -151,7 +151,8 @@ test('new macOS release opens a GUI-first security guide with an optional comman
   );
   await fireEvent.click(screen.getByRole('button', { name: 'Star on GitHub' }));
   expect(config.openProjectPage).toHaveBeenNthCalledWith(2, 'repository');
-  expect(screen.getByText(/100 stars/).textContent).toContain('I’ll buy an Apple Developer certificate');
+  expect(screen.getByRole('heading', { name: 'Support MOM' })).toBeTruthy();
+  expect(screen.queryByText(/100 stars/)).toBeNull();
 });
 
 test.each(['windows', 'linux', 'other'] as const)('does not show macOS guidance on native %s', async (platform) => {
@@ -333,7 +334,8 @@ test('Chinese update feedback, GUI-first guidance and courteous Star copy match 
   expect(command.textContent).toBe(quarantineCommand);
   expect(command.classList.contains('select-text')).toBe(true);
   expect(details.querySelector('button')).toBeNull();
-  expect(screen.getByText(/如果 MOM 帮到了你/).textContent).toContain('达到 100 星后，我会自费购买');
+  expect(screen.getByRole('heading', { name: '支持 MOM' })).toBeTruthy();
+  expect(screen.queryByText(/如果 MOM 帮到了你/)).toBeNull();
   expect(screen.getByRole('button', { name: '查看 GitHub 下载' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '在 GitHub 点个 Star' })).toBeTruthy();
 });

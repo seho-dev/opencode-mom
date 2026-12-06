@@ -249,7 +249,7 @@ export function refresh() {
     {/if}
 
     {#if runtimeState?.securityErrors && runtimeState.securityErrors.length > 0}
-      <div class="state-banner warning space-y-1" role="alert">
+      <div class="state-banner warning flex-col items-start gap-1" role="alert">
         <div class="flex items-center gap-2 font-medium">
           <ShieldAlert size={16} />
           {i18n.t('mcp.proxy.securityErrors')}
@@ -263,7 +263,7 @@ export function refresh() {
     {/if}
 
     <section
-      class="panel max-w-3xl divide-y divide-[var(--border-default)]"
+      class="panel max-w-3xl divide-y divide-[var(--border-default)] rounded-[var(--radius)]"
       aria-label={i18n.t('settings.proxy.title')}
     >
       <!-- Header with status and actions -->
@@ -272,9 +272,6 @@ export function refresh() {
           <h2 class="font-[var(--font-heading)] text-sm font-semibold">
             {i18n.t('settings.proxy.title')}
           </h2>
-          <p class="field-hint mt-1">
-            {i18n.t('settings.proxy.description')}
-          </p>
         </div>
         <div class="flex items-center gap-2">
           <Button
@@ -292,7 +289,7 @@ export function refresh() {
 
       <!-- Idle Timeout & Max Units -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 px-4 py-3 sm:px-5 sm:py-4">
-        <div id="settings-proxy-timeout" tabindex="-1">
+        <div id="settings-proxy-timeout" tabindex="-1" class="flex flex-col">
           <label for="proxy-idle-timeout" class="font-[var(--font-heading)] text-[13px] leading-5 font-semibold block">
             {i18n.t('settings.proxy.idleTimeout')}
           </label>
@@ -305,10 +302,11 @@ export function refresh() {
             max={86400}
             disabled={loading || saving || !known}
             bind:value={settings.idleTimeout}
+            class="mt-auto"
           />
         </div>
 
-        <div id="settings-proxy-capacity" tabindex="-1">
+        <div id="settings-proxy-capacity" tabindex="-1" class="flex flex-col">
           <label for="proxy-max-units" class="font-[var(--font-heading)] text-[13px] leading-5 font-semibold block">
             {i18n.t('settings.proxy.maxUnits')}
           </label>
@@ -321,6 +319,7 @@ export function refresh() {
             max={256}
             disabled={loading || saving || !known}
             bind:value={settings.maxUnits}
+            class="mt-auto"
           />
         </div>
       </div>

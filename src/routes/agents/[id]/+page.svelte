@@ -65,13 +65,13 @@ function text(value: unknown) {
 
 <svelte:head><title>{i18n.t('agents.detailMetaTitle')}</title></svelte:head>
 <FormPage active={false}>
-  <div class="[&_.page-head]:flex-wrap [&_.page-head>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
-    <PageHead eyebrow={i18n.t('agents.eyebrow')} title={agent?.id ?? i18n.t('agents.detailTitle')}>
+  <PageHead eyebrow={i18n.t('agents.eyebrow')} title={agent?.id ?? i18n.t('agents.detailTitle')}>
+    {#snippet children()}
       <div class="flex flex-wrap justify-end gap-2">
         <Button href="/agents" variant="outline" size="sm"><ArrowLeft size={14} />{i18n.t('agents.title')}</Button>
         <Button
           variant="outline"
-          size="sm"
+          size="icon-sm"
           disabled={loading}
           aria-busy={loading}
           onclick={load}
@@ -83,8 +83,8 @@ function text(value: unknown) {
           /></Button
         >
       </div>
-    </PageHead>
-  </div>
+    {/snippet}
+  </PageHead>
   <ResourceScopeNotice {projectId} readonly />
   {#if loading}
     <div class="state-banner" role="status">{i18n.t('common.loadingConfiguration')}</div>

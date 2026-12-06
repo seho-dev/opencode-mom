@@ -95,12 +95,12 @@ async function remove() {
     </Dialog.Header>
     <div class="min-w-0 text-xs text-[var(--text-secondary)]">
       <p class="mt-0 mb-2">{i18n.t(target?.scope != null ? 'configuration.source' : 'configuration.globalSources')}</p>
-      <ul class="m-0 pl-4 space-y-1 break-words [overflow-wrap:anywhere]">
+      <ul class="m-0 list-disc pl-5 space-y-1 break-words [overflow-wrap:anywhere]">
         {#each target?.scope != null ? [target.sourcePath] : target?.sourcePaths.length ? target.sourcePaths : [target?.sourcePath ?? '—'] as path}
           <li>{path}</li>
         {/each}
       </ul>
-      <p class="mb-0">{i18n.t('mcp.deleteHint')}</p>
+      <p class="mt-2 mb-0">{i18n.t('mcp.deleteHint')}</p>
     </div>
     {#if failed}
       <p class="m-0 text-[var(--status-error)]" role="alert">{i18n.t('mcp.deleteFailed')}</p>

@@ -6,7 +6,7 @@ import { createConfigStore } from '$src/config/store.svelte.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import { zh } from '$src/i18n/dictionaries/zh.js';
 import Harness from '$src/test-utils/harness.svelte';
-import type { LidState } from '$src/types/power.js';
+import type { LidState } from '$src/types/platform.js';
 import LidProtection from '../LidProtection.svelte';
 
 const native = vi.hoisted(() => ({ isTauri: vi.fn(() => true) }));

@@ -257,35 +257,37 @@ async function toggle(server: McpServer, scope: string | null) {
 
 <svelte:head><title>{i18n.t('mcp.metaTitle')}</title></svelte:head>
 <PageHead eyebrow={i18n.t('mcp.eyebrow')} title={i18n.t('mcp.title')}>
-  <div class="flex flex-wrap justify-end gap-2">
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={activeTab === 'config' ? (loading || globalLoading || busy) : false}
-      aria-busy={activeTab === 'config' ? (loading || globalLoading) : false}
-      onclick={() => {
-        if (activeTab === 'config') {
-          refresh();
-        } else {
-          proxyPanelRef?.refresh();
-        }
-      }}
-    >
-      <RefreshCw
-        size={14}
-        class={activeTab === 'config' && (loading || globalLoading) ? 'animate-spin motion-reduce:animate-none' : ''}
-        aria-hidden="true"
-      />
-      {i18n.t('configuration.refresh')}
-    </Button>
-    {#if activeTab === 'config' && projectId === null}
-      <Button size="sm" disabled={busy} href="/mcp/new"><Plus size={14} />{i18n.t('mcp.newTitle')}</Button>
-    {/if}
-  </div>
+  {#snippet children()}
+    <div class="flex flex-wrap justify-end gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={activeTab === 'config' ? (loading || globalLoading || busy) : false}
+        aria-busy={activeTab === 'config' ? (loading || globalLoading) : false}
+        onclick={() => {
+          if (activeTab === 'config') {
+            refresh();
+          } else {
+            proxyPanelRef?.refresh();
+          }
+        }}
+      >
+        <RefreshCw
+          size={14}
+          class={activeTab === 'config' && (loading || globalLoading) ? 'animate-spin motion-reduce:animate-none' : ''}
+          aria-hidden="true"
+        />
+        {i18n.t('configuration.refresh')}
+      </Button>
+      {#if activeTab === 'config' && projectId === null}
+        <Button size="sm" disabled={busy} href="/mcp/new"><Plus size={14} />{i18n.t('mcp.newTitle')}</Button>
+      {/if}
+    </div>
+  {/snippet}
 </PageHead>
 
 <!-- Tab navigation -->
-<div class="flex gap-2 mb-4" role="tablist" aria-label={i18n.t('mcp.title')}>
+<div class="mb-3 flex flex-wrap gap-2" role="tablist" aria-label={i18n.t('mcp.title')}>
   <Button
     bind:ref={configTabEl}
     id="mcp-tab-config"
@@ -320,7 +322,7 @@ async function toggle(server: McpServer, scope: string | null) {
   <div id="mcp-tabpanel-config" role="tabpanel" aria-labelledby="mcp-tab-config">
     <ResourceScope disabled={busy} writable bind:showGlobal />
     {#if projectId !== null}
-      <p class="form-hint">{i18n.t('mcp.projectEditOnly')}</p>
+      <p class="form-hint mb-3">{i18n.t('mcp.projectEditOnly')}</p>
     {/if}
     {#if removed || (route.url.searchParams.get('removed') === '1' && route.url.searchParams.get('project') === projectId)}
       <div class="state-banner success" role="status">
@@ -360,6 +362,7 @@ async function toggle(server: McpServer, scope: string | null) {
     </div>
     <DataTable
       label={i18n.t('mcp.title')}
+      tableClass="min-w-[980px]"
       total={loading || error ? 0 : filtered.length}
       bind:page={pagination.page}
       {pageSize}
@@ -394,16 +397,22 @@ async function toggle(server: McpServer, scope: string | null) {
                   >{server.name}</a
                 >
               </td>
-              <td>{i18n.t(server.type === 'local' ? 'mcp.local' : 'mcp.remote')}</td>
-              <td>
-                <span class="block max-w-80 break-words [overflow-wrap:anywhere]">{maskTarget(server) || '—'}</span>
+              <td class="w-[1%] whitespace-nowrap">
+                <span class="table-badge">{i18n.t(server.type === 'local' ? 'mcp.local' : 'mcp.remote')}</span>
               </td>
               <td>
-                <div class="flex items-center gap-2 whitespace-nowrap">
+                <span
+                  class="line-clamp-3 max-w-80 break-words [overflow-wrap:anywhere]"
+                  title={maskTarget(server) || undefined}
+                  >{maskTarget(server) || '—'}</span
+                >
+              </td>
+              <td class="w-[1%] whitespace-nowrap">
+                <div class="flex items-center">
                   <Switch
                     checked={!server.disabled}
                     disabled={rowProjectId !== projectId || busy || loading}
-                    aria-label={i18n.t(server.disabled ? 'mcp.enableAria' : 'mcp.disableAria', { name: server.name, scope: i18n.t(rowProjectId === null ? 'scope.global' : 'scope.project') })}
+                    aria-label={i18n.t('mcp.enabledAria', { name: server.name, scope: i18n.t(rowProjectId === null ? 'scope.global' : 'scope.project') })}
                     aria-busy={toggling === server}
                     title={rowProjectId !== projectId ? i18n.t('scope.globalReadOnly') : undefined}
                     onclick={(event) => { event.preventDefault(); void toggle(server, rowProjectId); }}
@@ -412,8 +421,7 @@ async function toggle(server: McpServer, scope: string | null) {
               </td>
               <td>
                 {#if projectId}
-                  <span
-                    class="mb-1 inline-block border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]"
+                  <span class="table-badge table-badge-muted mb-1"
                     >{i18n.t(rowProjectId ? 'scope.project' : 'scope.global')}</span
                   >
                 {/if}

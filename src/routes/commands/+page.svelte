@@ -12,7 +12,7 @@ import { createPagination } from '$src/components/pagination.svelte.js';
 import ResourceScope from '$src/components/ResourceScope.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
-import type { SlashCommandEntry } from '$src/types/commands.js';
+import type { SlashCommandEntry } from '$src/types/content.js';
 
 const config = getConfig();
 const i18n = getI18n();
@@ -154,24 +154,26 @@ function href(id: string, scope: string | null, compare = false, edit = false) {
 
 <svelte:head><title>{i18n.t('commands.metaTitle')}</title></svelte:head>
 <PageHead eyebrow={i18n.t('commands.eyebrow')} title={i18n.t('commands.title')}>
-  <div class="flex flex-wrap justify-end gap-2">
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={loading || globalLoading}
-      aria-busy={loading || globalLoading}
-      onclick={() => { void load(); if (projectId !== null && showGlobal) void loadGlobal(); }}
-    >
-      <RefreshCw
-        size={14}
-        class={loading || globalLoading ? 'animate-spin motion-reduce:animate-none' : ''}
-        aria-hidden="true"
-      />{i18n.t('configuration.refresh')}
-    </Button>
-    <Button size="sm" href={`/commands/new${projectId !== null ? `?project=${encodeURIComponent(projectId)}` : ''}`}
-      ><Plus size={14} />{i18n.t('commands.newTitle')}</Button
-    >
-  </div>
+  {#snippet children()}
+    <div class="flex flex-wrap justify-end gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={loading || globalLoading}
+        aria-busy={loading || globalLoading}
+        onclick={() => { void load(); if (projectId !== null && showGlobal) void loadGlobal(); }}
+      >
+        <RefreshCw
+          size={14}
+          class={loading || globalLoading ? 'animate-spin motion-reduce:animate-none' : ''}
+          aria-hidden="true"
+        />{i18n.t('configuration.refresh')}
+      </Button>
+      <Button size="sm" href={`/commands/new${projectId !== null ? `?project=${encodeURIComponent(projectId)}` : ''}`}
+        ><Plus size={14} />{i18n.t('commands.newTitle')}</Button
+      >
+    </div>
+  {/snippet}
 </PageHead>
 <ResourceScope writable bind:showGlobal />
 {#if route.url.searchParams.get('removed') === '1' && route.url.searchParams.get('project') === projectId}
@@ -197,6 +199,7 @@ function href(id: string, scope: string | null, compare = false, edit = false) {
 </div>
 <DataTable
   label={i18n.t('commands.title')}
+  tableClass="min-w-[720px]"
   total={loading || error ? 0 : filtered.length}
   bind:page={pagination.page}
   {pageSize}
@@ -213,12 +216,14 @@ function href(id: string, scope: string | null, compare = false, edit = false) {
     <Diagnostics messages={globalDiagnostics} />
     {#if globalError}
       <div class="state-banner error" role="alert">
-        <span>{i18n.t('scope.globalComparisonFailed')} {globalError}</span
+        <span class="min-w-0 break-words [overflow-wrap:anywhere]"
+          >{i18n.t('scope.globalComparisonFailed')} {globalError}</span
         ><Button variant="outline" size="sm" onclick={loadGlobal}>{i18n.t('configuration.retry')}</Button>
       </div>
     {/if}
     <DataTable
       label={`${i18n.t('commands.title')} · ${i18n.t('scope.global')}`}
+      tableClass="min-w-[720px]"
       total={globalLoading || globalError ? 0 : globalFiltered.length}
       bind:page={globalPagination.page}
       {pageSize}
@@ -250,7 +255,7 @@ function href(id: string, scope: string | null, compare = false, edit = false) {
     {:else}
       {#each entries.slice((Math.min(current, Math.ceil(entries.length / pageSize)) - 1) * pageSize, Math.min(current, Math.ceil(entries.length / pageSize)) * pageSize) as entry (JSON.stringify([scope, entry.id]))}
         <tr>
-          <td class="model-name">
+          <td class="model-name min-w-36">
             <a
               class="inline-block max-w-56 break-words [overflow-wrap:anywhere] hover:text-[var(--accent-primary)] hover:underline"
               href={href(entry.id, scope, compare)}
@@ -267,7 +272,8 @@ function href(id: string, scope: string | null, compare = false, edit = false) {
           </td>
           <td>
             <span
-              class="block max-w-md whitespace-pre-wrap break-words text-[var(--text-secondary)] [overflow-wrap:anywhere]"
+              class="line-clamp-3 max-w-md whitespace-pre-wrap break-words text-[var(--text-secondary)] [overflow-wrap:anywhere]"
+              title={entry.parseError || entry.description || undefined}
               >{entry.parseError || entry.description || '—'}</span
             >
           </td>

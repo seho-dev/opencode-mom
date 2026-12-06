@@ -31,7 +31,7 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
 </script>
 
 <article
-  class="runtime-card flex min-w-0 flex-col rounded-[3px] border border-[var(--border-default)] bg-[var(--surface-panel)] transition-colors hover:border-[var(--accent-primary)]/50"
+  class="runtime-card flex min-w-0 flex-col rounded-[var(--radius)] border border-[var(--border-default)] bg-[var(--surface-panel)] transition-colors hover:border-[var(--accent-primary)]/50"
   class:p-3.5={variant === 'tile'}
   class:p-5={variant === 'featured'}
   class:h-full={variant === 'featured'}
@@ -51,7 +51,7 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
       <div class="flex w-full items-start justify-between gap-2.5">
         <div class="flex min-w-0 items-center gap-3">
           <span
-            class="runtime-icon flex size-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-default)]/70 bg-[var(--surface-input)] text-[var(--accent-primary)] transition-colors group-hover:border-[var(--accent-primary)]/60"
+            class="runtime-icon flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)]/70 bg-[var(--surface-input)] text-[var(--accent-primary)] transition-colors group-hover:border-[var(--accent-primary)]/60"
             ><Icon size={18} aria-hidden="true" /></span
           >
           <div class="min-w-0">
@@ -61,15 +61,6 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
             >
               {i18n.t('dashboard.runtimeTitle', { type: label })}
             </span>
-            <p class="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]">
-              {i18n.t(
-                type === 'native'
-                  ? 'dashboard.nativeDescription'
-                  : type === 'slim'
-                    ? 'dashboard.slimDescription'
-                    : 'dashboard.omoDescription',
-              )}
-            </p>
           </div>
         </div>
         <span
@@ -103,13 +94,13 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
               <span class="truncate">{current.name}</span>
             </span>
             <span
-              class="shrink-0 rounded-[2px] border border-[var(--accent-primary)]/50 bg-[var(--surface-active)] px-1.5 py-0.5 font-[var(--font-heading)] text-[9px] font-bold uppercase tracking-wider text-[var(--accent-primary)]"
+              class="shrink-0 rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/50 bg-[var(--surface-active)] px-1.5 py-0.5 font-[var(--font-heading)] text-[9px] font-bold uppercase tracking-wider text-[var(--accent-primary)]"
               >{i18n.t('dashboard.current')}</span
             >
           {:else}
             <span class="truncate text-[var(--text-secondary)]">{i18n.t('dashboard.noActiveGroup')}</span>
             <span
-              class="shrink-0 rounded-[2px] border border-[var(--border-default)]/40 bg-[var(--surface-input)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]"
+              class="shrink-0 rounded-[var(--radius-sm)] border border-[var(--border-default)]/40 bg-[var(--surface-input)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]"
             >
               {i18n.t('dashboard.groupsConfigured', { enabled: enabledCount, total: groups.length })}
             </span>
@@ -134,45 +125,31 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
       </div>
     {/if}
   {:else}
-    <header class="mb-4 flex items-start justify-between gap-3 border-b border-[var(--border-default)]/40 pb-3.5">
+    <header class="mb-4 flex items-center justify-between gap-3 border-b border-[var(--border-default)]/40 pb-3.5">
       <div class="flex min-w-0 items-center gap-3">
         <span
-          class="runtime-icon flex size-10 shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-default)]/70 bg-[var(--surface-input)] text-[var(--accent-primary)]"
+          class="runtime-icon flex size-10 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)]/70 bg-[var(--surface-input)] text-[var(--accent-primary)]"
           ><Icon size={20} aria-hidden="true" /></span
         >
         <div class="min-w-0">
-          <p
-            class="mb-0.5 font-[var(--font-heading)] text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--accent-primary)]"
-          >
-            {i18n.t('dashboard.featuredRuntime')}
-          </p>
           <h2
             id={headingId}
             class="font-[var(--font-heading)] text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]"
           >
             {i18n.t('dashboard.runtimeTitle', { type: label })}
           </h2>
-          <p class="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
-            {i18n.t(
-              type === 'native'
-                ? 'dashboard.nativeDescription'
-                : type === 'slim'
-                  ? 'dashboard.slimDescription'
-                  : 'dashboard.omoDescription',
-            )}
-          </p>
         </div>
       </div>
       {#if !config.loading && !unavailable}
         <span
-          class="shrink-0 rounded-[2px] border border-[var(--border-default)]/60 bg-[var(--surface-input)] px-2 py-1 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]"
+          class="shrink-0 rounded-[var(--radius-sm)] border border-[var(--border-default)]/60 bg-[var(--surface-input)] px-2 py-1 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]"
         >
           {i18n.t('dashboard.groupsConfigured', { enabled: enabledCount, total: groups.length })}
         </span>
       {/if}
     </header>
     <div
-      class="current-group-slot mb-4 rounded-[2px] border border-[var(--border-default)]/60 bg-[var(--surface-input)] p-3.5"
+      class="current-group-slot mb-4 rounded-[var(--radius-sm)] border border-[var(--border-default)]/60 bg-[var(--surface-input)] p-3.5"
       data-has-current={Boolean(current)}
     >
       <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -187,7 +164,7 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
         <p class="text-xs text-[var(--status-error)]">{i18n.t('dashboard.configFailed')}</p>
       {:else if current}
         <a
-          class="group-name flex min-w-0 items-center justify-between gap-3 rounded-[2px] border border-[var(--border-default)]/70 bg-[var(--surface-panel)] px-3 py-2 text-[13px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+          class="group-name flex min-w-0 items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--border-default)]/70 bg-[var(--surface-panel)] px-3 py-2 text-[13px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
           href={`/groups/${current.id}/edit`}
           aria-label={i18n.t('groups.editAria', { name: current.name })}
           title={current.name}
@@ -210,7 +187,7 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
         </h3>
         {#if !config.loading && !unavailable}
           <span
-            class="rounded-[2px] border border-[var(--border-default)]/50 bg-[var(--surface-input)] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]"
+            class="rounded-[var(--radius-sm)] border border-[var(--border-default)]/50 bg-[var(--surface-input)] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]"
           >
             {i18n.t('dashboard.mappingCount', { count: bindings.length })}
           </span>
@@ -220,17 +197,19 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
         <ul class="binding-roster space-y-1.5">
           {#each bindings as binding, index (`${binding.kind}-${binding.name}-${index}`)}
             <li
-              class="flex min-w-0 items-center justify-between gap-3 rounded-[2px] border border-[var(--border-default)]/45 bg-[var(--surface-input)]/80 px-3 py-2 text-xs transition-colors hover:border-[var(--border-default)]"
+              class="flex min-w-0 items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--border-default)]/45 bg-[var(--surface-input)]/80 px-3 py-2 text-xs transition-colors hover:border-[var(--border-default)]"
             >
-              <span class="min-w-0 truncate font-medium text-[var(--text-primary)]" title={binding.name}
-                >{binding.name}
+              <span class="flex min-w-0 flex-1 items-center gap-1.5">
+                <span class="min-w-0 truncate font-medium text-[var(--text-primary)]" title={binding.name}
+                  >{binding.name}</span
+                >
                 {#if binding.kind === 'category'}
                   <span
-                    class="ml-1.5 rounded-[2px] border border-[var(--border-default)]/50 bg-[var(--surface-panel)] px-1.5 py-0.5 font-[var(--font-heading)] text-[9px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                    class="shrink-0 rounded-[var(--radius-sm)] border border-[var(--border-default)]/50 bg-[var(--surface-panel)] px-1.5 py-0.5 font-[var(--font-heading)] text-[9px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
                     >{i18n.t('dashboard.category')}</span
                   >
-                {/if}</span
-              >
+                {/if}
+              </span>
               <ArrowRight size={12} class="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
               <span
                 class="min-w-0 flex-1 truncate text-right font-mono text-[11px] font-medium text-[var(--accent-primary)]"
@@ -245,7 +224,7 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
         </ul>
       {:else}
         <div
-          class="flex min-h-32 flex-1 flex-col items-center justify-center gap-3 rounded-[2px] border border-dashed border-[var(--border-default)]/60 bg-[var(--surface-input)]/40 px-4 py-7 text-center"
+          class="flex min-h-32 flex-1 flex-col items-center justify-center gap-3 rounded-[var(--radius-sm)] border border-dashed border-[var(--border-default)]/60 bg-[var(--surface-input)]/40 px-4 py-7 text-center"
         >
           <p class="text-[11px] leading-5 text-[var(--text-secondary)]">
             {i18n.t(
@@ -273,7 +252,7 @@ const headingId = $derived(`runtime-${variant}-${type}-${uid}`);
         </div>
       {/if}
     </div>
-    <footer class="mt-auto flex gap-2.5 border-t border-[var(--border-default)]/50 pt-3.5">
+    <footer class="mt-auto flex items-center gap-2.5 border-t border-[var(--border-default)]/50 pt-3.5">
       <Button
         variant="secondary"
         class="flex-1 bg-[var(--surface-active)] text-[var(--accent-primary)] uppercase tracking-wide"

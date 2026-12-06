@@ -250,3 +250,24 @@ test('copies all group settings with a safe fresh name and requires explicit Sav
     updatedAt: expect.any(String),
   });
 });
+
+test('renders the group enabled control using Switch and persists toggled isEnabled state', async () => {
+  const saveGroup = vi.fn().mockResolvedValue(undefined);
+
+  render(GroupForm, {}, { wrapper: Harness, wrapperProps: { config: config({ saveGroup }) } });
+
+  const toggle = screen.getByRole('checkbox', { name: 'Enabled' }) as HTMLInputElement;
+
+  expect(toggle.id).toBe('group-enabled');
+  expect(toggle.classList.contains('sr-only')).toBe(true);
+  expect(toggle.closest('label')?.querySelectorAll('span')).toHaveLength(2);
+  expect(toggle.checked).toBe(false);
+
+  await fireEvent.input(screen.getByRole('textbox', { name: 'Group name' }), { target: { value: 'Enabled lane' } });
+  await fireEvent.click(toggle);
+  expect(toggle.checked).toBe(true);
+  await fireEvent.click(screen.getByRole('button', { name: 'Save group' }));
+
+  await waitFor(() => expect(saveGroup).toHaveBeenCalledOnce());
+  expect(saveGroup).toHaveBeenCalledWith(expect.objectContaining({ name: 'Enabled lane', isEnabled: true }));
+});

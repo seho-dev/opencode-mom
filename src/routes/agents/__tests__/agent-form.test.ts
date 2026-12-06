@@ -513,3 +513,65 @@ test('agentSchema validates id, description, steps, and permissions directly', a
   expect(reserved.error?.issues.find((issue) => issue.path[0] === 'id')?.message).toBe(messages.idReserved);
   expect(fieldError([{ message: 'bad field' }])).toBe('bad field');
 });
+
+test('agent-visible and agent-enabled switches map positive polarity to hidden and disabled fields', async () => {
+  const { createAgent } = mount(NewAgent);
+  const visible = screen.getByRole('checkbox', { name: 'Visible' }) as HTMLInputElement;
+  const enabled = screen.getByRole('checkbox', { name: 'Enabled' }) as HTMLInputElement;
+
+  expect(visible.id).toBe('agent-visible');
+  expect(enabled.id).toBe('agent-enabled');
+  expect(visible.checked).toBe(true);
+  expect(enabled.checked).toBe(true);
+
+  await fireEvent.input(screen.getByRole('textbox', { name: /Name/ }), { target: { value: 'toggled' } });
+  await fireEvent.input(screen.getByRole('textbox', { name: /Description/ }), { target: { value: 'Toggle test' } });
+  await fireEvent.click(visible);
+  await fireEvent.click(enabled);
+  expect(visible.checked).toBe(false);
+  expect(enabled.checked).toBe(false);
+  await fireEvent.click(screen.getByRole('button', { name: 'Create agent' }));
+
+  await waitFor(() => expect(createAgent).toHaveBeenCalledOnce());
+  expect(createAgent.mock.calls[0]?.[0]).toMatchObject({
+    id: 'toggled',
+    mutation: { fields: { hidden: true, disabled: true } },
+  });
+});
+
+test('editing a hidden disabled agent loads positive switches unchecked and re-enables them cleanly', async () => {
+  const { updateAgent } = mount(EditAgent, [
+    {
+      id: 'helper',
+      source: 'inline',
+      sources: [
+        {
+          storage: 'inline',
+          resolvedPath: '/resolved/helper',
+          content: '{"description":"Hidden agent","hidden":true,"disabled":true}',
+          raw: { description: 'Hidden agent', hidden: true, disabled: true },
+          fields: { description: 'Hidden agent', hidden: true, disabled: true },
+        },
+      ],
+    },
+  ]);
+  const visible = screen.getByRole('checkbox', { name: 'Visible' }) as HTMLInputElement;
+  const enabled = screen.getByRole('checkbox', { name: 'Enabled' }) as HTMLInputElement;
+
+  await waitFor(() => {
+    expect(visible.checked).toBe(false);
+    expect(enabled.checked).toBe(false);
+  });
+
+  await fireEvent.click(visible);
+  await fireEvent.click(enabled);
+  expect(visible.checked).toBe(true);
+  expect(enabled.checked).toBe(true);
+  await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+  await waitFor(() => expect(updateAgent).toHaveBeenCalledOnce());
+  expect(updateAgent.mock.calls[0]?.[0]).toMatchObject({
+    id: 'helper',
+    mutation: { fields: { hidden: false, disabled: false } },
+  });
+});

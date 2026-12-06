@@ -87,7 +87,7 @@ function navigate(event: KeyboardEvent, index: number) {
 </script>
 
 <section
-  class="heatmap flex h-full flex-col rounded-[3px] border border-[var(--border-default)] bg-[var(--surface-panel)] p-5"
+  class="heatmap flex h-full flex-col rounded-[var(--radius)] border border-[var(--border-default)] bg-[var(--surface-panel)] p-5"
   aria-labelledby="activity-title"
   aria-busy={loading}
 >
@@ -101,11 +101,11 @@ function navigate(event: KeyboardEvent, index: number) {
           {i18n.t('dashboard.activityTitle', { period: periodLabel })}
         </h2>
       </div>
-      <p class="mt-0.5 text-xs text-[var(--text-secondary)]">{i18n.t('dashboard.activityDescription')}· {rangeLabel}</p>
+      <p class="mt-0.5 text-xs text-[var(--text-secondary)]">{rangeLabel}</p>
     </div>
     <div class="heatmap-controls flex flex-wrap items-center gap-2">
       <span
-        class="rounded-[2px] border border-[var(--accent-solid)] bg-[var(--accent-solid)] px-2.5 py-1 font-[var(--font-heading)] text-[10px] font-bold uppercase tracking-wide text-[var(--text-on-accent)]"
+        class="rounded-[var(--radius-sm)] border border-[var(--accent-solid)] bg-[var(--accent-solid)] px-2.5 py-1 font-[var(--font-heading)] text-[10px] font-bold uppercase tracking-wide text-[var(--text-on-accent)]"
         >{i18n.t('dashboard.allRuntimes')}</span
       >
       <label for="heatmap-period" class="text-[10px] text-[var(--text-secondary)]"
@@ -127,7 +127,7 @@ function navigate(event: KeyboardEvent, index: number) {
       />
       {#if period === 'year'}
         <div
-          class="year-picker flex h-7 items-center gap-2 rounded-[2px] border border-[var(--border-default)] bg-[var(--surface-input)] pl-2.5 text-[10px] text-[var(--text-secondary)]"
+          class="year-picker flex h-7 items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-input)] pl-2.5 text-[10px] text-[var(--text-secondary)]"
         >
           <label for="activity-year">{i18n.t('dashboard.year')}</label>
           <Select
@@ -157,7 +157,7 @@ function navigate(event: KeyboardEvent, index: number) {
     </div>
   {:else if available}
     <div
-      class="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-[2px] border border-[var(--border-default)]/40 bg-[var(--surface-input)] px-3 py-2 text-[10px]"
+      class="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-[var(--radius-sm)] border border-[var(--border-default)]/40 bg-[var(--surface-input)] px-3 py-2 text-[10px]"
     >
       <p aria-live="polite" class="flex flex-wrap items-center gap-2 text-[var(--text-secondary)]">
         <span class="font-[var(--font-heading)] font-bold uppercase tracking-wider"
@@ -334,7 +334,7 @@ function navigate(event: KeyboardEvent, index: number) {
 .day-grid {
   grid-auto-flow: column;
   grid-template-rows: repeat(7, 11px);
-  padding: 3px 0;
+  padding: 3px;
 }
 .weekday-labels,
 .monthly .day-grid {

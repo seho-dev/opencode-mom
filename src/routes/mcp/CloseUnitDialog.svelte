@@ -147,7 +147,7 @@ onDestroy(() => {
             <div class="space-y-2" role="radiogroup" aria-label={i18n.t('mcp.proxy.closeUnit')}>
               {#each filteredProcesses as process (process.id)}
                 <label
-                  class="flex items-start gap-3 rounded-[2px] border border-[var(--border-default)] p-3 hover:bg-[var(--surface-hover)] has-checked:border-[var(--accent-primary)]"
+                  class="flex items-start gap-3 rounded-[var(--radius-sm)] border border-[var(--border-default)] p-3 hover:bg-[var(--surface-hover)] has-checked:border-[var(--accent-primary)]"
                 >
                   <input
                     class="mt-1 shrink-0 accent-[var(--accent-primary)]"

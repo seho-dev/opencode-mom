@@ -5,7 +5,7 @@ import { makeScopedConfig } from '$src/components/__tests__/scope-config.js';
 import type { ConfigStore } from '$src/config/store.svelte.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import Harness from '$src/test-utils/harness.svelte';
-import type { SlashCommandEntry } from '$src/types/commands.js';
+import type { SlashCommandEntry } from '$src/types/content.js';
 import type { ProviderDef } from '$src/types/providers.js';
 import Commands from '../commands/+page.svelte';
 import Providers from '../providers/+page.svelte';

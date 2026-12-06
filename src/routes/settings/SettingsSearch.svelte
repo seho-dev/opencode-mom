@@ -19,13 +19,13 @@ const i18n = getI18n();
 let query = $state('');
 let input = $state<HTMLInputElement | null>(null);
 
-const entries: (SettingsSearchTarget & { keys: [MessageKey, MessageKey, ...MessageKey[]] })[] = [
+const entries: (SettingsSearchTarget & { keys: [MessageKey, ...MessageKey[]] })[] = [
   {
     tab: 'behavior',
     target: 'settings-behavior-title',
     keys: ['settings.behaviorTitle', 'settings.behaviorHint', 'settings.behaviorContent', 'settings.behaviorScope'],
   },
-  { tab: 'general', target: 'settings-autostart', keys: ['settings.autostart', 'settings.autostartHint'] },
+  { tab: 'general', target: 'settings-autostart', keys: ['settings.autostart'] },
   { tab: 'general', target: 'settings-default-plugin', keys: ['settings.defaultPlugin', 'settings.defaultPluginHint'] },
   {
     tab: 'general',
@@ -132,7 +132,7 @@ const entries: (SettingsSearchTarget & { keys: [MessageKey, MessageKey, ...Messa
   {
     tab: 'general',
     target: 'settings-support',
-    keys: ['settings.supportProject', 'settings.starRequest', 'settings.starProject'],
+    keys: ['settings.supportProject', 'settings.starProject'],
   },
   {
     tab: 'general',
@@ -205,7 +205,7 @@ function clear() {
 
 <search
   aria-label={i18n.t('settings.searchLabel')}
-  class="relative sticky -top-8 max-[760px]:-top-5 z-20 mb-5 max-w-3xl bg-[var(--surface-app)] py-2"
+  class="sticky -top-8 max-[1024px]:-top-5 z-20 mb-5 max-w-3xl bg-[var(--surface-app)] py-2"
 >
   <div class="relative">
     <Search size={15} class="pointer-events-none absolute top-2.5 left-3 text-[var(--text-muted)]" aria-hidden="true" />
@@ -217,7 +217,6 @@ function clear() {
       autocomplete="off"
       spellcheck={false}
       aria-label={i18n.t('settings.searchLabel')}
-      aria-describedby="settings-search-hint"
       aria-controls={terms.length ? 'settings-search-results' : undefined}
       placeholder={i18n.t('settings.searchPlaceholder')}
       class="h-9 pl-9 pr-10 [&::-webkit-search-cancel-button]:appearance-none"
@@ -236,12 +235,9 @@ function clear() {
       </Button>
     {/if}
   </div>
-  <p id="settings-search-hint" class="field-hint mt-2">
-    {i18n.t('settings.searchHint')}
-  </p>
   {#if terms.length}
     <div
-      class="absolute top-full left-0 z-30 mt-2 w-full rounded-[2px] border border-[var(--border-default)] bg-[var(--surface-panel)] p-3 shadow-lg"
+      class="absolute top-full left-0 z-30 mt-2 w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-panel)] p-3 shadow-lg"
     >
       <p class="mt-0 mb-2 text-xs leading-5 text-[var(--text-secondary)]" role="status" aria-atomic="true">
         {i18n.t(results.length ? 'settings.searchCount' : 'settings.searchEmpty', { count: results.length })}
@@ -256,7 +252,7 @@ function clear() {
             <li>
               <button
                 type="button"
-                class="flex w-full items-center gap-3 rounded-[2px] px-3 py-3 text-left hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
+                class="flex w-full items-center gap-3 rounded-[var(--radius-sm)] px-3 py-3 text-left hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 onclick={() => onselect(entry)}
               >
                 <span class="min-w-0 flex-1">
@@ -266,7 +262,9 @@ function clear() {
                   <span class="block text-xs leading-5 font-semibold text-[var(--text-primary)]"
                     >{i18n.t(entry.keys[0])}</span
                   >
-                  <span class="field-hint line-clamp-2">{i18n.t(entry.keys[1])}</span>
+                  {#if entry.keys[1]}
+                    <span class="field-hint line-clamp-2">{i18n.t(entry.keys[1])}</span>
+                  {/if}
                 </span>
                 <ArrowDownRight size={15} class="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
               </button>

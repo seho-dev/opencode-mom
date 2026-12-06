@@ -261,7 +261,7 @@ test('current selection is global; multiple enabled groups remain selectable and
   await fireEvent.click(slimRadio);
   await fireEvent.click(within(slimDialog).getByRole('button', { name: 'Confirm switch' }));
 
-  const reloadDialog = await readyDialog('Reload opencode now?');
+  const reloadDialog = await readyDialog('Reload OpenCode now?');
 
   expect(config.selectedGroupId).toBe('Slim available');
   expect(screen.queryByRole('link', { name: 'Edit Native other' })).toBeNull();
@@ -379,12 +379,12 @@ test('switch failure preserves the selected choice and stays retryable', async (
   expect(reloadOpencode).not.toHaveBeenCalled();
   expect((within(dialog).getByRole('button', { name: 'Confirm switch' }) as HTMLButtonElement).disabled).toBe(false);
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm switch' }));
-  const reloadDialog = await readyDialog('Reload opencode now?');
+  const reloadDialog = await readyDialog('Reload OpenCode now?');
   expect(switchGroup).toHaveBeenCalledTimes(2);
   expect(reloadOpencode).not.toHaveBeenCalled();
   await fireEvent.click(within(reloadDialog).getByRole('button', { name: 'Reload now' }));
   await waitFor(() => expect(reloadOpencode).toHaveBeenCalledOnce());
-  expect(screen.getByRole('dialog', { name: 'Reload opencode now?' })).toBeTruthy();
+  expect(screen.getByRole('dialog', { name: 'Reload OpenCode now?' })).toBeTruthy();
   await fireEvent.click(within(reloadDialog).getByRole('button', { name: 'Reload now' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(reloadOpencode).toHaveBeenCalledTimes(2);

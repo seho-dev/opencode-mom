@@ -5,7 +5,7 @@ import { page as routePage } from '$app/state';
 import { makeScopedConfig } from '$src/components/__tests__/scope-config.js';
 import { en } from '$src/i18n/dictionaries/en.js';
 import Harness from '$src/test-utils/harness.svelte';
-import type { SlashCommandEntry } from '$src/types/commands.js';
+import type { SlashCommandEntry } from '$src/types/content.js';
 import Commands from '../+page.svelte';
 import Detail from '../[id]/+page.svelte';
 import NewCommand from '../new/+page.svelte';

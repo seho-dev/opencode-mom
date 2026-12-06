@@ -9,7 +9,7 @@ import ProxyServerForm from '../../ProxyServerForm.svelte';
 const i18n = getI18n();
 
 async function handleSaved() {
-  toast({ variant: 'success', description: i18n.t('mcp.proxy.form.save') });
+  toast({ variant: 'success', description: i18n.t('toast.saved') });
   await goto('/mcp?tab=proxy');
 }
 

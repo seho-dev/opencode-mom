@@ -93,7 +93,7 @@ const outputShare = $derived(calendar && calendar.total > 0 ? Math.max(0, 100 - 
 </script>
 
 <div
-  class="mt-3 flex flex-1 flex-col justify-between rounded-[2px] border border-[var(--border-default)]/55 bg-[var(--surface-input)]/75 p-3"
+  class="mt-3 flex flex-1 flex-col justify-between rounded-[var(--radius-sm)] border border-[var(--border-default)]/55 bg-[var(--surface-input)]/75 p-3"
 >
   {#if calendar && buckets.length}
     <div class="relative flex flex-1 flex-col justify-end">

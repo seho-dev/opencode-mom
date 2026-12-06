@@ -28,7 +28,7 @@ let {
   isNative?: boolean;
 } = $props();
 setCapabilities(() => capabilities);
-setHostMode(isNative);
+setHostMode(untrack(() => isNative));
 const isTray = $derived(page.url.pathname === '/tray');
 const isIsland = $derived(page.url.pathname === '/island');
 

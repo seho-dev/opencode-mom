@@ -96,10 +96,18 @@ async function remove() {
     {:else}
       {#each pagedProviders as provider}
         <tr>
-          <td class="model-name">{provider.name}</td>
-          <td>{provider.package ?? i18n.t(provider.hasPackage ? 'editor.configured' : 'editor.notSet')}</td>
-          <td>{i18n.t(provider.hasBaseUrl ? 'editor.configured' : 'editor.notSet')}</td>
-          <td>{Object.keys(provider.models).length}</td>
+          <td class="model-name">
+            <span class="block max-w-56 break-words [overflow-wrap:anywhere]">{provider.name}</span>
+          </td>
+          <td>
+            <span class="block max-w-64 break-words [overflow-wrap:anywhere]"
+              >{provider.package ?? i18n.t(provider.hasPackage ? 'editor.configured' : 'editor.notSet')}</span
+            >
+          </td>
+          <td class="w-[1%] whitespace-nowrap">
+            {i18n.t(provider.hasBaseUrl ? 'editor.configured' : 'editor.notSet')}
+          </td>
+          <td class="w-[1%] whitespace-nowrap tabular-nums">{Object.keys(provider.models).length}</td>
           <td class="row-actions">
             <Button
               href={`/providers/${provider.name}/edit`}

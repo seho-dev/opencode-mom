@@ -10,7 +10,7 @@
 | Group contract | `groups.ts` | `Group`, `AgentModelBinding`, and `CategoryMapping`; preset-specific collections can be `null`. |
 | Model contract | `models.ts` | `ModelRef`, `ModelDef`, and `ModelCatalogEntry`; catalog limits and variants have distinct optional/nullable shapes. |
 | Agent contract | `agents.ts` | `AgentDefinition`, typed optional `AgentSourcePreview[]` and `AgentFieldOverride[]`, permissive source records, permission rules, and `AgentWrite` mutation metadata. |
-| Provider/model editors | `providers.ts`, `models.ts` | `Editor<T>`, `FieldOp<T>`, `ProviderSummary`/`ModelSummary`, `ProviderFields`/`ModelFields`, and the `ProviderSection`/`ModelSection` unions. |
+| Provider/model editors | `providers.ts`, `models.ts` | `Editor<T>`/`FieldOp<T>` live in `models.ts`; `ProviderSummary`/`ModelSummary`, `ProviderFields`/`ModelFields`, and the `ProviderSection`/`ModelSection` unions from the domain files. |
 | Resource writes | `mcp.ts`, `skills.ts` | Separate saved entries, creation drafts, and updates carrying expected source/content snapshots. |
 | MCP Proxy contract | `mcp-proxy.ts` | Gateway state, proxy-only settings, MOM HTTP listener settings, proxy server DTOs, import request, and unit close request. |
 
@@ -34,7 +34,7 @@
 
 ## Provider and model editor contracts
 
-`src/types/providers.ts` owns `FieldOp<T>`, `Editor<T>`, `ProviderSummary`, `ProviderFields`, `ProviderSection`, and `ProviderEditor`; `src/types/models.ts` owns `ModelSummary`, `ModelFields`, `ModelSection`, and `ModelEditor`. The backend source is `crates/mom-core/src/providers/editor.rs`.
+`src/types/models.ts` owns `FieldOp<T>` and `Editor<T>` (merged from the former `editor.ts`); `src/types/providers.ts` owns `ProviderSummary`, `ProviderFields`, `ProviderSection`, and `ProviderEditor`; `src/types/models.ts` also owns `ModelSummary`, `ModelFields`, `ModelSection`, and `ModelEditor`. Sibling contracts import the shared editor types from `models.ts`. The backend source is `crates/mom-core/src/providers/editor.rs`.
 
 - **Editor envelope**: `Editor<T>` is `{ summary: T; revision: string }`. `revision` is an opaque backend token compared by the backend; echo it unchanged and never parse or synthesize one.
 - **Field operations**: `FieldOp<T>` is `{ op: 'preserve' } | { op: 'replace'; value: T } | { op: 'clear' }`. Every field is optional, so omission means no change; `clear` removes the field and is decided per field, never blanket-approved.

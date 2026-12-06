@@ -11,7 +11,7 @@ import PageHead from '$src/components/PageHead.svelte';
 import ResourceScopeNotice from '$src/components/ResourceScopeNotice.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
-import type { SlashCommandEntry } from '$src/types/commands.js';
+import type { SlashCommandEntry } from '$src/types/content.js';
 import CommandForm from '../CommandForm.svelte';
 
 const config = getConfig();
@@ -119,11 +119,8 @@ async function remove() {
 
 <svelte:head><title>{i18n.t('commands.detailMetaTitle')}</title></svelte:head>
 <FormPage active={editing && !readonly}>
-  <div class="[&_.page-head]:flex-wrap [&_.page-head>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
-    <PageHead
-      eyebrow={i18n.t('commands.eyebrow')}
-      title={command ? `/${command.name}` : i18n.t('commands.detailTitle')}
-    >
+  <PageHead eyebrow={i18n.t('commands.eyebrow')} title={command ? `/${command.name}` : i18n.t('commands.detailTitle')}>
+    {#snippet children()}
       {#if !editing}
         <div class="flex flex-wrap justify-end gap-2">
           <Button href={listHref} variant="outline" size="sm"><ArrowLeft size={14} />{i18n.t('commands.title')}</Button>
@@ -150,8 +147,8 @@ async function remove() {
           {/if}
         </div>
       {/if}
-    </PageHead>
-  </div>
+    {/snippet}
+  </PageHead>
   {#if !editing}
     <ResourceScopeNotice {projectId} {readonly} writable />
   {/if}
@@ -195,11 +192,11 @@ async function remove() {
                 {command.description || '—'}
               </dd>
             </div>
-            <div>
+            <div class="min-w-0">
               <dt class="text-xs text-[var(--text-muted)]">{i18n.t('commands.agent')}</dt>
               <dd class="mt-2 ml-0 break-words [overflow-wrap:anywhere]">{command.agent || '—'}</dd>
             </div>
-            <div>
+            <div class="min-w-0">
               <dt class="text-xs text-[var(--text-muted)]">{i18n.t('common.model')}</dt>
               <dd class="mt-2 ml-0 break-words [overflow-wrap:anywhere]">{command.model || '—'}</dd>
             </div>
@@ -221,12 +218,12 @@ async function remove() {
         </dl>
       </section>
       <section class="panel mt-4 min-w-0 p-4 sm:p-5" aria-labelledby="command-content-title">
-        <h2 id="command-content-title" class="mt-0 mb-2 font-[var(--font-heading)] text-sm">
+        <h2 id="command-content-title" class="mt-0 mb-2 font-[var(--font-heading)] text-base">
           {i18n.t('commands.content')}
         </h2>
         <p class="field-hint mb-5">{i18n.t('commands.previewHint')}</p>
         <pre
-          class="m-0 whitespace-pre-wrap break-words font-[var(--font-primary)] text-xs leading-6 [overflow-wrap:anywhere]"
+          class="m-0 max-h-96 overflow-y-auto whitespace-pre-wrap break-words font-[var(--font-primary)] text-xs leading-6 [overflow-wrap:anywhere]"
         >{command.content || i18n.t('commands.emptyContent')}</pre>
       </section>
     {/if}

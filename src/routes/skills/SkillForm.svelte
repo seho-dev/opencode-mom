@@ -66,7 +66,7 @@ async function save() {
     aria-busy={pending}
     onsubmit={(event) => { event.preventDefault(); void save(); }}
   >
-    <div class="form-body form-grid">
+    <div class="form-body form-stack">
       <GlobalDestination />
       {#if !initial}
         <p class="form-hint">{i18n.t('skills.newDescription')}</p>
@@ -76,7 +76,7 @@ async function save() {
           {i18n.t('configuration.draftKept')} {error}
         </p>
       {/if}
-      <div class="field full">
+      <div class="field">
         <label for="skill-id">{i18n.t('configuration.id')}</label>
         <input
           id="skill-id"
@@ -94,7 +94,7 @@ async function save() {
           <p class="mt-2 mb-0">{i18n.t('configuration.path')}: {initial.path}</p>
         </div>
       {/if}
-      <div class="field full min-w-0">
+      <div class="field min-w-0">
         <label for="skill-document">{i18n.t('skills.documentLabel')}</label>
         <textarea
           id="skill-document"

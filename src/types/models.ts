@@ -1,5 +1,15 @@
 export type ModelRef = `${string}/${string}`;
 
+// Shared editor envelope and field operations (editor.ts merged here;
+// providers.ts and model consumers import these from models.js)
+export type FieldOp<T> = { op: 'preserve' } | { op: 'replace'; value: T } | { op: 'clear' };
+
+export interface Editor<T> {
+  summary: T;
+  revision: string;
+  reloadRecommended?: boolean;
+}
+
 export type ModelModality = 'text' | 'audio' | 'image' | 'video' | 'pdf';
 
 export interface ModelCapabilities {
@@ -49,8 +59,6 @@ export interface ModelCatalogEntry {
   limit?: { context?: number; input?: number; output?: number } | null;
   variants?: Pick<ModelVariant, 'id'>[] | null;
 }
-
-import type { Editor, FieldOp } from './providers.js';
 
 export interface ModelSummary {
   id: string;

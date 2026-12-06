@@ -118,7 +118,7 @@ function add() {
       ><Plus size={14} /> {i18n.t('agents.addPermissionRule')}</Button
     >
   {:else if view.mode === 'json'}
-    <p class="form-hint">
+    <p class="form-hint mb-3">
       {i18n.t('agents.permissionsGlobHint')}
     </p>
   {/if}

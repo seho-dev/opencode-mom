@@ -247,17 +247,19 @@ async function removeDeclaration() {
 </script>
 
 <PageHead eyebrow={i18n.t('plugins.eyebrow')} title={i18n.t('plugins.title')}>
-  <div class="flex flex-wrap items-center justify-end gap-2">
-    <span class="mr-1 text-xs text-[var(--text-muted)]">{i18n.t('plugins.globalDeclarations')}</span>
-    <Button variant="outline" size="sm" disabled={!!pending} onclick={() => refresh()}
-      ><RefreshCw size={14} class={pending === 'read' ? 'animate-spin motion-reduce:animate-none' : ''} />
-      {i18n.t('plugins.runtimeRefresh')}</Button
-    >
-  </div>
+  {#snippet children()}
+    <div class="flex flex-wrap items-center justify-end gap-2">
+      <span class="mr-1 text-xs text-[var(--text-muted)]">{i18n.t('plugins.globalDeclarations')}</span>
+      <Button variant="outline" size="sm" disabled={!!pending} onclick={() => refresh()}
+        ><RefreshCw size={14} class={pending === 'read' ? 'animate-spin motion-reduce:animate-none' : ''} />
+        {i18n.t('plugins.runtimeRefresh')}</Button
+      >
+    </div>
+  {/snippet}
 </PageHead>
 <section class="min-w-0" aria-label={i18n.t('plugins.runtimeTitle')} aria-busy={!!pending}>
   {#if error === 'read' && success === 'update'}
-    <div class="state-banner !border-l-[var(--status-warning)] text-[var(--status-warning)]" role="status">
+    <div class="state-banner warning" role="status">
       {i18n.t('plugins.packageUpdatedRuntimeUnavailable')}
     </div>
   {:else if error}
@@ -301,9 +303,7 @@ async function removeDeclaration() {
           {#each visible as item, index (JSON.stringify([identity, item.id, sourceName(item), index]))}
             <tr>
               <td>
-                <span class="inline-block border border-[var(--border-default)] px-2 py-0.5 text-[10px]"
-                  >{i18n.t(sourceLabels[item.source.type])}</span
-                >
+                <span class="table-badge">{i18n.t(sourceLabels[item.source.type])}</span>
                 {#if item.source.type === 'package' || item.source.type === 'local' || item.id}
                   <span class="mt-1 block max-w-80 break-words [overflow-wrap:anywhere]">{sourceName(item)}</span>
                 {/if}
@@ -313,22 +313,26 @@ async function removeDeclaration() {
               </td>
               <td>
                 <span
-                  class={item.state.status === 'failed' ? 'text-[var(--status-error)]' : 'text-[var(--text-secondary)]'}
+                  class={`whitespace-nowrap ${item.state.status === 'failed' ? 'text-[var(--status-error)]' : 'text-[var(--text-secondary)]'}`}
                   >{i18n.t(item.state.status === 'active' ? 'plugins.runtimeActive' : 'plugins.runtimeFailed')}</span
                 >
                 {#if item.state.status === 'failed'}
-                  <span class="mt-1 block max-w-72 whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]"
+                  <span
+                    class="mt-1 line-clamp-3 max-w-72 whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]"
+                    title={item.state.error}
                     >{item.state.error}</span
                   >
                 {/if}
               </td>
-              <td>
+              <td class="w-[1%] whitespace-nowrap tabular-nums">
                 {#if item.source.type === 'package'}
                   {item.source.version || '—'}
                   {#if item.source.updating}
-                    <small class="mt-1 block">{i18n.t('plugins.updating')}</small>
+                    <small class="mt-1 block whitespace-nowrap">{i18n.t('plugins.updating')}</small>
                   {:else if item.source.outdated}
-                    <small class="mt-1 block text-[var(--status-warning)]">{i18n.t('plugins.outdated')}</small>
+                    <small class="mt-1 block whitespace-nowrap text-[var(--status-warning)]"
+                      >{i18n.t('plugins.outdated')}</small
+                    >
                   {/if}
                 {:else}
                   —
@@ -398,7 +402,7 @@ async function removeDeclaration() {
       <p class="m-0 break-words text-sm [overflow-wrap:anywhere]">
         {removalPlan.target.type === 'package' ? removalPlan.target.target : removalPlan.target.path}
       </p>
-      <ul class="m-0 max-h-48 space-y-2 overflow-y-auto pl-4 text-xs text-[var(--text-secondary)]">
+      <ul class="m-0 max-h-48 list-disc space-y-2 overflow-y-auto pl-5 text-xs text-[var(--text-secondary)]">
         {#each removalPlan.sources as source, index (index)}
           <li class="break-words [overflow-wrap:anywhere]">{source.path}</li>
         {/each}

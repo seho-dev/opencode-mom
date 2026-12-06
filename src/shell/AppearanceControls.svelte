@@ -179,6 +179,7 @@ async function reloadNow() {
 <style>
 .appearance {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -234,9 +235,13 @@ async function reloadNow() {
 .language-option + .language-option {
   border-left: 1px solid var(--border-subtle);
 }
-.language-option:hover {
+.language-option:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--accent-primary);
+}
+.language-option:disabled {
+  cursor: not-allowed;
+  opacity: var(--disabled-opacity);
 }
 .language-option[aria-pressed="true"] {
   background: var(--surface-active);

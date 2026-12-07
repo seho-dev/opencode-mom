@@ -74,7 +74,7 @@ sse-stream = "=0.2.6"
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-tauri = { version = "2.10.2", default-features = false, features = ["tray-icon"] }
+tauri = { version = "2.10.2", default-features = false, features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-notification = "=2.8.0"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]

@@ -84,14 +84,17 @@ no job runs on a runtime GitHub has deprecated:
 | :--- | :--- | :--- |
 | `actions/checkout` | `v7` | `v4` is `node20`; `v6`+ stores the persisted credential in `$RUNNER_TEMP` instead of `.git/config` |
 | `actions/setup-node` | `v7` | `v4` is `node20`; `v6`+ limits automatic caching to npm |
-| `actions/upload-artifact` | `v7` | `v4` is `node20` |
-| `actions/download-artifact` | `v8` | `v4`/`v6` are `node20`; `v8` also defaults `digest-mismatch` to `error` |
+| `actions/upload-artifact` | `v7` | `v4`/`v5` are `node20` |
+| `actions/download-artifact` | `v8` | `v4`/`v5`/`v6` are `node20`; `v8` also defaults `digest-mismatch` to `error` |
 
-Uploads and downloads of the same artifact must share a compatible major; `v7`
-upload and `v8` download are the current pair. `Swatinem/rust-cache@v2` and
+Uploads and downloads of the same artifact must share a compatible backend;
+this matrix uses `v7` upload with `v8` download. `Swatinem/rust-cache@v2` and
 `dtolnay/rust-toolchain` are already `node24`/composite and stay on their majors.
 `-D warnings` and the `Node.js 20 is deprecated` annotation are the check: after
-this table holds, no job emits the annotation.
+this table holds, no job runs on a deprecated runtime. Residual Node
+deprecation warnings (`DEP0005 Buffer()` in checkout v7 and download-artifact
+v8, `DEP0169 url.parse()`) come from the actions' own bundled JavaScript, not
+from this repository's code.
 
 ### Toolchain pinning
 
@@ -176,5 +179,5 @@ actionlint -shellcheck= -ignore '^unexpected key "queue" for "concurrency" secti
 
 - `queue: max` is a GitHub Actions concurrency feature. The `node --test` runner does not validate workflow concurrency.
 - YAML frontmatter in agent Markdown is parsed with `yaml_serde`, not `serde_yaml`. `serde_yaml 0.9.34+deprecated` is unmaintained and warns on every `cargo tree`; `yaml_serde` is the fork the YAML Organization maintains, keeps the same `Value` enum and `from_str`, and is covered by the same `mom-core` tests. Do not reintroduce `serde_yaml`.
-- `tauri.conf.json` omits `build.windows.staticVCRuntime` because it defaults to `true`. Tauri CLI 2.12.0 stopped exporting the deprecated `STATIC_VCRUNTIME` variable that produced a `cargo:warning` on Windows; the CLI is pinned at `2.13.0` for that reason.
+- `tauri.conf.json` omits `build.windows.staticVCRuntime` because it defaults to `true`. Tauri CLI 2.12.0 added `build.windows.staticVCRuntime` as an explicit config knob and marked the legacy `STATIC_VCRUNTIME` environment variable deprecated; the CLI is pinned at `2.13.0` to pick up that and later fixes.
 - Frontend type checking is a gate: `npm run check:types` (`svelte-kit sync` then `svelte-check`) runs in the blocking `frontend` job. `npm run check` is Biome only and is not a type check. Warnings do not fail the gate; errors do.

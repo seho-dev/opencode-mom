@@ -1,10 +1,8 @@
 //! Socket-level regression: an upstream that accepts the single reload POST
 //! and then disconnects produces a full HTTP 500 typed `unknown` outcome.
 
-use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -100,16 +98,15 @@ impl Drop for FakeUpstream {
     }
 }
 
-fn seed_target(home: &Path, url: &str) {
-    let dir = home.join(".config").join("opencode-mom");
-    fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("opencode-service.json");
-    fs::write(&path, format!(r#"{{"url":"{url}","password":null}}"#)).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-    }
+/// Point the shared target at the fake upstream through the production writer,
+/// so the private file is published in this platform's real format (a plaintext
+/// JSON file is not a valid Windows envelope).
+fn seed_target(paths: &ConfigPaths, url: &str) {
+    mom_core::opencode::target::initialize(paths).unwrap();
+    mom_core::opencode::target::runtime()
+        .unwrap()
+        .set_with_refresh(Some(url.to_owned()), None, || Ok(()), |()| ())
+        .unwrap();
 }
 
 #[tokio::test]
@@ -117,8 +114,7 @@ async fn reload_upstream_disconnect_returns_full_http500_typed_unknown() {
     let upstream = FakeUpstream::start();
     let home = tempfile::tempdir().unwrap();
     let paths = ConfigPaths::for_home(home.path());
-    seed_target(home.path(), &upstream.url);
-    mom_core::opencode::target::initialize(&paths).unwrap();
+    seed_target(&paths, &upstream.url);
 
     let mut listener = Listener::bind(0, paths).await.unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.address.port());

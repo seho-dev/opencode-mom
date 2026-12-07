@@ -58,6 +58,28 @@ fn arbitrary_explicit_config_is_last_and_relative_paths_use_working_directory() 
 }
 
 #[test]
+fn configured_skill_sources_fold_into_one_native_path() {
+    let home = std::env::temp_dir().join("opencode-mom-skill-source");
+    let paths = ConfigPaths::with_resource_parts(
+        home.clone(),
+        None,
+        None,
+        home.join(".config"),
+        home.join("cwd"),
+    );
+    let expected = home.join("cwd").join("second");
+    assert_eq!(
+        paths.resolve_skill_path("~/cwd/second"),
+        Some(expected.clone())
+    );
+    assert_eq!(
+        paths.resolve_skill_path("~\\cwd\\second"),
+        Some(expected.clone())
+    );
+    assert_eq!(paths.resolve_skill_path("~"), Some(home));
+}
+
+#[test]
 fn duplicate_explicit_source_keeps_its_last_precedence() {
     let home = std::env::temp_dir().join("opencode-mom-path-contract");
     let global = home.join(".config/opencode");

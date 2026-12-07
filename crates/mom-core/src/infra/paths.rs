@@ -567,7 +567,14 @@ impl ConfigPaths {
             .strip_prefix("~/")
             .or_else(|| source.strip_prefix("~\\"))
         {
-            return Some(self.home.join(relative));
+            // Config values are hand-written with `/` on every platform; folding
+            // them keeps a Windows path free of mixed separators.
+            return Some(
+                relative
+                    .split(['/', '\\'])
+                    .filter(|part| !part.is_empty())
+                    .fold(self.home.clone(), |path, part| path.join(part)),
+            );
         }
 
         if source == "~" {

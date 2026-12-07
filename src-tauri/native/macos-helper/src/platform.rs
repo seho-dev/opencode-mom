@@ -314,6 +314,13 @@ fn serve<B: Backend>(
                 if peer(&stream, uid, pid).is_err() {
                     continue;
                 }
+                // On macOS `accept` inherits `O_NONBLOCK` from a nonblocking
+                // listener, so the handshake read would fail with EAGAIN and
+                // drop a legitimate app on a busy machine. The handshake is
+                // bounded by its own timeout, not by nonblocking mode.
+                stream
+                    .set_nonblocking(false)
+                    .map_err(|_| "Could not bound the control handshake")?;
                 set_timeouts(&stream, Duration::from_secs(1))?;
                 let mut hello = [0; protocol::HELLO_LEN];
                 if stream.read_exact(&mut hello).is_err()

@@ -110,7 +110,7 @@ opencode-mom-cli web [--port N]
 opencode-mom-cli doctor
 ```
 
-- `web` starts the console on `127.0.0.1` and opens your browser. Sign in with the one-time code printed in the terminal. The code expires after five minutes. An HttpOnly session cookie keeps you signed in across reloads and tabs at the same console address. The CLI keeps the session in memory, so restarting the CLI requires pairing again.
+- `web` starts the console on `127.0.0.1` and prints its URL; open that URL in your browser yourself. Sign in with the one-time code printed in the terminal. The code expires after five minutes. An HttpOnly session cookie keeps you signed in across reloads and tabs at the same console address. The CLI keeps the session in memory, so restarting the CLI requires pairing again.
 - `doctor` checks local MOM paths and exits.
 - `--json` produces machine-readable output; `--help` lists all options.
 

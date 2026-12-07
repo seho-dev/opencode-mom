@@ -39,11 +39,11 @@ jobs:
       sha: ${{ steps.version.outputs.sha }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.23.0'
       - name: Test release version handling
@@ -84,12 +84,12 @@ jobs:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.23.0'
           cache: npm
@@ -111,7 +111,7 @@ jobs:
         run: node scripts/release-version.mjs verify "$RELEASE_TAG"
       - run: npm ci
       - name: Download validated frontend build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: frontend-${{ github.run_id }}
           path: build/
@@ -134,7 +134,7 @@ jobs:
           cp "target/$TARGET/release/bundle/dmg/opencode-mom_${RELEASE_VERSION}_${ARCH}.dmg" release-assets/
           tar -czf "release-assets/opencode-mom_${RELEASE_VERSION}_${ARCH}.app.tar.gz" \
             -C "target/$TARGET/release/bundle/macos" opencode-mom.app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-x86_64-apple-darwin
           path: release-assets/*
@@ -170,12 +170,12 @@ jobs:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.23.0'
           cache: npm
@@ -189,7 +189,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           test "$(git rev-parse "${RELEASE_TAG}^{commit}")" = "$RELEASE_SHA"
       - name: Download validated frontend build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: frontend-${{ github.run_id }}
           path: build/
@@ -213,7 +213,7 @@ jobs:
             tar -czf "cli-artifacts/opencode-mom-cli_${RELEASE_VERSION}_${TARGET}.tar.gz" -C cli-payload opencode-mom-cli
           fi
           printf '%s\n' "$RELEASE_SHA" > "cli-artifacts/${TARGET}.sha"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}
           path: cli-artifacts/*
@@ -239,28 +239,28 @@ jobs:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.23.0'
       # Reuse the validated ARM macOS and Windows packages without rebuilding them.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: opencode-mom-tauri-windows-${{ needs.prepare.outputs.version }}
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: opencode-mom-tauri-macos-${{ needs.prepare.outputs.version }}
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-x86_64-apple-darwin
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: cli-*
           path: cli-assets

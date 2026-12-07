@@ -3,7 +3,7 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{
     de::{self, IgnoredAny, SeqAccess, Visitor},
@@ -13,8 +13,8 @@ use serde::{
 use crate::error::AppError;
 
 use super::scan::{failure, remaining, valid_text};
-use super::transport::{self, ManagedConnection};
 pub use super::scan::{Page, PAGE_MAX_BYTES, SCAN_TIMEOUT};
+use super::transport::{self, ManagedConnection};
 #[cfg(test)]
 const MAX_RECORDS: usize = 100_000;
 const MAX_METADATA_ITEMS: usize = 300_000;

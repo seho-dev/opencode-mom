@@ -452,14 +452,46 @@ pub fn stage_rename_model(
         "models",
         model_ref.model_id.as_str(),
     ];
-    patch(&mut document, &[base[0], base[1], base[2], base[3], "family"], fields.family)?;
-    patch(&mut document, &[base[0], base[1], base[2], base[3], "disabled"], fields.disabled)?;
-    patch(&mut document, &[base[0], base[1], base[2], base[3], "capabilities"], fields.capabilities)?;
-    patch(&mut document, &[base[0], base[1], base[2], base[3], "cost"], fields.cost)?;
-    patch(&mut document, &[base[0], base[1], base[2], base[3], "limit"], fields.limit)?;
-    patch(&mut document, &[base[0], base[1], base[2], base[3], "settings"], fields.settings)?;
-    patch(&mut document, &[base[0], base[1], base[2], base[3], "headers"], fields.headers)?;
-    patch(&mut document, &[base[0], base[1], base[2], base[3], "variants"], fields.variants)?;
+    patch(
+        &mut document,
+        &[base[0], base[1], base[2], base[3], "family"],
+        fields.family,
+    )?;
+    patch(
+        &mut document,
+        &[base[0], base[1], base[2], base[3], "disabled"],
+        fields.disabled,
+    )?;
+    patch(
+        &mut document,
+        &[base[0], base[1], base[2], base[3], "capabilities"],
+        fields.capabilities,
+    )?;
+    patch(
+        &mut document,
+        &[base[0], base[1], base[2], base[3], "cost"],
+        fields.cost,
+    )?;
+    patch(
+        &mut document,
+        &[base[0], base[1], base[2], base[3], "limit"],
+        fields.limit,
+    )?;
+    patch(
+        &mut document,
+        &[base[0], base[1], base[2], base[3], "settings"],
+        fields.settings,
+    )?;
+    patch(
+        &mut document,
+        &[base[0], base[1], base[2], base[3], "headers"],
+        fields.headers,
+    )?;
+    patch(
+        &mut document,
+        &[base[0], base[1], base[2], base[3], "variants"],
+        fields.variants,
+    )?;
     // name always tracks the JSON key; set it to new_model_id unconditionally.
     document.patch(
         &[base[0], base[1], base[2], base[3], "name"],
@@ -547,10 +579,7 @@ fn publish_with<T>(
 /// Re-read the committed opencode.jsonc after a rename and return the model's
 /// current revision. Called by the use case after the batch commit; errors are
 /// marked `Applied` because the rename already succeeded on disk.
-pub fn source_after_rename(
-    path: &Path,
-    new_model_id: &str,
-) -> Result<String, AppError> {
+pub fn source_after_rename(path: &Path, new_model_id: &str) -> Result<String, AppError> {
     let snapshot = source(path)?;
     snapshot.validate()?;
     let document = JsoncDoc::parse(&snapshot.content)?;

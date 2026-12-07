@@ -183,7 +183,11 @@ async fn state_read_hydrates_exact_name_preset_resources_and_preserves_stored_ex
     fs::create_dir_all(config_path.parent().unwrap()).unwrap();
 
     // "worker" has an exact-name preset in the Slim file; "ghost" has none.
-    let mut ghost = slim_group("ghost", None, Some(json!({ "reviewer": { "temperature": 0.4 } })));
+    let mut ghost = slim_group(
+        "ghost",
+        None,
+        Some(json!({ "reviewer": { "temperature": 0.4 } })),
+    );
     ghost["id"] = json!("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
     fs::write(
         &config_path,
@@ -237,7 +241,11 @@ async fn state_read_hydrates_exact_name_preset_resources_and_preserves_stored_ex
 
     // Exact-name preset resources override stale values; explicit empty arrays survive.
     assert_eq!(extras["reviewer"]["skills"], json!(["deepwork"]));
-    assert_eq!(extras["reviewer"]["mcps"], json!([]), "explicit empty mcps preserved");
+    assert_eq!(
+        extras["reviewer"]["mcps"],
+        json!([]),
+        "explicit empty mcps preserved"
+    );
     assert_eq!(
         extras["reviewer"]["disabled_mcps"],
         json!([]),
@@ -252,7 +260,10 @@ async fn state_read_hydrates_exact_name_preset_resources_and_preserves_stored_ex
         .iter()
         .find(|g| g["name"] == json!("ghost"))
         .expect("missing-preset group must still be listed");
-    assert_eq!(ghost["slimAgentConfig"]["reviewer"]["temperature"], json!(0.4));
+    assert_eq!(
+        ghost["slimAgentConfig"]["reviewer"]["temperature"],
+        json!(0.4)
+    );
     assert!(ghost["slimAgentConfig"]["reviewer"].get("skills").is_none());
 
     // Read-only contract: the Slim document is byte-for-byte unchanged.
@@ -361,7 +372,10 @@ async fn slim_agent_config_flat_layout_with_extras_only_agent() {
     let own = &root["presets"]["worker"];
     // Flat layout: agent entries directly under the preset key; no extends, no agents sub-object.
     assert!(own.get("extends").is_none(), "no extends in flat layout");
-    assert!(own.get("agents").is_none(), "no agents sub-object in flat layout");
+    assert!(
+        own.get("agents").is_none(),
+        "no agents sub-object in flat layout"
+    );
     assert_eq!(own["reviewer"]["model"], json!("acme/fast"));
     assert_eq!(own["reviewer"]["temperature"], json!(0.3));
     assert_eq!(own["oracle"]["maxSteps"], json!(9));
@@ -432,7 +446,9 @@ async fn slim_agent_config_model_and_variant_take_precedence_over_binding() {
     let group = slim_group(
         "lane",
         None,
-        Some(json!({ "reviewer": { "model": "acme/new", "variant": "turbo", "temperature": 0.5 } })),
+        Some(
+            json!({ "reviewer": { "model": "acme/new", "variant": "turbo", "temperature": 0.5 } }),
+        ),
     );
     let response = h.save(group).await;
     assert_eq!(
@@ -447,8 +463,16 @@ async fn slim_agent_config_model_and_variant_take_precedence_over_binding() {
     let root = slim_root(&h);
     let reviewer = &root["presets"]["lane"]["reviewer"];
     // extras model/variant win over the binding's acme/fast / no variant
-    assert_eq!(reviewer["model"], json!("acme/new"), "extras model must win");
-    assert_eq!(reviewer["variant"], json!("turbo"), "extras variant must win");
+    assert_eq!(
+        reviewer["model"],
+        json!("acme/new"),
+        "extras model must win"
+    );
+    assert_eq!(
+        reviewer["variant"],
+        json!("turbo"),
+        "extras variant must win"
+    );
     assert_eq!(reviewer["temperature"], json!(0.5));
 
     h.shutdown().await;

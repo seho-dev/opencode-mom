@@ -1,5 +1,4 @@
 use super::common::*;
-use serde_json::json;
 
 #[tokio::test]
 async fn external_proxy_path_requires_auth_and_old_mcp_path_is_not_found() {

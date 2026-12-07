@@ -40,26 +40,24 @@ test('project operations are lazy, deduplicate returned IDs and paths, and remov
     const calls = [];
     let picked = null;
     let saved = first;
-    const store = createConfigStore(
-      {
-        loadAppState: async () => state({ projects: [first, second], selectedProjectId: second.id }),
-        opencodeListModels: async () => [],
-        pickProjectFolder: async () => {
-          calls.push(['pick_project_folder']);
-          return picked;
-        },
-        addProject: async (path) => {
-          calls.push(['add_project', { path }]);
-          return saved;
-        },
-        selectProject: async (id) => {
-          calls.push(['select_project', { id }]);
-        },
-        removeProject: async (id) => {
-          calls.push(['remove_project', { id }]);
-        },
+    const store = createConfigStore({
+      loadAppState: async () => state({ projects: [first, second], selectedProjectId: second.id }),
+      opencodeListModels: async () => [],
+      pickProjectFolder: async () => {
+        calls.push(['pick_project_folder']);
+        return picked;
       },
-    );
+      addProject: async (path) => {
+        calls.push(['add_project', { path }]);
+        return saved;
+      },
+      selectProject: async (id) => {
+        calls.push(['select_project', { id }]);
+      },
+      removeProject: async (id) => {
+        calls.push(['remove_project', { id }]);
+      },
+    });
     await new Promise(setImmediate);
     calls.length = 0;
     const resetVersion = store.formResetVersion;
@@ -220,23 +218,34 @@ test('explicit-scope resource facades never replace global agents and omitted Gl
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const calls = [];
     const result = { data: [{ id: 'project-only' }], diagnostics: [] };
-    const record = (method) => async (...args) => {
-      calls.push([method, args]);
-      return result;
-    };
-    const store = createConfigStore(
-      {
-        loadAppState: async () => state({ projects: [first], selectedProjectId: first.id }),
-        opencodeListModels: async () => [],
-        ...Object.fromEntries(
-          [
-            'listAgents', 'getAgent', 'createAgent', 'updateAgent', 'deleteAgent',
-            'listMcps', 'getMcp', 'createMcp', 'updateMcp', 'deleteMcp',
-            'listSkills', 'getSkill', 'createSkill', 'updateSkill',
-          ].map((method) => [method, record(method)]),
-        ),
-      },
-    );
+    const record =
+      (method) =>
+      async (...args) => {
+        calls.push([method, args]);
+        return result;
+      };
+    const store = createConfigStore({
+      loadAppState: async () => state({ projects: [first], selectedProjectId: first.id }),
+      opencodeListModels: async () => [],
+      ...Object.fromEntries(
+        [
+          'listAgents',
+          'getAgent',
+          'createAgent',
+          'updateAgent',
+          'deleteAgent',
+          'listMcps',
+          'getMcp',
+          'createMcp',
+          'updateMcp',
+          'deleteMcp',
+          'listSkills',
+          'getSkill',
+          'createSkill',
+          'updateSkill',
+        ].map((method) => [method, record(method)]),
+      ),
+    });
     await new Promise(setImmediate);
     calls.length = 0;
     for (const [method, args] of [

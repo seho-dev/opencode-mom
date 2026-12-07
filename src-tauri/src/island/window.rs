@@ -377,7 +377,11 @@ fn complete(app: Option<&AppHandle>, token: Token, mut result: Result<Placement,
                         target.top_inset,
                     );
                     result = previous.as_ref().map(|_| target).map_err(Clone::clone);
-                    if result.is_ok() && explicit && view == IslandView::Expanded && current(app, token) {
+                    if result.is_ok()
+                        && explicit
+                        && view == IslandView::Expanded
+                        && current(app, token)
+                    {
                         if let Err(error) = focus(app) {
                             if current(app, token) {
                                 if let Ok(previous) = previous {
@@ -392,7 +396,9 @@ fn complete(app: Option<&AppHandle>, token: Token, mut result: Result<Placement,
         }
 
         if result.is_err() && current(app, token) {
-            let mode = slot_cache().map(|c| lock(&c).current_view()).unwrap_or_default();
+            let mode = slot_cache()
+                .map(|c| lock(&c).current_view())
+                .unwrap_or_default();
             if resize_owned(app, mode, Some(token)).is_err() {
                 eprintln!("failed to restore Mini Island native frame");
             }

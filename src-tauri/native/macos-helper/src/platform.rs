@@ -423,7 +423,11 @@ fn read_token(mut fd: File) -> Result<[u8; 32]> {
         .map_err(|_| "Could not read token")?;
     // Confirm no extra bytes: a longer pipe write would indicate a tampered handoff.
     let mut extra = [0u8; 1];
-    if fd.read(&mut extra).map_err(|_| "Could not check token length")? != 0 {
+    if fd
+        .read(&mut extra)
+        .map_err(|_| "Could not check token length")?
+        != 0
+    {
         return Err("Token exceeded expected length");
     }
     let hex_str = std::str::from_utf8(&hex_buf).map_err(|_| "Invalid token encoding")?;
@@ -551,7 +555,9 @@ mod tests {
             // SAFETY: fds is writable, two-element, and pipe2 fills both on success.
             assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
             // SAFETY: pipe returned valid fds with no prior Rust owner; transfer once.
-            (unsafe { File::from_raw_fd(fds[0]) }, unsafe { File::from_raw_fd(fds[1]) })
+            (unsafe { File::from_raw_fd(fds[0]) }, unsafe {
+                File::from_raw_fd(fds[1])
+            })
         }
 
         // Exact token: write-end closed after 64 bytes → EOF on read.

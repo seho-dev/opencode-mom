@@ -14,11 +14,11 @@ use crate::providers::ModelRef;
 
 const OPENCODE_SCHEMA: &str = crate::document::OPENCODE_SCHEMA;
 
-mod field_ops;
-mod provider_ops;
-mod model_ops;
-mod validation;
 mod create_rename;
+mod field_ops;
+mod model_ops;
+mod provider_ops;
+mod validation;
 
 fn home() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
@@ -150,4 +150,3 @@ fn seed() -> (tempfile::TempDir, std::path::PathBuf) {
     fs::write(&path, seeded()).unwrap();
     (home, path)
 }
-

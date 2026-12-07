@@ -456,10 +456,17 @@ mod pty {
                 .to_str()
                 .expect("pairing must set a session cookie")
                 .to_owned();
-            assert!(cookie_header.contains("HttpOnly"), "cookie must be HttpOnly");
+            assert!(
+                cookie_header.contains("HttpOnly"),
+                "cookie must be HttpOnly"
+            );
             let cookie_pair = cookie_header.split(';').next().unwrap().trim().to_owned();
             let body: serde_json::Value = paired.json().await.unwrap();
-            assert_eq!(body["data"], serde_json::json!({}), "pairing data must be empty");
+            assert_eq!(
+                body["data"],
+                serde_json::json!({}),
+                "pairing data must be empty"
+            );
 
             let groups = client
                 .get(format!("{origin}/api/v1/groups"))

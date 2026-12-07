@@ -29,6 +29,8 @@ impl Runtime {
     }
 
     /// Return a `Send + Clone` handle for the TTY pairing-refresh thread.
+    /// The refresh thread is Unix-only (it reads `/dev/tty`), so the accessor is too.
+    #[cfg(unix)]
     pub fn pairing_reissuer(&self) -> mom_http::listener::PairingReissuer {
         self.listener.pairing_reissuer()
     }
@@ -43,7 +45,9 @@ impl Runtime {
             eprintln!("Proxy configuration unavailable; using a disabled, non-writing fallback");
             ProxyService::new_disabled(&paths)
         }));
-        let http = HttpServer::new(&paths, mom_core::mcp_proxy::router((*proxy).clone())).map(Arc::new).ok();
+        let http = HttpServer::new(&paths, mom_core::mcp_proxy::router((*proxy).clone()))
+            .map(Arc::new)
+            .ok();
         let logging = LoggingService::new(&paths);
         logging.install();
         let hooks = mom_http::server::OwnerHooks {

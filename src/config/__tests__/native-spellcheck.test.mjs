@@ -52,7 +52,11 @@ test('setNativeSpellcheck rejects on save failure so the caller can show an erro
     const save = store.setNativeSpellcheck(true);
     assert.equal(store.preferences.nativeSpellcheck, true, 'optimistic update visible immediately');
 
-    await assert.rejects(save, (err) => err?.message === 'disk full' || err?.detail?.message === 'disk full', 'error propagates to caller for toast handling');
+    await assert.rejects(
+      save,
+      (err) => err?.message === 'disk full' || err?.detail?.message === 'disk full',
+      'error propagates to caller for toast handling',
+    );
     assert.deepEqual(store.preferences, previous, 'rolled back to previous on failure');
   });
 });
@@ -61,11 +65,7 @@ test('applyPreferences carrying nativeSpellcheck null/undefined resets to no sto
   await withServer(async (vite) => {
     const { createConfigStore } = await vite.ssrLoadModule('/src/config/store.svelte.ts');
     const saved = [];
-    const store = createConfigStore(
-      { savePreferences: async (p) => saved.push(p) },
-      false,
-      false,
-    );
+    const store = createConfigStore({ savePreferences: async (p) => saved.push(p) }, false, false);
 
     // Establish an explicit value first.
     await store.setNativeSpellcheck(true);

@@ -1,5 +1,4 @@
 use super::common::*;
-use serde_json::json;
 
 #[tokio::test(flavor = "current_thread")]
 async fn queued_unit_close_rechecks_generation_before_selecting_target() {
@@ -124,10 +123,7 @@ async fn cancelled_process_close_waiter_still_cleans_the_legacy_session() {
     .expect("unit teardown must outlive its caller");
     assert!(session.is_process_closed());
     assert!(session.task.lock().await.is_none());
-    assert!(session
-        .create_standalone_stream()
-        .await
-        .is_err());
+    assert!(session.create_standalone_stream().await.is_err());
     assert_eq!(server.budget.available_permits(), 1);
     server.close().await;
 }

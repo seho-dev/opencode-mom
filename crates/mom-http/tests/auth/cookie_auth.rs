@@ -1,4 +1,3 @@
-
 //! Focused integration tests for the cookie-based browser auth path.
 //!
 //! Each test spins up a real listener on a random loopback port and drives it
@@ -49,7 +48,11 @@ async fn pair_cookie(listener: &Listener, client: &Client, origin: &str) -> (Str
     assert_eq!(resp.status(), StatusCode::OK);
     let hdr = resp.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["data"], serde_json::Value::Object(Default::default()), "pairing response must not include a token field");
+    assert_eq!(
+        body["data"],
+        serde_json::Value::Object(Default::default()),
+        "pairing response must not include a token field"
+    );
     let pair = hdr.split(';').next().unwrap().trim().to_owned();
     let name = pair.split('=').next().unwrap().to_owned();
     (pair, name)
@@ -132,9 +135,7 @@ async fn pairing_response_carries_no_cors_header() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert!(
-        resp.headers()
-            .get("access-control-allow-origin")
-            .is_none(),
+        resp.headers().get("access-control-allow-origin").is_none(),
         "pairing response must not carry CORS header when Set-Cookie is present"
     );
 
@@ -160,7 +161,10 @@ async fn two_instances_have_distinct_cookie_names() {
     let (mut l2, _, origin2) = spawn().await;
     let (_, name1) = pair_cookie(&l1, &client, &origin1).await;
     let (_, name2) = pair_cookie(&l2, &client, &origin2).await;
-    assert_ne!(name1, name2, "different ports must produce different cookie names");
+    assert_ne!(
+        name1, name2,
+        "different ports must produce different cookie names"
+    );
     // Cookie from instance 1 must not authenticate against instance 2.
     let (cookie1, _) = pair_cookie(&l1, &client, &origin1).await;
     let resp = client
@@ -195,7 +199,10 @@ async fn logout_sends_expired_cookie_and_revokes_session() {
         .unwrap();
     assert_eq!(logout.status(), StatusCode::OK);
     let expired = logout.headers()["set-cookie"].to_str().unwrap();
-    assert!(expired.contains("Max-Age=0"), "logout must expire the cookie: {expired}");
+    assert!(
+        expired.contains("Max-Age=0"),
+        "logout must expire the cookie: {expired}"
+    );
 
     // Session is now revoked.
     let resp = client
@@ -308,9 +315,8 @@ async fn native_auth_blocks_pairing_even_when_desktop_hook_present() {
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     std::fs::write(&cfg, r#"{"groups":[],"projects":[],"state":{}}"#).unwrap();
 
-    let desktop_op: mom_http::server::DesktopOperation = Arc::new(|_op, _payload| {
-        Box::pin(async { Ok(serde_json::json!({})) })
-    });
+    let desktop_op: mom_http::server::DesktopOperation =
+        Arc::new(|_op, _payload| Box::pin(async { Ok(serde_json::json!({})) }));
     let hooks = OwnerHooks {
         auth_mode: mom_http::server::AuthMode::Native,
         desktop_operation: Some(desktop_op),

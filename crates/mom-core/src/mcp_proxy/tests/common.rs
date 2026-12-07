@@ -15,8 +15,8 @@ pub(crate) use crate::mcp_proxy::config::{
     save_config, GatewaySettings, ProxyConfig, ProxyProtocol, ProxyServiceConfig, ServiceTimeouts,
 };
 pub(crate) use crate::mcp_proxy::process::OwnerBudget;
-pub(crate) use crate::mcp_proxy::session::{LegacySessionManager, Observation};
 pub(crate) use crate::mcp_proxy::router;
+pub(crate) use crate::mcp_proxy::session::{LegacySessionManager, Observation};
 pub(crate) use crate::mcp_proxy::ProxyService;
 
 pub(crate) fn test_peer_binary() -> String {
@@ -68,7 +68,6 @@ pub(crate) struct TestServer {
 }
 
 impl TestServer {
-    #[allow(dead_code)]
     pub(crate) async fn start(max_units: usize) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let config_path = temp.path().join("mcp-proxy.json");
@@ -130,7 +129,8 @@ impl TestServer {
         let budget = proxy.budget().clone();
         let legacy_sessions = proxy.legacy_sessions().clone();
         let http =
-            HttpServer::new_with_path(temp.path().join("mom-http.json"), router((*proxy).clone())).unwrap();
+            HttpServer::new_with_path(temp.path().join("mom-http.json"), router((*proxy).clone()))
+                .unwrap();
         let raw_token = http.rotate_key(async { Ok(()) }).await.unwrap();
         http.set_settings(MomHttpSettings {
             port,
@@ -171,7 +171,9 @@ impl TestServer {
         self.legacy_sessions.get_session(id).await.unwrap()
     }
 
-    pub(crate) async fn legacy_session_with_id(&self) -> (Arc<crate::mcp_proxy::session::LegacySession>, String) {
+    pub(crate) async fn legacy_session_with_id(
+        &self,
+    ) -> (Arc<crate::mcp_proxy::session::LegacySession>, String) {
         let response = http_client()
             .post(format!("{}?server=legacy-svc", self.url))
             .bearer_auth(&self.raw_token)
@@ -180,7 +182,10 @@ impl TestServer {
             .await
             .unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::OK);
-        let id = response.headers()["Mcp-Session-Id"].to_str().unwrap().to_owned();
+        let id = response.headers()["Mcp-Session-Id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
         let session = self.legacy_sessions.get_session(&id).await.unwrap();
         (session, id)
     }

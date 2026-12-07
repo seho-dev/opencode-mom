@@ -220,10 +220,10 @@ mod tests {
                 .await;
         }
         let _ = work
-            .run_mutation(async {
-                panic!("private panic");
-                #[allow(unreachable_code)]
-                Ok::<(), AppError>(())
+            .run_mutation::<()>(async {
+                // `!` coerces into the mutation result type; the closure must
+                // stay diverging so the panic is the only outcome.
+                panic!("private panic")
             })
             .await;
         work.join().await;

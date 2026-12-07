@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(unix)]
 #[test]
 fn same_content_symlink_retarget_invalidates_a_captured_editor_revision() {
     use std::os::unix::fs::symlink;
@@ -576,4 +577,3 @@ fn model_name_follows_the_normalized_id_only_when_name_is_not_preserved() {
         "Clear must normalize, not delete"
     );
 }
-

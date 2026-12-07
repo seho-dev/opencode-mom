@@ -84,4 +84,3 @@ test('permission facades are no-argument lazy calls that never mutate preference
     assert.equal(JSON.stringify(store), before);
   });
 });
-

@@ -310,7 +310,10 @@ mod tests {
         sessions.revoke_bearer("");
         sessions.revoke_bearer("tooshort");
         sessions.revoke_bearer(&"x".repeat(63));
-        assert!(sessions.authenticate_bearer(&token), "real session must survive");
+        assert!(
+            sessions.authenticate_bearer(&token),
+            "real session must survive"
+        );
         // Correct length still revokes.
         sessions.revoke_bearer(&token);
         assert!(!sessions.authenticate_bearer(&token));
@@ -352,8 +355,14 @@ mod tests {
         // Reload main — only main's old session is superseded.
         let main2 = sessions.issue_for_window("main").unwrap();
 
-        assert!(!sessions.authenticate_bearer(&main1), "main old token superseded");
-        assert!(sessions.authenticate_bearer(&tray1), "tray session untouched");
+        assert!(
+            !sessions.authenticate_bearer(&main1),
+            "main old token superseded"
+        );
+        assert!(
+            sessions.authenticate_bearer(&tray1),
+            "tray session untouched"
+        );
         assert!(sessions.authenticate_bearer(&main2), "main new token valid");
         assert_eq!(
             sessions.0.lock().unwrap().sessions.len(),

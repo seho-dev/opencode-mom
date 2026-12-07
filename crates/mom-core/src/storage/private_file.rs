@@ -10,10 +10,6 @@ pub enum ReadError {
     NotRegular,
     MetadataTooLarge,
     TooLarge,
-    #[cfg_attr(
-        not(unix),
-        expect(dead_code, reason = "Only Unix permission checks construct this error")
-    )]
     UnsafePermissions,
     #[cfg(windows)]
     ReparsePoint,

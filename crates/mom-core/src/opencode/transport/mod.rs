@@ -1034,7 +1034,8 @@ pub fn set_target<G, R>(
     finish: impl FnOnce(R),
 ) -> Result<OpenCodeServiceStatus, AppError> {
     set_target_on(
-        target::runtime().map_err(|error| error.with_outcome(MutationDisposition::NotDispatched))?,
+        target::runtime()
+            .map_err(|error| error.with_outcome(MutationDisposition::NotDispatched))?,
         url,
         password,
         prepare,

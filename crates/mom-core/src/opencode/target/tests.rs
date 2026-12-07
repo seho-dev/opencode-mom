@@ -1,9 +1,11 @@
 use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use super::*;
+use crate::error::ErrorCode;
 use crate::opencode::transport;
 
 struct Fixture(PathBuf);
@@ -169,7 +171,11 @@ fn malformed_oversized_nonprivate_and_nonregular_configuration_fail_closed() {
         fs::remove_file(&path).unwrap();
     }
     // A repeated key is accepted as the last value (shared selection); no private data is exposed.
-    private_file::publish(&path, br#"{"url":"http://localhost:1234","url":null,"password":null}"#).unwrap();
+    private_file::publish(
+        &path,
+        br#"{"url":"http://localhost:1234","url":null,"password":null}"#,
+    )
+    .unwrap();
     let shared = load(&path).unwrap();
     assert_eq!(shared.url, None);
     assert_eq!(shared.password, None);
@@ -1137,7 +1143,11 @@ fn post_commit_status_race_returns_saved_public_target_not_an_error_or_later_tar
     assert!(!serde_json::to_string(&status).unwrap().contains("private"));
     assert_eq!(runtime.snapshot().unwrap().selection.url, Some(later.url()));
     assert_eq!(later_calls.load(Ordering::SeqCst), 0);
-    assert!(transport::service_status(old.lock().unwrap().clone().unwrap(), Instant::now() + Duration::from_secs(1)).is_err());
+    assert!(transport::service_status(
+        old.lock().unwrap().clone().unwrap(),
+        Instant::now() + Duration::from_secs(1)
+    )
+    .is_err());
 }
 
 #[test]

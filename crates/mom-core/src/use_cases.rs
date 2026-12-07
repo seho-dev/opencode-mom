@@ -98,9 +98,13 @@ pub fn rename_model_fields(
     // --- Staging phase: validate + build all in-memory patches before any write ---
 
     // 1. Stage model rename in opencode.jsonc (validation, field patch, key move).
-    let (oc_snapshot, mut oc_doc, summary) = editor_mutation_result(
-        editor::stage_rename_model(&opencode_path, identity, new_model_id, revision, fields),
-    )?;
+    let (oc_snapshot, mut oc_doc, summary) = editor_mutation_result(editor::stage_rename_model(
+        &opencode_path,
+        identity,
+        new_model_id,
+        revision,
+        fields,
+    ))?;
 
     // 2. Fold inline-agent patches into the SAME opencode.jsonc document.
     //    agent_config_files() includes opencode.jsonc; other files get separate entries.
@@ -111,7 +115,9 @@ pub fn rename_model_fields(
             let agents = crate::agent_sources::inline_agents(oc_doc.raw())?;
             let affected: Vec<String> = agents
                 .iter()
-                .filter(|(_, v)| v.get("model").and_then(Value::as_str) == Some(old_ref_str.as_str()))
+                .filter(|(_, v)| {
+                    v.get("model").and_then(Value::as_str) == Some(old_ref_str.as_str())
+                })
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in &affected {
@@ -121,12 +127,16 @@ pub fn rename_model_fields(
                 )?;
             }
         } else {
-            let Some(snap) = Snapshot::read(path)? else { continue };
+            let Some(snap) = Snapshot::read(path)? else {
+                continue;
+            };
             let mut doc = JsoncDoc::parse(&snap.content)?;
             let agents = crate::agent_sources::inline_agents(doc.raw())?;
             let affected: Vec<String> = agents
                 .iter()
-                .filter(|(_, v)| v.get("model").and_then(Value::as_str) == Some(old_ref_str.as_str()))
+                .filter(|(_, v)| {
+                    v.get("model").and_then(Value::as_str) == Some(old_ref_str.as_str())
+                })
                 .map(|(id, _)| id.clone())
                 .collect();
             if affected.is_empty() {
@@ -145,7 +155,9 @@ pub fn rename_model_fields(
     // 3. Stage markdown agent patches.
     let mut md_updates: Vec<(Snapshot, String)> = Vec::new();
     for path in crate::agent_sources::collect_markdown_files_in_roots(paths)? {
-        let Some(snap) = Snapshot::read(&path)? else { continue };
+        let Some(snap) = Snapshot::read(&path)? else {
+            continue;
+        };
         let mut doc = crate::agents_md::MarkdownAgentDocument::parse(&snap.content)?;
         if doc.get_field("model").and_then(Value::as_str) != Some(old_ref_str.as_str()) {
             continue;
@@ -174,9 +186,15 @@ pub fn rename_model_fields(
     batch.push((oc_snapshot, oc_doc.content().to_owned()));
     batch.extend(extra_oc);
     batch.extend(md_updates);
-    if let Some(u) = slim_update { batch.push(u); }
-    if let Some(u) = omo_update { batch.push(u); }
-    if let Some(u) = config_update { batch.push(u); }
+    if let Some(u) = slim_update {
+        batch.push(u);
+    }
+    if let Some(u) = omo_update {
+        batch.push(u);
+    }
+    if let Some(u) = config_update {
+        batch.push(u);
+    }
 
     crate::resource_file::replace_checked(&batch, |_| Ok(()))?;
 
@@ -214,10 +232,14 @@ fn stage_config(
     let reload_recommended = {
         let selected_id = config.state.selected_group_id;
         selected_id.is_some_and(|id| {
-            config.groups.iter().find(|g| g.id == id).is_some_and(|group| {
-                crate::models::group_model_references(group)
-                    .any(|(_, _, r)| ModelRef::parse(r).is_ok_and(|r| r == *model_ref))
-            })
+            config
+                .groups
+                .iter()
+                .find(|g| g.id == id)
+                .is_some_and(|group| {
+                    crate::models::group_model_references(group)
+                        .any(|(_, _, r)| ModelRef::parse(r).is_ok_and(|r| r == *model_ref))
+                })
         })
     };
 

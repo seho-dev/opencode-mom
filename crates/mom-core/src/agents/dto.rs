@@ -168,7 +168,9 @@ fn source_previews(
 fn unique_markdown_storage(agent: &AgentDefinition) -> Option<AgentStorage> {
     let mut storages = agent.markdown.iter().map(|source| source.storage);
     let storage = storages.next()?;
-    storages.all(|candidate| candidate == storage).then_some(storage)
+    storages
+        .all(|candidate| candidate == storage)
+        .then_some(storage)
 }
 
 fn markdown_fields(markdown: &[MarkdownAgentSource]) -> Option<Map<String, Value>> {

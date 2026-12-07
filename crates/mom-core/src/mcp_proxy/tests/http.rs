@@ -1,5 +1,4 @@
 use super::common::*;
-use serde_json::json;
 
 #[tokio::test]
 async fn mom_http_settings_are_independent_persisted_and_failed_updates_restore_listener() {

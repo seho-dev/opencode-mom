@@ -1,16 +1,18 @@
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
+use futures::StreamExt as _;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::session::{ServerSseMessage, SessionManager};
-use futures::StreamExt as _;
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::spawn::SpawnedSession;
 use crate::error::AppError;
 use crate::logging::{operation, record, LogStatus, LogType};
 use crate::mcp_proxy::process::{CloseReason, ProcessOwner};
+#[cfg(test)]
 use crate::mcp_proxy::CLEANUP_TIMEOUT;
 
 type CloseReceiver = watch::Receiver<Option<Result<(), AppError>>>;
@@ -36,33 +38,24 @@ pub struct LegacySession {
 impl LegacySession {
     /// Construct a new session. Called only by `LegacySessionManager::create_session_owned`.
     pub(super) fn new(
-        id: Arc<str>,
+        spawned: SpawnedSession,
         service_id: String,
         manager: Arc<LocalSessionManager>,
-        owner: ProcessOwner,
         idle_timeout: Duration,
-        task: Mutex<Option<JoinHandle<Result<(), AppError>>>>,
-        bridge_cancel: CancellationToken,
         proxy_token: CancellationToken,
     ) -> Self {
         Self {
-            id,
+            id: spawned.id,
             service_id,
             manager,
-            owner,
+            owner: spawned.owner,
             last_activity: Arc::new(Mutex::new(Instant::now())),
             idle_timeout,
-            task,
-            bridge_cancel,
+            task: spawned.task,
+            bridge_cancel: spawned.bridge_cancel,
             proxy_token,
             close_coordinator: StdMutex::new(None),
         }
-    }
-
-    /// The session identifier — set in the `Mcp-Session-Id` response header
-    /// and used to route subsequent requests. Visible only within the session module.
-    pub(in crate::mcp_proxy) fn id(&self) -> &str {
-        &self.id
     }
 
     /// Clone the registry key `Arc` without copying the string.
@@ -100,10 +93,8 @@ impl LegacySession {
     pub(in crate::mcp_proxy) async fn initialize(
         &self,
         message: rmcp::model::ClientJsonRpcMessage,
-    ) -> Result<
-        rmcp::model::ServerJsonRpcMessage,
-        <LocalSessionManager as SessionManager>::Error,
-    > {
+    ) -> Result<rmcp::model::ServerJsonRpcMessage, <LocalSessionManager as SessionManager>::Error>
+    {
         self.manager.initialize_session(&self.id, message).await
     }
 
@@ -145,6 +136,9 @@ impl LegacySession {
         last.elapsed() > self.idle_timeout
     }
 
+    /// Timeout-bounded close. Production callers use `close_joined` under
+    /// `close_registered_session`; the harness calls this directly.
+    #[cfg(test)]
     pub(in crate::mcp_proxy) async fn close(self: &Arc<Self>) -> Result<(), AppError> {
         tokio::time::timeout(CLEANUP_TIMEOUT, self.close_joined())
             .await

@@ -29,6 +29,8 @@ scaffold() {
   local root=$1
   mkdir -p "$root/crates/mom-http/src"
   cp "$BUILD_RS" "$root/crates/mom-http/build.rs"
+  # build.rs includes the shared workspace-version helper from the crates/ dir.
+  cp "$SCRIPT_DIR/../../workspace-version.rs" "$root/crates/workspace-version.rs"
   cat > "$root/Cargo.toml" <<'EOF'
 [workspace]
 members = ["crates/mom-http"]

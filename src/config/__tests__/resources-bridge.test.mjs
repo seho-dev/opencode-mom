@@ -14,12 +14,18 @@ const METHODS = {
   checkOpenCodeUpdate: ['opencode_check_update', () => undefined],
   upgradeOpenCode: ['opencode_upgrade', (a, b, c) => ({ expectedBinaryPath: a, expectedVersion: b, targetVersion: c })],
   getOpenCodeServiceStatus: ['opencode_get_service_status', () => undefined],
-  setOpenCodeServiceTarget: ['opencode_set_service_target', (url, password) => ({ url, ...(password === undefined ? {} : { password }) })],
+  setOpenCodeServiceTarget: [
+    'opencode_set_service_target',
+    (url, password) => ({ url, ...(password === undefined ? {} : { password }) }),
+  ],
   listAgents: ['list_agents', (projectId) => (projectId == null ? undefined : { projectId })],
   getAgent: ['get_agent', (id, projectId) => ({ id, ...(projectId == null ? {} : { projectId }) })],
   createAgent: ['create_agent', (agent, projectId) => ({ agent, ...(projectId == null ? {} : { projectId }) })],
   updateAgent: ['update_agent', (agent, projectId) => ({ agent, ...(projectId == null ? {} : { projectId }) })],
-  deleteAgent: ['delete_agent', (id, storage, projectId) => ({ id, storage, ...(projectId == null ? {} : { projectId }) })],
+  deleteAgent: [
+    'delete_agent',
+    (id, storage, projectId) => ({ id, storage, ...(projectId == null ? {} : { projectId }) }),
+  ],
   listMcps: ['list_mcps', (projectId) => (projectId == null ? undefined : { projectId })],
   getMcp: ['get_mcp', (name, projectId) => ({ name, ...(projectId == null ? {} : { projectId }) })],
   createMcp: ['create_mcp', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
@@ -287,7 +293,10 @@ test('manual update and project facades stay lazy and do not touch config loadin
       }),
     );
     await new Promise(setImmediate);
-    assert.deepEqual(calls, [['opencode_list_models', { provider: undefined }], ['load_app_state', undefined]]);
+    assert.deepEqual(calls, [
+      ['opencode_list_models', { provider: undefined }],
+      ['load_app_state', undefined],
+    ]);
     calls.length = 0;
     assert.strictEqual(await store.getAppInfo(), info);
     assert.strictEqual(await store.checkForUpdates(), update);

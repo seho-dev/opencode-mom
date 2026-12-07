@@ -22,10 +22,20 @@ struct ModelRenameResponse {
 
 impl ModelRenameResponse {
     fn from_rename(r: ModelRenameResult) -> Self {
-        Self { summary: r.summary, revision: r.revision, reload_recommended: r.reload_recommended }
+        Self {
+            summary: r.summary,
+            revision: r.revision,
+            reload_recommended: r.reload_recommended,
+        }
     }
-    fn from_update(e: mom_core::providers::editor::Editor<mom_core::providers::editor::ModelSummary>) -> Self {
-        Self { summary: e.summary, revision: e.revision, reload_recommended: false }
+    fn from_update(
+        e: mom_core::providers::editor::Editor<mom_core::providers::editor::ModelSummary>,
+    ) -> Self {
+        Self {
+            summary: e.summary,
+            revision: e.revision,
+            reload_recommended: false,
+        }
     }
 }
 
@@ -241,7 +251,10 @@ async fn model_update(
         // Extract rename target at the HTTP boundary; do not forward as a model property.
         let new_model_id = body.fields.model_id;
         let fields = body.fields.fields;
-        if let Some(new_id) = new_model_id.as_deref().filter(|id| !id.is_empty() && *id != identity.model_id.as_str()) {
+        if let Some(new_id) = new_model_id
+            .as_deref()
+            .filter(|id| !id.is_empty() && *id != identity.model_id.as_str())
+        {
             let operation = mom_core::logging::operation(LogType::Resource, "model_rename");
             let result = mom_core::use_cases::editor_mutation_result(
                 mom_core::use_cases::rename_model_fields(
@@ -250,7 +263,7 @@ async fn model_update(
                     new_id,
                     &body.expected_revision,
                     fields,
-                )
+                ),
             );
             operation.finish(&result);
             result.map(ModelRenameResponse::from_rename)

@@ -7,10 +7,10 @@ use crate::error::AppError;
 use crate::private_file::{self, PublishError, PublishOutcome, ReadError};
 use crate::protected_data::SecretBytes;
 
-#[cfg(not(windows))]
-use super::MAX_BYTES;
 #[cfg(windows)]
 use super::windows;
+#[cfg(not(windows))]
+use super::MAX_BYTES;
 use super::{failure, normalize_url};
 
 #[derive(Clone, Deserialize, Serialize, Default)]
@@ -110,13 +110,13 @@ pub fn load(path: &Path) -> Result<Selection, AppError> {
     #[cfg(not(windows))]
     {
         // Object-root check keeps non-object private configuration out of serde.
-        let value: serde_json::Value =
-            serde_json::from_slice(&bytes.0).map_err(|_| failure("invalid private configuration"))?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes.0)
+            .map_err(|_| failure("invalid private configuration"))?;
         let serde_json::Value::Object(_) = value else {
             return Err(failure("invalid private configuration"));
         };
-        let selection: Selection = serde_json::from_value(value)
-            .map_err(|_| failure("invalid private configuration"))?;
+        let selection: Selection =
+            serde_json::from_value(value).map_err(|_| failure("invalid private configuration"))?;
         validate_selection(selection)
     }
 }
@@ -158,5 +158,3 @@ pub fn persist(path: &Path, selection: &Selection) -> Result<(), AppError> {
 
     Ok(())
 }
-
-

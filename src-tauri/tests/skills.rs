@@ -342,4 +342,3 @@ fn inaccessible_skill_source_and_malformed_config_leave_successful_sources_visib
     assert_eq!(list.data[0].id, "Visible");
     assert_eq!(list.diagnostics.len(), 2);
 }
-

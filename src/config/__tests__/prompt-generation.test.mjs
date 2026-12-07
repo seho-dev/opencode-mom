@@ -4,7 +4,10 @@ import { deferred, withServer } from './vite-harness.mjs';
 
 const METHODS = {
   generatePrompt: ['opencode_generate_prompt', (request) => ({ request })],
-  setOpenCodeServiceTarget: ['opencode_set_service_target', (url, password) => ({ url, ...(password === undefined ? {} : { password }) })],
+  setOpenCodeServiceTarget: [
+    'opencode_set_service_target',
+    (url, password) => ({ url, ...(password === undefined ? {} : { password }) }),
+  ],
   loadAppState: ['load_app_state', () => undefined],
 };
 const commandAdapter = (invoke) =>

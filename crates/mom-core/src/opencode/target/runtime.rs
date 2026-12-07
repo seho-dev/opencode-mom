@@ -74,7 +74,10 @@ impl Snapshot {
     /// Explicit URL and password for a direct connection; both None when the
     /// target is a shared/managed service.
     pub fn url_and_password(&self) -> (Option<&str>, Option<&str>) {
-        (self.selection.url.as_deref(), self.selection.password.as_deref())
+        (
+            self.selection.url.as_deref(),
+            self.selection.password.as_deref(),
+        )
     }
 
     /// Public target info for the selection pinned to this revision.

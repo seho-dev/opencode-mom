@@ -105,19 +105,6 @@ fn configure_catalog(home: &Home, source: &str) {
     );
 }
 
-fn assert_catalog_requests(mut actual: Vec<String>, expected: &[&str]) {
-    assert_eq!(
-        actual.first().map(String::as_str),
-        Some("/catalog/index.json")
-    );
-    actual.sort();
-    let mut expected = expected
-        .iter()
-        .map(|path| path.to_string())
-        .collect::<Vec<_>>();
-    expected.sort();
-    assert_eq!(actual, expected);
-}
 #[cfg(unix)]
 #[test]
 fn deleting_mcp_keeps_original_modes_and_removes_owned_backups_and_temp_files() {

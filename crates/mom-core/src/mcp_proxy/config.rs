@@ -226,7 +226,8 @@ pub fn validate_config(config: &ProxyConfig) -> Result<(), AppError> {
     Ok(())
 }
 
-pub fn load_config(path: &Path) -> Result<ProxyConfig, AppError> {    let Some(bytes) = read_config(path)? else {
+pub fn load_config(path: &Path) -> Result<ProxyConfig, AppError> {
+    let Some(bytes) = read_config(path)? else {
         return Ok(ProxyConfig::default());
     };
     let config: ProxyConfig = serde_json::from_slice(&bytes.0)

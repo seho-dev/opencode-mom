@@ -1,7 +1,7 @@
+import { listen } from '@tauri-apps/api/event';
 import { render, waitFor } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { listen } from '@tauri-apps/api/event';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import type { ConfigStore } from '$src/config/store.svelte.js';

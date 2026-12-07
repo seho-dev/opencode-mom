@@ -10,19 +10,7 @@ fn main() {
     embed_spa();
 }
 
-fn workspace_version(text: &str) -> Option<&str> {
-    // Find the [workspace.package] section and extract its version key.
-    let section = text.split("\n[").find_map(|chunk| {
-        let trimmed = chunk.trim_start_matches('[');
-        trimmed
-            .starts_with("workspace.package]")
-            .then_some(trimmed.splitn(2, '\n').nth(1).unwrap_or(""))
-    })?;
-    section
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("version = "))
-        .map(|v| v.trim_matches('"'))
-}
+include!("../workspace-version.rs");
 
 #[cfg(feature = "embedded-spa")]
 fn embed_spa() {

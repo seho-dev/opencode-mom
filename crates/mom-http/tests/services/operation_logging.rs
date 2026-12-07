@@ -91,7 +91,10 @@ async fn start() -> Harness {
     assert_eq!(pairing.status(), 200);
     let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "token must not appear in body"
+    );
     let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
@@ -189,7 +192,10 @@ async fn shutdown_after_write_records_correct_outcome() {
         .unwrap();
     let cookie_hdr2 = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "token must not appear in body"
+    );
     let cookie2 = cookie_hdr2.split(';').next().unwrap().trim().to_owned();
     let harness2 = Harness {
         _home,

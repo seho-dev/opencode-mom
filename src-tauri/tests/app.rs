@@ -1419,7 +1419,7 @@ fn save_agent_dto(
         paths,
         None,
         &draft.id,
-        draft.storage.unwrap().into(),
+        draft.storage.unwrap(),
         draft.mutation.unwrap(),
     )
     .map(Into::into)

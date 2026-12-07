@@ -87,7 +87,10 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client) {
     assert_eq!(pairing.status(), 200);
     let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "token must not appear in body"
+    );
     let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     (home, listener, cookie, client)
 }
@@ -224,7 +227,8 @@ async fn resource_get_endpoints_reject_foreign_origin_and_host() {
     ] {
         let foreign = client
             .get(format!("{base}{suffix}"))
-            .header("cookie", &cookie).header("x-mom-session", "1")
+            .header("cookie", &cookie)
+            .header("x-mom-session", "1")
             .header("origin", "https://evil.example")
             .send()
             .await
@@ -233,7 +237,8 @@ async fn resource_get_endpoints_reject_foreign_origin_and_host() {
 
         let bad_host = client
             .get(format!("{base}{suffix}"))
-            .header("cookie", &cookie).header("x-mom-session", "1")
+            .header("cookie", &cookie)
+            .header("x-mom-session", "1")
             .header("host", "evil.example")
             .send()
             .await

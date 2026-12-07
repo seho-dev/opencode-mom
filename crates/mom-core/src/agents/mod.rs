@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-#[cfg(test)]
-use crate::agent_sources::collect_markdown_files;
 pub use crate::agent_sources::{
     collect_markdown_files_in_roots, model_references, AgentStorage, InlineAgentSource,
     MarkdownAgentSource,
@@ -831,6 +829,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn collect_markdown_files_handles_directory_cycles() {
+        use crate::agent_sources::collect_markdown_files;
+
         let temp_dir =
             std::env::temp_dir().join(format!("opencode-mom-dir-cycle-{}", uuid::Uuid::new_v4()));
         let sub = temp_dir.join("sub");

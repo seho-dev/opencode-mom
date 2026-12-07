@@ -73,9 +73,15 @@ async fn pair(listener: &Listener, client: &Client) -> String {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    let cookie_hdr = response.headers()["set-cookie"].to_str().unwrap().to_owned();
+    let cookie_hdr = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .to_owned();
     let body: Value = response.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "token must not appear in body"
+    );
     cookie_hdr.split(';').next().unwrap().trim().to_owned()
 }
 

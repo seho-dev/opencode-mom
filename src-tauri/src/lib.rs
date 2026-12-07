@@ -635,11 +635,16 @@ fn bootstrap_session(
     if !matches!(label, "main" | "tray" | "island") {
         return Err(error::AppError::validation("Unsupported native window"));
     }
-    let is_native = (url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none())
-        || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost") && url.port().is_none());
+    let is_native =
+        (url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none())
+            || (url.scheme() == "http"
+                && url.host_str() == Some("tauri.localhost")
+                && url.port().is_none());
     #[cfg(dev)]
     let is_native = is_native
-        || (url.scheme() == "http" && url.host_str() == Some("localhost") && url.port() == Some(1420));
+        || (url.scheme() == "http"
+            && url.host_str() == Some("localhost")
+            && url.port() == Some(1420));
     if !is_native || !url.username().is_empty() || url.password().is_some() {
         return Err(error::AppError::validation("Invalid native origin"));
     }
@@ -738,9 +743,11 @@ fn setup_http<R: tauri::Runtime>(
     paths: &paths::ConfigPaths,
     proxy: &mcp_proxy::ProxyService,
 ) {
-    let http: http_server::HttpServerState =
-        http_server::HttpServer::new(paths, axum::Router::new().merge(mcp_proxy::router(proxy.clone())))
-            .map(std::sync::Arc::new);
+    let http: http_server::HttpServerState = http_server::HttpServer::new(
+        paths,
+        axum::Router::new().merge(mcp_proxy::router(proxy.clone())),
+    )
+    .map(std::sync::Arc::new);
     app.manage(http.clone());
 
     match http {

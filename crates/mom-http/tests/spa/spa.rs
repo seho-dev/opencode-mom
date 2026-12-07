@@ -1,4 +1,3 @@
-
 //! Socket-level regression for the embedded SPA served by the authenticated
 //! MOM HTTP listener: documents are unauthenticated and hardened, hashed public
 //! assets are served, API paths never fall back to HTML, and Bearer auth still
@@ -63,7 +62,10 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client, String) {
     assert_eq!(pairing.status(), 200);
     let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "token must not appear in body"
+    );
     let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     (home, listener, cookie, client, origin)
 }
@@ -252,7 +254,8 @@ async fn api_unknown_and_encoded_paths_never_fall_back_to_html() {
     // Authenticated but unrouted API request is a typed 404, still not HTML.
     let response = client
         .get(url(&origin, "/api/v1/unknown"))
-        .header("cookie", &cookie).header("x-mom-session", "1")
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
         .header("origin", &origin)
         .send()
         .await
@@ -363,7 +366,8 @@ async fn invalid_host_and_origin_are_rejected_and_api_requires_bearer() {
     assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
     let authorized = client
         .get(url(&origin, "/api/v1/groups"))
-        .header("cookie", &cookie).header("x-mom-session", "1")
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
         .header("origin", &origin)
         .send()
         .await

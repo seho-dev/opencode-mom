@@ -192,9 +192,11 @@ async fn web(args: &[String], json: bool) -> ExitCode {
         println!("{}", serde_json::json!({"ok":true,"data":{"url":url}}));
     } else {
         eprintln!("Management available at {url}");
-    }
-    if open_browser(&url).is_err() {
-        eprintln!("Browser launch failed; open the printed management URL manually");
+        // Only the interactive mode opens a browser: `--json` is the machine
+        // mode used by scripts and tests, and a launcher window there is noise.
+        if open_browser(&url).is_err() {
+            eprintln!("Browser launch failed; open the printed management URL manually");
+        }
     }
     #[cfg(unix)]
     let interrupted =

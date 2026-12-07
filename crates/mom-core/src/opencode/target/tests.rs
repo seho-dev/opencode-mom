@@ -171,11 +171,13 @@ fn malformed_oversized_nonprivate_and_nonregular_configuration_fail_closed() {
         fs::remove_file(&path).unwrap();
     }
     // A repeated key is accepted as the last value (shared selection); no private data is exposed.
-    private_file::publish(
-        &path,
-        br#"{"url":"http://localhost:1234","url":null,"password":null}"#,
-    )
-    .unwrap();
+    // Unix stores plaintext JSON while Windows stores a camelCase envelope whose
+    // password travels as ciphertext, so each platform repeats its own keys.
+    #[cfg(not(windows))]
+    let duplicate = br#"{"url":"http://localhost:1234","url":null,"password":null}"#.to_vec();
+    #[cfg(windows)]
+    let duplicate = br#"{"url":"http://localhost:1234","url":null}"#.to_vec();
+    private_file::publish(&path, &duplicate).unwrap();
     let shared = load(&path).unwrap();
     assert_eq!(shared.url, None);
     assert_eq!(shared.password, None);

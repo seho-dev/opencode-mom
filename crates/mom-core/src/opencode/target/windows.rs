@@ -96,6 +96,9 @@ pub fn decode(
     if bytes.len() > MAX_FILE_BYTES {
         return Err(failure("configuration byte limit exceeded"));
     }
+    // `JsonObject` keeps a repeated key a hard error rather than resolving it to
+    // the last value: an ambiguous private file must not choose which endpoint
+    // receives the stored password.
     let disk: super::JsonObject<WindowsSelection> =
         serde_json::from_slice(bytes).map_err(|_| failure("invalid encrypted configuration"))?;
     let disk = disk.0;

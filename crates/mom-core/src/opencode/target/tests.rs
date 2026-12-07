@@ -170,17 +170,31 @@ fn malformed_oversized_nonprivate_and_nonregular_configuration_fail_closed() {
         assert!(fixture.runtime().snapshot().is_err());
         fs::remove_file(&path).unwrap();
     }
-    // A repeated key is accepted as the last value (shared selection); no private data is exposed.
-    // Unix stores plaintext JSON while Windows stores a camelCase envelope whose
-    // password travels as ciphertext, so each platform repeats its own keys.
+    // A repeated key: the shared selection resolves it to the last value, while
+    // the Windows envelope treats it as ambiguous and refuses to parse at all so
+    // a conflicting file can never decide which endpoint receives the password.
+    // Neither outcome exposes private data.
     #[cfg(not(windows))]
-    let duplicate = br#"{"url":"http://localhost:1234","url":null,"password":null}"#.to_vec();
+    {
+        private_file::publish(
+            &path,
+            br#"{"url":"http://localhost:1234","url":null,"password":null}"#,
+        )
+        .unwrap();
+        let shared = load(&path).unwrap();
+        assert_eq!(shared.url, None);
+        assert_eq!(shared.password, None);
+    }
     #[cfg(windows)]
-    let duplicate = br#"{"url":"http://localhost:1234","url":null}"#.to_vec();
-    private_file::publish(&path, &duplicate).unwrap();
-    let shared = load(&path).unwrap();
-    assert_eq!(shared.url, None);
-    assert_eq!(shared.password, None);
+    {
+        private_file::publish(
+            &path,
+            br#"{"url":"http://localhost:1234","url":null,"encryptedPassword":null}"#,
+        )
+        .unwrap();
+        let error = load(&path).err().unwrap();
+        assert!(!error.message.contains("localhost"));
+    }
     fs::remove_file(&path).unwrap();
     #[cfg(unix)]
     {

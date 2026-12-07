@@ -706,7 +706,7 @@ mod pty {
         /// `JoinHandle::is_finished`.
         fn spawn_preferences_put(
             url: &str,
-            token: String,
+            cookie: String,
         ) -> (JoinHandle<()>, Receiver<(StatusCode, Value)>) {
             let url = url.trim_end_matches('/').to_owned();
             let (sender, receiver) = mpsc::channel();
@@ -724,7 +724,9 @@ mod pty {
                         .unwrap();
                     let response = client
                         .put(format!("{url}/api/v1/preferences"))
-                        .bearer_auth(&token)
+                        .header("cookie", &cookie)
+                        .header("x-mom-session", "1")
+                        .header("origin", url.as_str())
                         .json(&serde_json::json!({
                             "theme": "dark",
                             "locale": "zh",
@@ -744,7 +746,7 @@ mod pty {
 
         /// A fresh authenticated mutation after shutdown began must not be served:
         /// a non-200 reply, a dropped connection, or a timeout all qualify.
-        fn mutation_not_served(url: &str, token: &str) -> bool {
+        fn mutation_not_served(url: &str, cookie: &str) -> bool {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -756,9 +758,12 @@ mod pty {
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .unwrap();
+                let origin = url.trim_end_matches('/');
                 let request = client
-                    .put(format!("{}/api/v1/preferences", url.trim_end_matches('/')))
-                    .bearer_auth(token)
+                    .put(format!("{origin}/api/v1/preferences"))
+                    .header("cookie", cookie)
+                    .header("x-mom-session", "1")
+                    .header("origin", origin)
                     .json(&serde_json::json!({
                         "theme": "light",
                         "locale": "en",
@@ -781,6 +786,8 @@ mod pty {
                 .map(str::to_owned)
         }
 
+        /// Exchanges the one-time pairing code for the HttpOnly session cookie
+        /// pair. `web` pairing never returns a bearer token in the body.
         fn pair(url: &str, code: &str) -> String {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -803,11 +810,14 @@ mod pty {
                     .await
                     .unwrap();
                 assert_eq!(response.status(), 200, "pairing must succeed");
+                let header = response.headers()["set-cookie"]
+                    .to_str()
+                    .expect("pairing must set a session cookie")
+                    .to_owned();
+                assert!(header.contains("HttpOnly"), "cookie must be HttpOnly");
                 let body: Value = response.json().await.unwrap();
-                body["data"]["token"]
-                    .as_str()
-                    .expect("pairing token")
-                    .to_owned()
+                assert_eq!(body["data"], serde_json::json!({}), "body carries no token");
+                header.split(';').next().unwrap().trim().to_owned()
             })
         }
 
@@ -831,10 +841,10 @@ mod pty {
             let (url, port) = readiness(&serve.stdout);
 
             let code = pairing_code(serve.master.0);
-            let token = pair(&url, &code);
+            let cookie = pair(&url, &code);
 
             // Park a real mutation at the barrier.
-            let (worker, completed) = spawn_preferences_put(&url, token.clone());
+            let (worker, completed) = spawn_preferences_put(&url, cookie.clone());
             until_line(
                 &serve.stdout,
                 &format!("MOM_PUBLICATION_TEST_{stage}"),
@@ -882,7 +892,7 @@ mod pty {
                 );
             }
             assert!(
-                mutation_not_served(&url, &token),
+                mutation_not_served(&url, &cookie),
                 "{stage}/{label}: no fresh mutation may be served after shutdown began"
             );
 
@@ -924,7 +934,7 @@ mod pty {
                 "{stage}/{label}: MCP HTTP port must be released after join"
             );
             assert!(
-                mutation_not_served(&url, &token),
+                mutation_not_served(&url, &cookie),
                 "{stage}/{label}: admission must stay closed after exit"
             );
 

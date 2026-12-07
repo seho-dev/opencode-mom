@@ -5,6 +5,7 @@
 #
 # Usage: bash tests/build-script-isolation.sh [path/to/candidate/build.rs]
 #        KEEP_FIXTURE=1 ...  # keep temp dirs for inspection
+#        CARGO="rustup run 1.96.0 cargo" ...  # override the cargo used for the fixture
 set -uo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -14,6 +15,10 @@ if [[ ! -f "$BUILD_RS" ]]; then
   exit 2
 fi
 BUILD_RS="$(cd -- "$(dirname -- "$BUILD_RS")" && pwd)/$(basename -- "$BUILD_RS")"
+
+# Some environments put a nonstandard `cargo` first on PATH (a fork that
+# redirects the target dir); let the caller select the toolchain.
+CARGO=${CARGO:-cargo}
 
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/spa-embed-check.XXXXXX")
 if [[ ${KEEP_FIXTURE:-0} == 1 ]]; then
@@ -74,7 +79,7 @@ run_case() {
   "setup_$name" "$root"
 
   local log="$root/cargo.log" code=0
-  CARGO_TARGET_DIR="$root/target" cargo check \
+  CARGO_TARGET_DIR="$root/target" $CARGO check \
     --manifest-path "$root/crates/mom-http/Cargo.toml" \
     --features embedded-spa --offline >"$log" 2>&1 || code=$?
 

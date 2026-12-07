@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use opencode_mom_tauri::document::write_file;
 use opencode_mom_tauri::error::ErrorCode;
-use opencode_mom_tauri::models::{AgentModelBinding, AppConfig, GroupType, ModelGroup, OmoCategoryMapping};
+use opencode_mom_tauri::models::{
+    AgentModelBinding, AppConfig, GroupType, ModelGroup, OmoCategoryMapping,
+};
 use opencode_mom_tauri::paths::ConfigPaths;
 use opencode_mom_tauri::providers;
 use time::OffsetDateTime;

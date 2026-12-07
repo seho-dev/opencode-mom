@@ -277,7 +277,9 @@ impl ModernBridge {
             tokio::join!(process_transport.close(), owner.close(CloseReason::Normal));
         let cleanup = finish_cleanup([
             transport.map_err(|error| {
-                crate::error::AppError::configuration(format!("close MCP process transport: {error}"))
+                crate::error::AppError::configuration(format!(
+                    "close MCP process transport: {error}"
+                ))
             }),
             cleanup.map(|_| ()).map_err(|error| {
                 crate::error::AppError::configuration(format!("close MCP process owner: {error}"))

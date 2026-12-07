@@ -1,9 +1,11 @@
 use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use super::*;
+use crate::error::ErrorCode;
 use crate::opencode::transport;
 
 struct Fixture(PathBuf);
@@ -168,11 +170,31 @@ fn malformed_oversized_nonprivate_and_nonregular_configuration_fail_closed() {
         assert!(fixture.runtime().snapshot().is_err());
         fs::remove_file(&path).unwrap();
     }
-    // A repeated key is accepted as the last value (shared selection); no private data is exposed.
-    private_file::publish(&path, br#"{"url":"http://localhost:1234","url":null,"password":null}"#).unwrap();
-    let shared = load(&path).unwrap();
-    assert_eq!(shared.url, None);
-    assert_eq!(shared.password, None);
+    // A repeated key: the shared selection resolves it to the last value, while
+    // the Windows envelope treats it as ambiguous and refuses to parse at all so
+    // a conflicting file can never decide which endpoint receives the password.
+    // Neither outcome exposes private data.
+    #[cfg(not(windows))]
+    {
+        private_file::publish(
+            &path,
+            br#"{"url":"http://localhost:1234","url":null,"password":null}"#,
+        )
+        .unwrap();
+        let shared = load(&path).unwrap();
+        assert_eq!(shared.url, None);
+        assert_eq!(shared.password, None);
+    }
+    #[cfg(windows)]
+    {
+        private_file::publish(
+            &path,
+            br#"{"url":"http://localhost:1234","url":null,"encryptedPassword":null}"#,
+        )
+        .unwrap();
+        let error = load(&path).err().unwrap();
+        assert!(!error.message.contains("localhost"));
+    }
     fs::remove_file(&path).unwrap();
     #[cfg(unix)]
     {
@@ -1137,7 +1159,11 @@ fn post_commit_status_race_returns_saved_public_target_not_an_error_or_later_tar
     assert!(!serde_json::to_string(&status).unwrap().contains("private"));
     assert_eq!(runtime.snapshot().unwrap().selection.url, Some(later.url()));
     assert_eq!(later_calls.load(Ordering::SeqCst), 0);
-    assert!(transport::service_status(old.lock().unwrap().clone().unwrap(), Instant::now() + Duration::from_secs(1)).is_err());
+    assert!(transport::service_status(
+        old.lock().unwrap().clone().unwrap(),
+        Instant::now() + Duration::from_secs(1)
+    )
+    .is_err());
 }
 
 #[test]

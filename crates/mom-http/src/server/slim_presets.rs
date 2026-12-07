@@ -56,10 +56,7 @@ async fn upsert(
     .await
 }
 
-async fn delete_preset(
-    State(owner): State<Arc<Management>>,
-    Path(name): Path<String>,
-) -> Response {
+async fn delete_preset(State(owner): State<Arc<Management>>, Path(name): Path<String>) -> Response {
     providers::execute(owner, true, move |paths| {
         mom_core::slim_presets::delete_slim_preset_native(
             &paths.slim_file(),

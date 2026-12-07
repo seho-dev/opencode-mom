@@ -62,16 +62,74 @@ fn safe_metadata(metadata: &Metadata, directory: bool) -> bool {
     true
 }
 
-fn same_file(left: &Metadata, right: &Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        left.dev() == right.dev() && left.ino() == right.ino()
-    }
+/// Stable identity of a filesystem object.
+///
+/// Creation time is not enough on Windows: NTFS file tunneling hands a
+/// recreated file at a reused name the old creation timestamp, so a replaced
+/// log file would keep validating a stale cursor. Volume serial plus file index
+/// is what `GetFileInformationByHandle` reports and does change on replacement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    volume: u64,
+    index: u64,
+}
 
-    #[cfg(not(unix))]
-    {
-        left.created().ok() == right.created().ok()
+#[cfg(unix)]
+fn file_id(_path: &Path, metadata: &Metadata) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    Some(FileId {
+        volume: metadata.dev(),
+        index: metadata.ino(),
+    })
+}
+
+#[cfg(windows)]
+fn file_id(path: &Path, _metadata: &Metadata) -> Option<FileId> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide` is NUL-terminated and outlives the call; the returned handle
+    // is closed on every path below and no pointer is retained by the API.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is live and `information` is a valid, writable struct.
+    let ok = unsafe { GetFileInformationByHandle(handle, &mut information) };
+    // SAFETY: the handle came from CreateFileW above and is closed exactly once.
+    unsafe { CloseHandle(handle) };
+    if ok == 0 {
+        return None;
+    }
+    Some(FileId {
+        volume: u64::from(information.dwVolumeSerialNumber),
+        index: (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
+    })
+}
+
+/// Two unknown identities never match: an unreadable handle must invalidate the
+/// cursor rather than pass it.
+fn same_file(left: Option<FileId>, right: Option<FileId>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
     }
 }
 
@@ -116,6 +174,7 @@ pub(super) fn ensure_directory(path: &Path) -> Result<(), AppError> {
 struct Entry {
     name: String,
     metadata: Metadata,
+    id: Option<FileId>,
 }
 
 fn stamp(name: &str) -> Option<i128> {
@@ -140,6 +199,7 @@ struct Snapshot {
 pub(super) struct Storage {
     directory: PathBuf,
     directory_metadata: Option<Metadata>,
+    directory_id: Option<FileId>,
     active: Option<(Entry, File, u64)>,
     epoch: Uuid,
     cursors: VecDeque<(Uuid, Snapshot)>,
@@ -151,6 +211,7 @@ impl Storage {
         Self {
             directory,
             directory_metadata: None,
+            directory_id: None,
             active: None,
             epoch: Uuid::new_v4(),
             cursors: VecDeque::new(),
@@ -182,10 +243,11 @@ impl Storage {
             || self
                 .directory_metadata
                 .as_ref()
-                .is_some_and(|previous| !same_file(previous, &metadata))
+                .is_some_and(|_| !same_file(self.directory_id, file_id(&self.directory, &metadata)))
         {
             return Err(unavailable());
         }
+        self.directory_id = file_id(&self.directory, &metadata);
         self.directory_metadata = Some(metadata);
         let mut entries = Vec::new();
         for (index, entry) in fs::read_dir(&self.directory)
@@ -209,13 +271,16 @@ impl Storage {
                 return Err(unavailable());
             }
 
-            let metadata = fs::symlink_metadata(entry.path()).map_err(|_| unavailable())?;
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path).map_err(|_| unavailable())?;
             if !safe_metadata(&metadata, false) {
                 return Err(unavailable());
             }
+            let id = file_id(&path, &metadata);
             entries.push(Entry {
                 name: name.to_owned(),
                 metadata,
+                id,
             });
         }
         entries.sort_unstable_by(|left, right| right.name.cmp(&left.name));
@@ -247,12 +312,14 @@ impl Storage {
                 .saturating_add(1),
         );
         let name = format!("mom-{timestamp:039}-{}.jsonl", Uuid::new_v4());
-        let file = create_private(&self.directory.join(&name))?;
+        let path = self.directory.join(&name);
+        let file = create_private(&path)?;
         let metadata = file.metadata().map_err(|_| unavailable())?;
         if !safe_metadata(&metadata, false) {
             return Err(unavailable());
         }
-        self.active = Some((Entry { name, metadata }, file, 0));
+        let id = file_id(&path, &metadata);
+        self.active = Some((Entry { name, metadata, id }, file, 0));
 
         Ok(())
     }
@@ -276,10 +343,10 @@ impl Storage {
         }
         self.entries()?;
         let (entry, file, size) = self.active.as_mut().ok_or_else(unavailable)?;
-        let path_metadata =
-            fs::symlink_metadata(self.directory.join(&entry.name)).map_err(|_| unavailable())?;
+        let path = self.directory.join(&entry.name);
+        let path_metadata = fs::symlink_metadata(&path).map_err(|_| unavailable())?;
         if !safe_metadata(&path_metadata, false)
-            || !same_file(&entry.metadata, &path_metadata)
+            || !same_file(entry.id, file_id(&path, &path_metadata))
             || path_metadata.len() != *size
         {
             return Err(unavailable());
@@ -351,7 +418,7 @@ impl Storage {
                     .all(|(previous, current)| {
                         previous.name == current.name
                             && previous.metadata.len() <= current.metadata.len()
-                            && same_file(&previous.metadata, &current.metadata)
+                            && same_file(previous.id, current.id)
                             && (previous.metadata.len() < current.metadata.len()
                                 || previous.metadata.modified().ok()
                                     == current.metadata.modified().ok())
@@ -377,7 +444,7 @@ impl Storage {
             let entry = &snapshot.files[snapshot.file];
             let path = self.directory.join(&entry.name);
             let metadata = fs::symlink_metadata(&path).map_err(|_| unavailable())?;
-            if !safe_metadata(&metadata, false) || !same_file(&entry.metadata, &metadata) {
+            if !safe_metadata(&metadata, false) || !same_file(entry.id, file_id(&path, &metadata)) {
                 return Err(stale_cursor());
             }
 

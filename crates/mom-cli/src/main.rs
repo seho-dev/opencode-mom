@@ -233,17 +233,19 @@ fn open_browser(url: &str) -> std::io::Result<()> {
         command.arg("url.dll,FileProtocolHandler");
         command
     };
-    let status = command
+    let mut child = command
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("browser opener failed"))
-    }
+        .spawn()?;
+    // `web` must never block on a third-party launcher: `/usr/bin/open` can sit
+    // in LaunchServices indefinitely, which would stall the SIGINT/SIGTERM
+    // shutdown path behind it. Reap in a detached thread so no zombie is left.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 fn exit_code(body: &serde_json::Value) -> u8 {

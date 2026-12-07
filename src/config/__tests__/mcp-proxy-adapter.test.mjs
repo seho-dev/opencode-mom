@@ -47,7 +47,11 @@ test('MOM HTTP and MCP proxy adapter use authenticated HTTP routes with exact pa
     const calls = [];
     const endpointBase = 'http://localhost:5173/api/v1';
     globalThis.fetch = async (url, init) => {
-      calls.push({ path: url.replace(endpointBase, ''), method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+      calls.push({
+        path: url.replace(endpointBase, ''),
+        method: init.method,
+        body: init.body ? JSON.parse(init.body) : undefined,
+      });
       const pick = (value) => ({ ok: true, status: 200, json: async () => ({ ok: true, data: value }) });
       if (url.endsWith('/proxy/state')) return pick(state);
       if (url.endsWith('/external-http/settings')) {
@@ -60,7 +64,8 @@ test('MOM HTTP and MCP proxy adapter use authenticated HTTP routes with exact pa
       if (url.includes('/proxy/servers/import')) {
         return pick({ ...server, id: 'imported', name: JSON.parse(init.body).serverName });
       }
-      if (url.endsWith('/proxy/servers/create') || url.endsWith('/proxy/servers/update')) return pick(JSON.parse(init.body).server);
+      if (url.endsWith('/proxy/servers/create') || url.endsWith('/proxy/servers/update'))
+        return pick(JSON.parse(init.body).server);
       if (url.endsWith('/proxy/processes/close')) return pick(undefined);
       if (url.includes('/proxy/servers/')) return pick({ ...server, id: url.slice(url.lastIndexOf('/') + 1) });
       return pick(undefined);

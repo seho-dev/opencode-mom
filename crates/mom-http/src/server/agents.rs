@@ -83,7 +83,7 @@ async fn create(
             body.project_id,
             mom_core::agents::AgentCreate {
                 id: agent.id,
-                storage: storage.into(),
+                storage,
                 fields: mutation.fields,
                 prompt: mutation.prompt,
             },
@@ -119,7 +119,7 @@ async fn update(
             &paths,
             body.project_id,
             &agent.id,
-            storage.into(),
+            storage,
             agent.mutation.unwrap_or_default(),
         )
         .map(AgentDefinitionDto::from);
@@ -148,9 +148,7 @@ async fn delete(
     providers::execute(owner, true, move |paths| {
         mom_core::paths::reject_project_write(body.project_id).map_err(not_dispatched)?;
         let operation = mom_core::logging::operation(LogType::Resource, "agent_delete");
-        let result =
-            mom_core::agents::delete_guarded(&paths, &body.id, body.storage)
-                .map(|_| ());
+        let result = mom_core::agents::delete_guarded(&paths, &body.id, body.storage).map(|_| ());
         operation.finish(&result);
         result
     })

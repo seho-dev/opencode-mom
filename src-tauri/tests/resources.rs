@@ -14,6 +14,14 @@ use serde_json::json;
 
 struct Home(PathBuf);
 
+/// Build an expectation path from a `/`-separated literal so it uses the same
+/// separator as the resolved paths that production returns.
+fn native(base: &std::path::Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(base.to_owned(), |path, part| path.join(part))
+}
+
 impl Home {
     fn new() -> Self {
         let path =
@@ -33,7 +41,7 @@ impl Home {
     }
 
     fn write(&self, relative: &str, content: &str) -> PathBuf {
-        let path = self.0.join(relative);
+        let path = native(&self.0, relative);
         write_file(&path, content.as_bytes()).unwrap();
         path
     }
@@ -135,14 +143,14 @@ fn global_paths_include_aliases_in_override_order_and_skip_relative_skills() {
     assert_eq!(
         paths.global_config_files(),
         &[
-            home.0.join("xdg/opencode/opencode.json"),
-            home.0.join("xdg/opencode/opencode.jsonc"),
-            home.0.join("cwd/extra/opencode.json"),
-            home.0.join("cwd/extra/opencode.jsonc"),
-            home.0.join("cwd/override.jsonc"),
+            native(&home.0, "xdg/opencode/opencode.json"),
+            native(&home.0, "xdg/opencode/opencode.jsonc"),
+            native(&home.0, "cwd/extra/opencode.json"),
+            native(&home.0, "cwd/extra/opencode.jsonc"),
+            native(&home.0, "cwd/override.jsonc"),
         ]
     );
-    assert_eq!(paths.opencode_file(), home.0.join("cwd/override.jsonc"));
+    assert_eq!(paths.opencode_file(), native(&home.0, "cwd/override.jsonc"));
     assert_eq!(
         paths.resolve_skill_path("~/custom"),
         Some(home.0.join("custom"))
@@ -155,12 +163,12 @@ fn global_paths_include_aliases_in_override_order_and_skip_relative_skills() {
     assert_eq!(
         paths.global_skill_dirs(),
         &[
-            home.0.join(".claude/skills"),
-            home.0.join(".agents/skills"),
-            home.0.join("xdg/opencode/skill"),
-            home.0.join("xdg/opencode/skills"),
-            home.0.join("cwd/extra/skill"),
-            home.0.join("cwd/extra/skills"),
+            native(&home.0, ".claude/skills"),
+            native(&home.0, ".agents/skills"),
+            native(&home.0, "xdg/opencode/skill"),
+            native(&home.0, "xdg/opencode/skills"),
+            native(&home.0, "cwd/extra/skill"),
+            native(&home.0, "cwd/extra/skills"),
         ]
     );
 }
@@ -171,7 +179,7 @@ fn project_scope_reads_only_exact_root_sources_and_preserves_global_paths() {
     let paths = home.paths();
     let original_paths = paths.clone();
     let cwd = std::env::current_dir().unwrap();
-    let root = home.0.join("workspace/project");
+    let root = native(&home.0, "workspace/project");
     let mut source_files = Vec::new();
     for (index, relative) in [
         "opencode.json",
@@ -230,8 +238,8 @@ fn project_scope_reads_only_exact_root_sources_and_preserves_global_paths() {
         [
             canonical.join("opencode.json"),
             canonical.join("opencode.jsonc"),
-            canonical.join(".opencode/opencode.json"),
-            canonical.join(".opencode/opencode.jsonc")
+            native(&canonical, ".opencode/opencode.json"),
+            native(&canonical, ".opencode/opencode.jsonc")
         ]
     );
     assert_eq!(scoped.opencode_file(), paths.opencode_file());
@@ -258,7 +266,7 @@ fn project_scope_reads_only_exact_root_sources_and_preserves_global_paths() {
     assert_eq!(reviewer.effective["system"], "plural");
     assert_eq!(
         reviewer.markdown.last().unwrap().path,
-        canonical.join(".opencode/agents/nested/reviewer.md")
+        native(&canonical, ".opencode/agents/nested/reviewer.md")
     );
     assert_eq!(agents::list(&scoped).unwrap().len(), 2);
     let server = mcp::get(&scoped, "shared").unwrap();
@@ -266,8 +274,7 @@ fn project_scope_reads_only_exact_root_sources_and_preserves_global_paths() {
     assert_eq!(server.source_paths.len(), 4);
     assert_eq!(
         server.source_path,
-        canonical
-            .join(".opencode/opencode.jsonc")
+        native(&canonical, ".opencode/opencode.jsonc")
             .display()
             .to_string()
     );
@@ -276,8 +283,7 @@ fn project_scope_reads_only_exact_root_sources_and_preserves_global_paths() {
     assert_eq!(skill.content, "plural");
     assert_eq!(
         skill.path,
-        canonical
-            .join(".opencode/skills/Shared.md")
+        native(&canonical, ".opencode/skills/Shared.md")
             .display()
             .to_string()
     );
@@ -399,7 +405,7 @@ fn project_scope_rejects_managed_global_roots_but_not_ancestors_or_unrelated_pro
     let home = Home::new();
     let paths = ConfigPaths::with_resource_parts(
         home.0.clone(),
-        Some(home.0.join("selected/custom.jsonc")),
+        Some(native(&home.0, "selected/custom.jsonc")),
         Some(home.0.join("override")),
         home.0.join(".config"),
         home.0.join("cwd"),
@@ -456,7 +462,7 @@ fn project_scope_rejects_global_directory_aliases_and_fixed_source_aliases() {
 
     for global_is_alias in [false, true] {
         let home = Home::new();
-        let global = home.0.join(".config/opencode");
+        let global = native(&home.0, ".config/opencode");
         fs::create_dir_all(global.parent().unwrap()).unwrap();
         let root = home.0.join("project");
         let path = if global_is_alias {
@@ -545,7 +551,7 @@ fn unrelated_unreadable_global_resources_do_not_block_project_browsing() {
     }
 
     let home = Home::new();
-    let global = home.0.join(".config/opencode");
+    let global = native(&home.0, ".config/opencode");
     let root = home.0.join("project");
     fs::create_dir_all(&global).unwrap();
     fs::create_dir(&root).unwrap();
@@ -575,14 +581,14 @@ fn global_skill_alias_update_keeps_existing_singular_path() {
     let current = skills::get(&home.paths(), "Existing").unwrap();
     skills::update(&home.paths(), skill_update(&current, "edited")).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "edited");
-    assert!(!home.0.join(".config/opencode/skills/Existing.md").exists());
-    assert!(!home.0.join(".config/opencode/skills/Existing").exists());
+    assert!(!native(&home.0, ".config/opencode/skills/Existing.md").exists());
+    assert!(!native(&home.0, ".config/opencode/skills/Existing").exists());
 }
 
 #[test]
 fn explicit_selected_config_is_managed_but_unselected_projects_are_not_discovered() {
     let home = Home::new();
-    let managed = home.0.join(".config/opencode/opencode.json");
+    let managed = native(&home.0, ".config/opencode/opencode.json");
     let paths = ConfigPaths::with_resource_parts(
         home.0.clone(),
         Some(managed.clone()),
@@ -592,7 +598,7 @@ fn explicit_selected_config_is_managed_but_unselected_projects_are_not_discovere
     );
     assert_eq!(
         paths.global_config_files(),
-        &[home.0.join(".config/opencode/opencode.jsonc"), managed]
+        &[native(&home.0, ".config/opencode/opencode.jsonc"), managed]
     );
     home.write(
         ".config/opencode/opencode.json",
@@ -649,7 +655,7 @@ fn explicit_selected_config_is_managed_but_unselected_projects_are_not_discovere
     let current = skills::get(&selected, "Project").unwrap();
     skills::update(&selected, skill_update(&current, "selected source edit")).unwrap();
     assert_eq!(
-        fs::read_to_string(home.0.join("cwd/project-skills/Project.md")).unwrap(),
+        fs::read_to_string(native(&home.0, "cwd/project-skills/Project.md")).unwrap(),
         "selected source edit"
     );
     mcp::delete(&selected, "shared").unwrap();
@@ -845,7 +851,7 @@ fn skill_discovery_has_case_sensitive_file_ids_precedence_frontmatter_and_diagno
     assert!(!shared.autoinvoke);
     assert_eq!(
         shared.source,
-        home.0.join("cwd/second").display().to_string()
+        native(&home.0, "cwd/second").display().to_string()
     );
     assert!(shared.content.contains("metadata:"));
     assert_eq!(skills::get(&paths, "shared").unwrap().content, "lowercase");
@@ -909,7 +915,7 @@ fn get_skill_reports_broken_requested_symlink_instead_of_returning_shadow() {
     use std::os::unix::fs::symlink;
     let home = Home::new();
     home.write(".claude/skills/Shared.md", "lower-priority body");
-    let path = home.0.join(".config/opencode/skills/Shared.md");
+    let path = native(&home.0, ".config/opencode/skills/Shared.md");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     symlink(home.0.join("missing.md"), &path).unwrap();
     let error = skills::get(&home.paths(), "Shared").unwrap_err();
@@ -924,9 +930,9 @@ fn skill_symlinks_are_followed_without_recursion_loops_and_use_link_directory_id
     let home = Home::new();
     home.write("installed/SKILL.md", "symlink body");
     home.write(".config/opencode/skills/ordinary.md", "ordinary");
-    let root = home.0.join(".config/opencode/skills");
+    let root = native(&home.0, ".config/opencode/skills");
     symlink(home.0.join("installed"), root.join("Linked")).unwrap();
-    symlink(&root, home.0.join("installed/loop")).unwrap();
+    symlink(&root, native(&home.0, "installed/loop")).unwrap();
     let list = skills::list(&home.paths()).unwrap();
     assert_eq!(
         list.data
@@ -937,7 +943,7 @@ fn skill_symlinks_are_followed_without_recursion_loops_and_use_link_directory_id
     );
     assert_eq!(
         list.data[0].path,
-        root.join("Linked/SKILL.md").display().to_string()
+        native(&root, "Linked/SKILL.md").display().to_string()
     );
     assert_eq!(list.diagnostics.len(), 1);
     assert!(list.diagnostics[0].contains("recursion loop"));

@@ -247,12 +247,24 @@ def main():
             )
             if paired[0] != 200:
                 fail("pairing failed (status %s)" % paired[0])
-            token = json.loads(paired[2])["data"]["token"]
-            if not token:
-                fail("pairing returned no token")
+            # `web` pairing hands the session to the browser as an HttpOnly
+            # cookie; the body never carries a token.
+            cookie_header = header(paired[1], "Set-Cookie")
+            if "HttpOnly" not in cookie_header:
+                fail("pairing did not set an HttpOnly session cookie")
+            cookie = cookie_header.split(";")[0].strip()
+            if not cookie:
+                fail("pairing returned an empty session cookie")
+            if json.loads(paired[2]).get("data") != {}:
+                fail("pairing body must not carry session material")
             groups = http_request(
                 port, "GET", "/api/v1/groups",
-                {"Host": host, "Authorization": "Bearer " + token},
+                {
+                    "Host": host,
+                    "Cookie": cookie,
+                    "Origin": origin,
+                    "x-mom-session": "1",
+                },
             )
             if groups[0] != 200 or json.loads(groups[2]).get("ok") is not True:
                 fail("authenticated groups read failed (status %s)" % groups[0])

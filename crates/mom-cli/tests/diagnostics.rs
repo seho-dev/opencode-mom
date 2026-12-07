@@ -64,14 +64,14 @@ fn doctor_json_on_absent_home_reports_read_only_diagnostics() {
     assert_eq!(body["ok"], true);
     let data = &body["data"];
     assert_eq!(data["configurationValid"], true);
-    assert!(data["paths"]["applicationConfig"]
-        .as_str()
-        .unwrap()
-        .ends_with(".config/opencode-mom/config.json"));
-    assert!(data["paths"]["opencodeConfig"]
-        .as_str()
-        .unwrap()
-        .ends_with(".config/opencode/opencode.json"));
+    assert_eq!(
+        Path::new(data["paths"]["applicationConfig"].as_str().unwrap()),
+        home.path().join(".config/opencode-mom/config.json")
+    );
+    assert_eq!(
+        Path::new(data["paths"]["opencodeConfig"].as_str().unwrap()),
+        home.path().join(".config/opencode/opencode.json")
+    );
 
     // OpenCode status is a read-only shared probe: never connected, no auth.
     let opencode = &data["opencode"];

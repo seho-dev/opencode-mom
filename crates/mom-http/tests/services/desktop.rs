@@ -1,4 +1,3 @@
-
 //! Socket-level regression for the desktop capability router.
 //!
 //! Two boundaries are covered: the portable owner (no desktop hook) must

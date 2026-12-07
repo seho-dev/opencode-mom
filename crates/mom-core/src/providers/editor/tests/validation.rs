@@ -235,4 +235,3 @@ fn publish_with_source_removed_by_hook_stays_absent_without_recreation_or_retry(
     assert!(!path.exists(), "no recreation after a removed source");
     assert_eq!(calls.get(), 1, "no retry after the readback failure");
 }
-

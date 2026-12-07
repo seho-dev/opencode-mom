@@ -23,11 +23,11 @@ mod groups;
 mod logging;
 mod opencode;
 mod plugins;
-mod slim_presets;
 mod projects;
 mod providers;
 mod resources;
 mod session;
+mod slim_presets;
 
 pub type TargetSetter = Arc<
     dyn Fn(
@@ -134,7 +134,13 @@ impl OwnerHooks {
             group_switched: None,
             auth_mode: AuthMode::Native, // caller overrides
             target_setter: Some(Arc::new(|url, password| {
-                mom_core::opencode::transport::set_target(url, password, || Ok(()), |()| (), |()| ())
+                mom_core::opencode::transport::set_target(
+                    url,
+                    password,
+                    || Ok(()),
+                    |()| (),
+                    |()| (),
+                )
             })),
             preferences_saver: Some(Arc::new(move |preferences| {
                 let _write = mom_core::models::config_write_lock();
@@ -144,7 +150,6 @@ impl OwnerHooks {
             })),
         }
     }
-
 }
 
 pub struct Management {
@@ -285,10 +290,7 @@ fn bearer(request: &Request) -> Option<&str> {
 fn cookie_auth(owner: &Management, request: &Request) -> bool {
     let headers = request.headers();
     if headers.get_all("x-mom-session").iter().count() != 1
-        || headers
-            .get("x-mom-session")
-            .and_then(|v| v.to_str().ok())
-            != Some("1")
+        || headers.get("x-mom-session").and_then(|v| v.to_str().ok()) != Some("1")
     {
         return false;
     }
@@ -296,7 +298,9 @@ fn cookie_auth(owner: &Management, request: &Request) -> bool {
     let same_origin_read = matches!(*request.method(), Method::GET | Method::HEAD)
         && !headers.contains_key(header::ORIGIN)
         && headers.get_all("sec-fetch-site").iter().count() == 1
-        && headers.get("sec-fetch-site").is_some_and(|value| value == "same-origin");
+        && headers
+            .get("sec-fetch-site")
+            .is_some_and(|value| value == "same-origin");
     if !same_origin_read && !owner.boundary.same_origin(headers) {
         return false;
     }
@@ -504,7 +508,7 @@ async fn authorize(owner: &Management, request: Request, next: Next, mutation: b
             );
         }
     } else if !bearer(&request).is_some_and(|token| owner.sessions.authenticate_bearer(token))
-        && !cookie_auth(&owner, &request)
+        && !cookie_auth(owner, &request)
     {
         return boundary_failure(
             StatusCode::UNAUTHORIZED,
@@ -537,7 +541,6 @@ async fn authorize(owner: &Management, request: Request, next: Next, mutation: b
     }
     next.run(request).await
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -616,15 +619,28 @@ mod tests {
         assert_eq!(pair_response.status(), 200);
         assert_eq!(pair_response.headers()["cache-control"], "no-store");
         // Pairing now issues a cookie; token in JSON body must be null.
-        let cookie_hdr = pair_response.headers()["set-cookie"].to_str().unwrap().to_owned();
+        let cookie_hdr = pair_response.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .to_owned();
         assert!(cookie_hdr.contains("HttpOnly"), "cookie must be HttpOnly");
-        assert!(cookie_hdr.contains("SameSite=Strict"), "cookie must be SameSite=Strict");
+        assert!(
+            cookie_hdr.contains("SameSite=Strict"),
+            "cookie must be SameSite=Strict"
+        );
         let pair_body: serde_json::Value = pair_response.json().await.unwrap();
-        assert_eq!(pair_body["data"], serde_json::Value::Object(Default::default()), "pairing data must be empty object");
+        assert_eq!(
+            pair_body["data"],
+            serde_json::Value::Object(Default::default()),
+            "pairing data must be empty object"
+        );
         // Extract `name=value` from the Set-Cookie header.
         let cookie_pair = cookie_hdr.split(';').next().unwrap().trim().to_owned();
         let cookie_name = cookie_pair.split('=').next().unwrap();
-        assert!(cookie_name.starts_with("mom-session-"), "cookie name must be port-scoped");
+        assert!(
+            cookie_name.starts_with("mom-session-"),
+            "cookie name must be port-scoped"
+        );
 
         // Helper: authenticated cookie request builder.
         let cookie_get = |url: &str| {
@@ -719,7 +735,10 @@ mod tests {
             .unwrap();
         assert_eq!(logout_resp.status(), 200);
         let logout_cookie = logout_resp.headers()["set-cookie"].to_str().unwrap();
-        assert!(logout_cookie.contains("Max-Age=0"), "logout must expire the cookie");
+        assert!(
+            logout_cookie.contains("Max-Age=0"),
+            "logout must expire the cookie"
+        );
         // After logout the cookie must no longer authenticate.
         assert_eq!(cookie_get(&url).send().await.unwrap().status(), 401);
         server.abort();

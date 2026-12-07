@@ -27,10 +27,7 @@ async fn closing_legacy_process_id_cleans_session_bridge_sdk_and_budget() {
         .get_session(&session_id)
         .await
         .is_none());
-    assert!(session
-        .create_standalone_stream()
-        .await
-        .is_err());
+    assert!(session.create_standalone_stream().await.is_err());
     assert_eq!(server.legacy_sessions.active_count().await, 1);
     assert!(!unrelated.is_process_closed());
     assert_eq!(server.budget.available_permits(), 1);
@@ -708,8 +705,11 @@ async fn shutdown_closes_live_streams_and_sessions_before_waiting_for_listener()
     };
     save_config(&path, &config).unwrap();
     let service = Arc::new(ProxyService::new_with_path(path).unwrap());
-    let http =
-        HttpServer::new_with_path(temp.path().join("mom-http.json"), router((*service).clone())).unwrap();
+    let http = HttpServer::new_with_path(
+        temp.path().join("mom-http.json"),
+        router((*service).clone()),
+    )
+    .unwrap();
     let token = http.rotate_key(async { Ok(()) }).await.unwrap();
     http.set_settings(MomHttpSettings {
         port: unused_port().await,

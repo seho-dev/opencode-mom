@@ -11,9 +11,18 @@ const METHODS = {
   removePluginDeclaration: ['remove_plugin_declaration', (plan) => ({ plan })],
   listSlashCommands: ['list_slash_commands', (projectId) => (projectId == null ? undefined : { projectId })],
   getSlashCommand: ['get_slash_command', (id, projectId) => ({ id, ...(projectId == null ? {} : { projectId }) })],
-  createSlashCommand: ['create_slash_command', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
-  updateSlashCommand: ['update_slash_command', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
-  deleteSlashCommand: ['delete_slash_command', (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) })],
+  createSlashCommand: [
+    'create_slash_command',
+    (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) }),
+  ],
+  updateSlashCommand: [
+    'update_slash_command',
+    (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) }),
+  ],
+  deleteSlashCommand: [
+    'delete_slash_command',
+    (draft, projectId) => ({ draft, ...(projectId == null ? {} : { projectId }) }),
+  ],
   getGlobalBehavior: ['get_global_behavior', () => undefined],
   saveGlobalBehavior: ['save_global_behavior', (draft) => ({ draft })],
 };
@@ -135,7 +144,10 @@ test('plugin facades stay Global-only with a selected project and commands retai
     for (const [method, ipc, args, payload] of commandOperations) {
       for (const scope of [undefined, null, projectId]) {
         assert.strictEqual(await store[method](...args, scope), pluginResults[ipc] ?? result);
-        assert.deepEqual(calls.at(-1), scope ? [ipc, { ...payload, projectId }] : payload ? [ipc, payload] : [ipc, undefined]);
+        assert.deepEqual(
+          calls.at(-1),
+          scope ? [ipc, { ...payload, projectId }] : payload ? [ipc, payload] : [ipc, undefined],
+        );
       }
     }
     assert.strictEqual(await store.getGlobalBehavior(), result);

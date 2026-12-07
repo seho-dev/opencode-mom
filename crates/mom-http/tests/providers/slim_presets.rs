@@ -347,10 +347,7 @@ async fn slim_presets_guard_group_owned_names() {
     // Two Slim groups: one named like a preset (group-owned name), one without a linked preset.
     seed_group_config(
         &harness,
-        json!([
-            slim_group("group-owned", None),
-            slim_group("worker", None)
-        ]),
+        json!([slim_group("group-owned", None), slim_group("worker", None)]),
     );
     seed_slim(
         &harness,
@@ -393,4 +390,3 @@ async fn slim_presets_guard_group_owned_names() {
 
     harness.shutdown().await;
 }
-

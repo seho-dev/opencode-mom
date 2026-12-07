@@ -137,7 +137,9 @@ async fn read_groups(owner: Arc<Management>, current: bool) -> Response {
                         });
                         // Hydrate slimAgentConfig from the group-owned preset (exact name match).
                         if let Some(doc) = &slim_doc {
-                            if let Some(live) = mom_core::projection::read_slim_agent_config(group, doc) {
+                            if let Some(live) =
+                                mom_core::projection::read_slim_agent_config(group, doc)
+                            {
                                 obj["slimAgentConfig"] = serde_json::Value::Object(live);
                             }
                         }

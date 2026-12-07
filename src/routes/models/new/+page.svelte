@@ -2,11 +2,11 @@
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { Button } from '$src/components/button/index.js';
+import { isNotFound } from '$src/components/configuration/read-error.js';
 import FormPage from '$src/components/FormPage.svelte';
 import PageHead from '$src/components/PageHead.svelte';
 import { getConfig } from '$src/config/context.js';
 import { getI18n } from '$src/i18n/context.js';
-import { isNotFound } from '$src/components/configuration/read-error.js';
 import type { ModelEditor, ModelFields, ModelRef } from '$src/types/models.js';
 import ModelForm from '../ModelForm.svelte';
 

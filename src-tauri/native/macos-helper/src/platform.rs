@@ -314,6 +314,13 @@ fn serve<B: Backend>(
                 if peer(&stream, uid, pid).is_err() {
                     continue;
                 }
+                // On macOS `accept` inherits `O_NONBLOCK` from a nonblocking
+                // listener, so the handshake read would fail with EAGAIN and
+                // drop a legitimate app on a busy machine. The handshake is
+                // bounded by its own timeout, not by nonblocking mode.
+                stream
+                    .set_nonblocking(false)
+                    .map_err(|_| "Could not bound the control handshake")?;
                 set_timeouts(&stream, Duration::from_secs(1))?;
                 let mut hello = [0; protocol::HELLO_LEN];
                 if stream.read_exact(&mut hello).is_err()
@@ -423,7 +430,11 @@ fn read_token(mut fd: File) -> Result<[u8; 32]> {
         .map_err(|_| "Could not read token")?;
     // Confirm no extra bytes: a longer pipe write would indicate a tampered handoff.
     let mut extra = [0u8; 1];
-    if fd.read(&mut extra).map_err(|_| "Could not check token length")? != 0 {
+    if fd
+        .read(&mut extra)
+        .map_err(|_| "Could not check token length")?
+        != 0
+    {
         return Err("Token exceeded expected length");
     }
     let hex_str = std::str::from_utf8(&hex_buf).map_err(|_| "Invalid token encoding")?;
@@ -551,7 +562,9 @@ mod tests {
             // SAFETY: fds is writable, two-element, and pipe2 fills both on success.
             assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
             // SAFETY: pipe returned valid fds with no prior Rust owner; transfer once.
-            (unsafe { File::from_raw_fd(fds[0]) }, unsafe { File::from_raw_fd(fds[1]) })
+            (unsafe { File::from_raw_fd(fds[0]) }, unsafe {
+                File::from_raw_fd(fds[1])
+            })
         }
 
         // Exact token: write-end closed after 64 bytes → EOF on read.

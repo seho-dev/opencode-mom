@@ -1,4 +1,3 @@
-
 //! Socket-level logout isolation: two independently paired management tokens
 //! share one listener; revoking one leaves the other intact. Every case uses
 //! only a seeded temporary HOME and snapshots the whole tree to prove no MCP
@@ -23,9 +22,15 @@ async fn pair(client: &Client, origin: &str, listener: &Listener) -> String {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let cookie_hdr = response.headers()["set-cookie"].to_str().unwrap().to_owned();
+    let cookie_hdr = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .to_owned();
     let body: Value = response.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "pairing must not expose token in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "pairing must not expose token in body"
+    );
     // Extract `name=value` from the Set-Cookie header value.
     cookie_hdr.split(';').next().unwrap().trim().to_owned()
 }
@@ -73,7 +78,10 @@ async fn logout_revokes_only_its_own_token_and_writes_no_config() {
 
     let cookie_a = pair(&client, &origin, &listener).await;
     let cookie_b = pair(&client, &origin, &listener).await;
-    assert_ne!(cookie_a, cookie_b, "pairings must yield independent cookies");
+    assert_ne!(
+        cookie_a, cookie_b,
+        "pairings must yield independent cookies"
+    );
     let before = snapshot(home.path());
 
     let logout = client
@@ -91,7 +99,10 @@ async fn logout_revokes_only_its_own_token_and_writes_no_config() {
     let body: Value = logout.json().await.unwrap();
     assert_eq!(body["ok"], json!(true));
     // Logout must expire the cookie.
-    assert!(logout_cookie.contains("Max-Age=0"), "logout must send expired cookie");
+    assert!(
+        logout_cookie.contains("Max-Age=0"),
+        "logout must send expired cookie"
+    );
 
     let revoked = client
         .get(format!("{origin}/api/v1/capabilities"))

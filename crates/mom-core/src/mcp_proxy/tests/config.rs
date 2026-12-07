@@ -1,5 +1,4 @@
 use super::common::*;
-use serde_json::json;
 
 #[test]
 fn config_persistence_validation_and_permissions() {

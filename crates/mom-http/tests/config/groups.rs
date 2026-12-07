@@ -105,7 +105,10 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client) {
     assert_eq!(pairing.status(), 200);
     let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "token must not appear in body"
+    );
     let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     (home, listener, cookie, client)
 }
@@ -123,7 +126,10 @@ async fn authed(
         .request(method, url)
         .header("cookie", cookie)
         .header("x-mom-session", "1")
-        .header("origin", format!("http://127.0.0.1:{}", listener.address.port()));
+        .header(
+            "origin",
+            format!("http://127.0.0.1:{}", listener.address.port()),
+        );
     if let Some(body) = body {
         request = request.json(&body);
     }
@@ -604,7 +610,10 @@ async fn malformed_and_oversized_bodies_are_rejected_without_echo_or_writes() {
         ))
         .header("cookie", &token)
         .header("x-mom-session", "1")
-        .header("origin", format!("http://127.0.0.1:{}", listener.address.port()))
+        .header(
+            "origin",
+            format!("http://127.0.0.1:{}", listener.address.port()),
+        )
         .header("content-type", "application/json")
         .body(format!(r#"{{"group":{{"id":"{PROBE}""#))
         .send()
@@ -646,7 +655,10 @@ async fn malformed_and_oversized_bodies_are_rejected_without_echo_or_writes() {
             ))
             .header("cookie", &token)
             .header("x-mom-session", "1")
-            .header("origin", format!("http://127.0.0.1:{}", listener.address.port()))
+            .header(
+                "origin",
+                format!("http://127.0.0.1:{}", listener.address.port()),
+            )
             .header("content-type", "application/json")
             .body(body)
             .send()
@@ -698,7 +710,10 @@ async fn injected_closed_registry_closes_group_admission_only_in_its_listener() 
         assert_eq!(pairing.status(), 200, "{name} pairing");
         let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
         let body: Value = pairing.json().await.unwrap();
-        assert!(body["data"]["token"].is_null(), "token must not appear in body");
+        assert!(
+            body["data"]["token"].is_null(),
+            "token must not appear in body"
+        );
         let cookie = cookie_hdr.split(';').next().unwrap().trim();
         let response = authed(
             reqwest::Method::POST,

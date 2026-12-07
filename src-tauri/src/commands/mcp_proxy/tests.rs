@@ -305,8 +305,11 @@ async fn exit_barrier_and_shutdown_lifecycle() {
     let config_path = home.path().join("mcp-proxy.json");
     let service = Arc::new(ProxyService::new_with_path(config_path).expect("init service"));
 
-    let http =
-        HttpServer::new_with_path(home.path().join("mom-http.json"), router((*service).clone())).unwrap();
+    let http = HttpServer::new_with_path(
+        home.path().join("mom-http.json"),
+        router((*service).clone()),
+    )
+    .unwrap();
     http.rotate_key({
         let service = Arc::clone(&service);
         async move { service.revoke_http_requests().await }

@@ -152,7 +152,10 @@ fn merge_slim_preset(
         let mut entry = existing;
 
         // Remove keys that were in the previous extras for this agent (stale managed keys).
-        if let Some(prev_extras) = previous_agent_config.and_then(|m| m.get(*agent)).and_then(Value::as_object) {
+        if let Some(prev_extras) = previous_agent_config
+            .and_then(|m| m.get(*agent))
+            .and_then(Value::as_object)
+        {
             for prev_key in prev_extras.keys() {
                 entry.remove(prev_key);
             }

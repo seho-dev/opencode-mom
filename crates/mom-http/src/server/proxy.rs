@@ -173,12 +173,10 @@ async fn write_server(
                             .with_outcome(mom_core::error::MutationDisposition::NotDispatched),
                     );
                 }
-                let service =
-                    mom_core::mcp_proxy::dto::server_config_from_dto(body.server).map_err(
-                        |error| {
-                            error.with_outcome(mom_core::error::MutationDisposition::NotDispatched)
-                        },
-                    )?;
+                let service = mom_core::mcp_proxy::dto::server_config_from_dto(body.server)
+                    .map_err(|error| {
+                        error.with_outcome(mom_core::error::MutationDisposition::NotDispatched)
+                    })?;
                 let response = mom_core::mcp_proxy::dto::server_dto_from_config(&service);
                 if let Some(index) = index {
                     config.services[index] = service;
@@ -413,7 +411,7 @@ async fn server(
                 .services
                 .iter()
                 .find(|service| service.id == id)
-                .map(|s| mom_core::mcp_proxy::dto::server_dto_from_config(s))
+                .map(mom_core::mcp_proxy::dto::server_dto_from_config)
                 .ok_or_else(|| mom_core::error::AppError::not_found("Proxy server not found"))
         })
         .await

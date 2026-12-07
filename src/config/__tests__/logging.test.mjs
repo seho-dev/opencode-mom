@@ -6,8 +6,16 @@ test('logging types expose the canonical set', async () => {
   await withServer(async (vite) => {
     const { LOG_TYPES } = await vite.ssrLoadModule('/src/types/logging.ts');
     assert.deepEqual(LOG_TYPES, [
-      'app', 'config', 'group', 'resource', 'opencode',
-      'http', 'mcp_proxy', 'power', 'island', 'logging',
+      'app',
+      'config',
+      'group',
+      'resource',
+      'opencode',
+      'http',
+      'mcp_proxy',
+      'power',
+      'island',
+      'logging',
     ]);
   });
 });

@@ -1,11 +1,10 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
-use crate::error::{AppError, ErrorCode};
+use crate::error::AppError;
 use crate::paths::ConfigPaths;
 
 mod persistence;
@@ -13,8 +12,6 @@ mod runtime;
 
 #[cfg(not(windows))]
 const MAX_BYTES: u64 = 8192;
-#[cfg(windows)]
-const MAX_BYTES: u64 = windows::MAX_FILE_BYTES as u64;
 
 #[cfg(any(windows, test))]
 mod windows;
@@ -25,12 +22,21 @@ mod tests;
 static RUNTIME: OnceLock<Arc<TargetRuntime>> = OnceLock::new();
 static TRANSITION: Mutex<()> = Mutex::new(());
 
-// Re-export types and fns needed by child modules (windows.rs, tests.rs) and siblings.
-pub(super) use persistence::{
-    load, nullable_string, password_valid, persist, updated, validate_selection, Selection,
-};
-pub(super) use runtime::{SideEffectReservation, Snapshot};
+// `Selection` is part of the module surface; the persistence helpers below are
+// only reachable from the platform module (windows) and tests, both of which
+// pull them in through `super::*`.
+pub(super) use persistence::Selection;
+#[cfg(test)]
+pub(super) use persistence::{load, updated};
+#[cfg(any(windows, test))]
+pub(super) use persistence::{nullable_string, password_valid, validate_selection};
+// `persist` is exercised only by the plaintext (non-Windows) round-trip test.
+#[cfg(all(test, not(windows)))]
+pub(super) use persistence::persist;
+// `Snapshot` and `SideEffectReservation` are returned by public methods, so they
+// must be nameable from outside the crate (the desktop shell holds `Snapshot`).
 pub use runtime::TargetRuntime;
+pub use runtime::{SideEffectReservation, Snapshot};
 // private_file is a crate-root module; expose it for tests that use `use super::*`
 #[cfg(test)]
 use crate::private_file;

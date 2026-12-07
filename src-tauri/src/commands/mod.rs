@@ -14,9 +14,9 @@ pub(crate) mod task;
 #[path = "mcp_proxy/tests.rs"]
 mod proxy_tests;
 
-pub(crate) use task::spawn_blocking_task;
 #[cfg(feature = "publication-test")]
 pub(crate) use task::publication_test;
+pub(crate) use task::spawn_blocking_task;
 
 type CommandResult<T> = Result<T, AppError>;
 
@@ -42,10 +42,7 @@ pub(crate) async fn get_autostart(app: tauri::AppHandle) -> CommandResult<bool> 
 }
 
 #[tauri::command]
-pub(crate) async fn set_autostart(
-    app: tauri::AppHandle,
-    enabled: bool,
-) -> CommandResult<bool> {
+pub(crate) async fn set_autostart(app: tauri::AppHandle, enabled: bool) -> CommandResult<bool> {
     spawn_blocking_task("Set autostart", move || {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
@@ -106,10 +103,7 @@ pub(crate) async fn get_lid_protection(app: AppHandle) -> CommandResult<LidState
 }
 
 #[tauri::command]
-pub(crate) async fn set_lid_protection(
-    enabled: bool,
-    app: AppHandle,
-) -> CommandResult<LidState> {
+pub(crate) async fn set_lid_protection(enabled: bool, app: AppHandle) -> CommandResult<LidState> {
     spawn_blocking_task("Set lid protection", move || {
         app.state::<PowerService>().set(enabled)
     })

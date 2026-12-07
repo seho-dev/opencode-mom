@@ -95,6 +95,7 @@ impl Cache {
     }
 
     /// Returns `(enabled, generation)` for transition validation.
+    #[cfg(target_os = "macos")]
     pub(super) fn state(&self) -> (bool, u64) {
         (self.enabled, self.generation)
     }
@@ -134,6 +135,7 @@ impl Cache {
 
     /// Commit a verified native placement after readback. Returns the pre-commit
     /// view/session pair so focus failures can restore it.
+    #[cfg(target_os = "macos")]
     pub(super) fn commit_placement(
         &mut self,
         generation: u64,
@@ -148,6 +150,7 @@ impl Cache {
     }
 
     /// Restore a view/session pair after a failed explicit-expansion focus.
+    #[cfg(target_os = "macos")]
     pub(super) fn restore_view(&mut self, generation: u64, previous: (IslandView, Option<String>)) {
         if self.current(generation) {
             self.view = previous.0;
@@ -155,6 +158,7 @@ impl Cache {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn current_view(&self) -> IslandView {
         self.view
     }
@@ -182,7 +186,8 @@ impl Cache {
         self.action_cancel = Some(watch::channel(false).0);
     }
 
-    pub(super) fn stop(&mut self) {        self.generation = self.generation.wrapping_add(1);
+    pub(super) fn stop(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.enabled = false;
         self.collapse();
         self.connection = None;
@@ -238,14 +243,16 @@ impl Cache {
         true
     }
 
-    // Test seams for the window module's delayed-destroy regression.
-    #[cfg(test)]
+    // Test seams for the window module's delayed-destroy regression. The window
+    // module is macOS-only, so the seams are too — otherwise they are dead code
+    // on Windows test builds.
+    #[cfg(all(test, target_os = "macos"))]
     fn test_enable(&mut self) {
         self.enabled = true;
         self.connection = Some("connecting");
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     fn test_assert_stopped(&self) {
         assert!(!self.enabled);
         assert!(self.cancel.is_none());
@@ -253,7 +260,7 @@ impl Cache {
         assert_eq!(self.connection, Some("error"));
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     fn test_generation(&self) -> u64 {
         self.generation
     }
@@ -265,6 +272,7 @@ impl Cache {
             && self.selected_session.as_deref() == Some(session_id)
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn has_completion(&self, event_id: &str) -> bool {
         self.completed_events.iter().any(|e| e == event_id)
     }
@@ -275,7 +283,16 @@ impl Cache {
 
     // Deduplicates and records a completion event; bumps completion_sequence if the
     // session is a root session in either the new snapshot or the cached one.
-    fn track_completion(&mut self, event_id: &str, session_id: &str, root: bool, new_sessions: &[api::IslandSession]) {
+    // Only the macOS island coalescer records completions, so on other platforms
+    // the method (and MAX_COMPLETIONS) would be dead code.
+    #[cfg(any(target_os = "macos", test))]
+    fn track_completion(
+        &mut self,
+        event_id: &str,
+        session_id: &str,
+        root: bool,
+        new_sessions: &[api::IslandSession],
+    ) {
         if self.completed_events.iter().any(|e| e == event_id) {
             return;
         }
@@ -442,6 +459,7 @@ pub(crate) struct IslandService {
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     // ponytail: serialize user mutations globally; use per-session locks only if contention matters.
     mutations: tokio::sync::Mutex<()>,
+    #[cfg(target_os = "macos")]
     notifications: Weak<Mutex<Option<AppHandle>>>,
 }
 
@@ -459,17 +477,23 @@ impl Default for IslandService {
             cache: Arc::new(Mutex::new(Cache::default())),
             task: Mutex::new(None),
             mutations: tokio::sync::Mutex::new(()),
+            #[cfg(target_os = "macos")]
             notifications: Weak::new(),
         }
     }
 }
 
 impl IslandService {
+    // `notifications` only feeds a macOS-only field; the signature stays uniform
+    // so the Tauri setup wiring needs no platform branches of its own.
     fn new(notifications: Weak<Mutex<Option<AppHandle>>>) -> Self {
+        #[cfg(not(target_os = "macos"))]
+        let _ = notifications;
         Self {
             cache: Arc::new(Mutex::new(Cache::default())),
             task: Mutex::new(None),
             mutations: tokio::sync::Mutex::new(()),
+            #[cfg(target_os = "macos")]
             notifications,
         }
     }

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -105,19 +105,6 @@ fn configure_catalog(home: &Home, source: &str) {
     );
 }
 
-fn assert_catalog_requests(mut actual: Vec<String>, expected: &[&str]) {
-    assert_eq!(
-        actual.first().map(String::as_str),
-        Some("/catalog/index.json")
-    );
-    actual.sort();
-    let mut expected = expected
-        .iter()
-        .map(|path| path.to_string())
-        .collect::<Vec<_>>();
-    expected.sort();
-    assert_eq!(actual, expected);
-}
 #[cfg(unix)]
 #[test]
 fn deleting_mcp_keeps_original_modes_and_removes_owned_backups_and_temp_files() {
@@ -400,12 +387,11 @@ fn mcp_management_bootstrap_roundtrip_preserves_comments_secrets_unknown_keys_an
     let created = mcp::create(&home.paths(), mcp_draft("punctuation/a:b", json!({
         "type":"local","command":["node","server.js"],"environment":{"TOKEN":"real-secret"},"extension":{"future":true}
     }))).unwrap();
+    // Compare components, not the display string: Windows renders separators
+    // as `\\`, so a literal `a/b` string never equals the stored path there.
     assert_eq!(
-        created.source_path,
-        home.0
-            .join(".config/opencode/opencode.jsonc")
-            .display()
-            .to_string()
+        Path::new(&created.source_path),
+        home.0.join(".config/opencode/opencode.jsonc")
     );
     assert_eq!(mcp::get(&home.paths(), &created.name).unwrap(), created);
     let lower = home.write(".config/opencode/opencode.json", r#"{"mcp":{"servers":{"punctuation/a:b":{"type":"local","command":["shadow"]}}},"lower":"keep"}"#);
@@ -437,7 +423,7 @@ fn mcp_create_uses_highest_existing_managed_file_and_blocks_hidden_duplicates_an
         "{\n// existing\n\"model\":\"keep\"\n}",
     );
     let saved = mcp::create(&home.paths(), mcp_draft("new", json!({"type":"remote","url":"https://example.test/mcp","oauth":{"client_id":"id","scope":"read"}}))).unwrap();
-    assert_eq!(saved.source_path, file.display().to_string());
+    assert_eq!(Path::new(&saved.source_path), file);
     assert!(!home.0.join(".config/opencode/opencode.jsonc").exists());
     assert!(fs::read_to_string(&file).unwrap().contains("// existing"));
     let hidden = home.write(".config/opencode/opencode.jsonc", r#"{"mcp":{"servers":{"hidden":false,"disabled":{"type":"remote","url":"https://example.test","disabled":true}}}}"#);
@@ -496,7 +482,7 @@ fn mcp_update_refuses_changed_source_and_targets_explicit_selected_override() {
         mcp_update(&current, json!({"type":"local","command":["edit"]})),
     )
     .unwrap();
-    assert_eq!(saved.source_path, project.display().to_string());
+    assert_eq!(Path::new(&saved.source_path), project);
     assert_eq!(fs::read_to_string(&base).unwrap(), before);
     assert_eq!(mcp::get(&paths, "same").unwrap().target, "edit");
 }
@@ -736,11 +722,8 @@ fn local_skill_create_and_flat_nested_unicode_edits_preserve_full_markdown_and_s
     assert_eq!(created.kind, skills::SkillKind::Local);
     assert_eq!(created.name, "Display Name");
     assert_eq!(
-        created.path,
-        home.0
-            .join(".config/opencode/skills/safe-id/SKILL.md")
-            .display()
-            .to_string()
+        Path::new(&created.path),
+        home.0.join(".config/opencode/skills/safe-id/SKILL.md")
     );
     assert_eq!(skills::get(&home.paths(), "safe-id").unwrap(), created);
     assert!(skills::create(
@@ -1034,7 +1017,7 @@ fn absent_explicit_config_is_a_create_target_and_arbitrary_source_supports_round
         mcp_draft("selected", json!({"type":"local","command":["run"]})),
     )
     .unwrap();
-    assert_eq!(created.source_path, explicit.display().to_string());
+    assert_eq!(Path::new(&created.source_path), explicit);
     assert!(!home.0.join(".config/opencode/opencode.jsonc").exists());
     let mut document = JsoncDoc::parse(&fs::read_to_string(&explicit).unwrap()).unwrap();
     document

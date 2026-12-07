@@ -172,16 +172,15 @@ fn seed(home: &Path) -> ConfigPaths {
     paths
 }
 
+/// Point the shared target at the fake upstream through the production writer,
+/// so the private file is published in this platform's real format (a plaintext
+/// JSON file is not a valid Windows envelope).
 fn seed_target(paths: &ConfigPaths, url: &str) {
-    let dir = paths.home_dir().join(".config").join("opencode-mom");
-    fs::create_dir_all(&dir).unwrap();
-    let target = dir.join("opencode-service.json");
-    fs::write(&target, format!(r#"{{"url":"{url}","password":null}}"#)).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
-    }
+    mom_core::opencode::target::initialize(paths).unwrap();
+    mom_core::opencode::target::runtime()
+        .unwrap()
+        .set_with_refresh(Some(url.to_owned()), None, || Ok(()), |()| ())
+        .unwrap();
 }
 
 async fn paired(origin: &str, client: &Client, listener: &Listener) -> String {
@@ -197,7 +196,10 @@ async fn paired(origin: &str, client: &Client, listener: &Listener) -> String {
     assert_eq!(pairing.status(), 200);
     let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "token must not appear in body"
+    );
     cookie_hdr.split(';').next().unwrap().trim().to_owned()
 }
 
@@ -213,7 +215,6 @@ async fn plugin_update_outcomes_over_real_loopback() {
     let config_path = paths.opencode_file().to_str().unwrap().to_owned();
     let upstream = FakeUpstream::start(directory, config_path);
     seed_target(&paths, &upstream.url);
-    mom_core::opencode::target::initialize(&paths).unwrap();
 
     let mut listener = Listener::bind(0, paths).await.unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.address.port());

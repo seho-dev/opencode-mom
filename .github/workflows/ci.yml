@@ -152,12 +152,6 @@ jobs:
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 
       - name: Run Rust backend tests
-        # Known gap: the backend test suite is written against unix path
-        # semantics and the mock IPC origin, so ~31 tests fail on Windows (path
-        # separators, 8.3 short names, ACL origin detection). Clippy still gates
-        # the backend and the Windows package job still gates the installer, so
-        # keep the release train moving without hiding the failures.
-        continue-on-error: true
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
   native-checks-macos:
@@ -622,8 +616,10 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --features native-safety-test --test native_http_safety --locked -- --list > native-safety-list.txt
           printf '%s\n' \
             'bootstrap_accepts_native_labels_and_origins_but_rejects_foreign_port_and_userinfo_then_closes: test' \
+            'management_bind_fails_fast_when_port_already_occupied: test' \
             'persist_failure_with_parent_as_file_leaves_snapshot_and_generations_unchanged_without_finish: test' \
             'preparation_busy_leaves_target_absent_snapshot_and_all_generations_unchanged_not_dispatched: test' \
+            'repeated_bootstrap_for_same_window_does_not_exhaust_session_pool: test' \
             'successful_target_commits_before_finish_with_generations_incremented_and_no_transition_lock: test' | sort > expected-safety-list.txt
           grep ': test$' native-safety-list.txt | sort > actual-safety-list.txt
           diff -u expected-safety-list.txt actual-safety-list.txt
@@ -631,7 +627,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --manifest-path src-tauri/Cargo.toml --features native-safety-test --test native_http_safety --locked -- --test-threads=1 | tee native-safety-results.txt
-          grep -E '^test result: ok\. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' native-safety-results.txt
+          grep -E '^test result: ok\. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' native-safety-results.txt
 
   tauri-windows:
     name: Tauri Windows required gate

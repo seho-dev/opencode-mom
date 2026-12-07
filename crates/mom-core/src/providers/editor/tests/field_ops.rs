@@ -35,4 +35,3 @@ fn field_op_rejects_unknown_shapes_and_keeps_preserve_default() {
     let malformed = serde_json::from_str::<ProviderFields>(r#"{ "package": { "op": "replace", } "#);
     assert!(malformed.is_err());
 }
-

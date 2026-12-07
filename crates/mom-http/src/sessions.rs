@@ -11,15 +11,18 @@ const SESSION_LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
 const PAIRING_LIFETIME: Duration = Duration::from_secs(5 * 60);
 const MAX_SESSIONS: usize = 32;
 
+/// Deadlines instead of start times: expiry is `now < deadline`, so aging a
+/// session never needs `Instant - Duration`, which panics when the machine has
+/// been up for less than the lifetime (a fresh Windows CI runner, for example).
 struct Session {
     verifier: [u8; 32],
-    created: Instant,
-    touched: Instant,
+    expires_at: Instant,
+    idle_until: Instant,
 }
 
 struct Pairing {
     verifier: [u8; 32],
-    created: Instant,
+    expires_at: Instant,
     attempts: u8,
 }
 
@@ -57,8 +60,7 @@ fn digest(value: &str) -> [u8; 32] {
 }
 
 fn live(session: &Session, now: Instant) -> bool {
-    now.duration_since(session.created) < SESSION_LIFETIME
-        && now.duration_since(session.touched) < SESSION_IDLE
+    now < session.expires_at && now < session.idle_until
 }
 
 impl Sessions {
@@ -70,7 +72,7 @@ impl Sessions {
         }
         state.pairing = Some(Pairing {
             verifier: digest(&code),
-            created: Instant::now(),
+            expires_at: Instant::now() + PAIRING_LIFETIME,
             attempts: 0,
         });
         Some(code)
@@ -96,7 +98,7 @@ impl Sessions {
             return None;
         }
         let valid = state.pairing.as_mut().is_some_and(|pairing| {
-            if pairing.attempts >= 5 || now.duration_since(pairing.created) >= PAIRING_LIFETIME {
+            if pairing.attempts >= 5 || now >= pairing.expires_at {
                 return false;
             }
             pairing.attempts += 1;
@@ -210,7 +212,7 @@ where
         .iter_mut()
         .find(|session| bool::from(verifier.ct_eq(&session.verifier)))
     {
-        session.touched = now;
+        session.idle_until = now + SESSION_IDLE;
         true
     } else {
         false
@@ -228,8 +230,8 @@ fn issue_bearer(state: &mut State, now: Instant) -> Option<String> {
     let token = secret::<32>();
     state.sessions.push(Session {
         verifier: digest(&token),
-        created: now,
-        touched: now,
+        expires_at: now + SESSION_LIFETIME,
+        idle_until: now + SESSION_IDLE,
     });
     Some(token)
 }
@@ -246,8 +248,8 @@ fn issue_cookie(state: &mut State, now: Instant) -> Option<String> {
     let token = secret::<32>();
     state.cookie_sessions.push(Session {
         verifier: digest(&token),
-        created: now,
-        touched: now,
+        expires_at: now + SESSION_LIFETIME,
+        idle_until: now + SESSION_IDLE,
     });
     Some(token)
 }
@@ -260,8 +262,14 @@ mod tests {
     fn expiry_and_listener_rate_limit_cannot_be_reset_by_replacing_pairing() {
         let sessions = Sessions::default();
         let code = sessions.new_pairing().unwrap();
-        sessions.0.lock().unwrap().pairing.as_mut().unwrap().created =
-            Instant::now() - PAIRING_LIFETIME;
+        sessions
+            .0
+            .lock()
+            .unwrap()
+            .pairing
+            .as_mut()
+            .unwrap()
+            .expires_at = Instant::now();
         assert!(sessions.exchange_cookie(&code).is_none());
         for _ in 0..20 {
             sessions.new_pairing();
@@ -270,10 +278,10 @@ mod tests {
         let code = sessions.new_pairing().unwrap();
         assert!(sessions.exchange_cookie(&code).is_none());
         let token = sessions.issue().unwrap();
-        sessions.0.lock().unwrap().sessions[0].touched = Instant::now() - SESSION_IDLE;
+        sessions.0.lock().unwrap().sessions[0].idle_until = Instant::now();
         assert!(!sessions.authenticate_bearer(&token));
         let token = sessions.issue().unwrap();
-        sessions.0.lock().unwrap().sessions[0].created = Instant::now() - SESSION_LIFETIME;
+        sessions.0.lock().unwrap().sessions[0].expires_at = Instant::now();
         assert!(!sessions.authenticate_bearer(&token));
     }
 
@@ -310,7 +318,10 @@ mod tests {
         sessions.revoke_bearer("");
         sessions.revoke_bearer("tooshort");
         sessions.revoke_bearer(&"x".repeat(63));
-        assert!(sessions.authenticate_bearer(&token), "real session must survive");
+        assert!(
+            sessions.authenticate_bearer(&token),
+            "real session must survive"
+        );
         // Correct length still revokes.
         sessions.revoke_bearer(&token);
         assert!(!sessions.authenticate_bearer(&token));
@@ -352,8 +363,14 @@ mod tests {
         // Reload main — only main's old session is superseded.
         let main2 = sessions.issue_for_window("main").unwrap();
 
-        assert!(!sessions.authenticate_bearer(&main1), "main old token superseded");
-        assert!(sessions.authenticate_bearer(&tray1), "tray session untouched");
+        assert!(
+            !sessions.authenticate_bearer(&main1),
+            "main old token superseded"
+        );
+        assert!(
+            sessions.authenticate_bearer(&tray1),
+            "tray session untouched"
+        );
         assert!(sessions.authenticate_bearer(&main2), "main new token valid");
         assert_eq!(
             sessions.0.lock().unwrap().sessions.len(),
@@ -425,12 +442,12 @@ mod tests {
         let sessions = Sessions::default();
         let code = sessions.new_pairing().unwrap();
         let token = sessions.exchange_cookie(&code).unwrap();
-        sessions.0.lock().unwrap().cookie_sessions[0].touched = Instant::now() - SESSION_IDLE;
+        sessions.0.lock().unwrap().cookie_sessions[0].idle_until = Instant::now();
         assert!(!sessions.authenticate_cookie(&token));
 
         let code = sessions.new_pairing().unwrap();
         let token = sessions.exchange_cookie(&code).unwrap();
-        sessions.0.lock().unwrap().cookie_sessions[0].created = Instant::now() - SESSION_LIFETIME;
+        sessions.0.lock().unwrap().cookie_sessions[0].expires_at = Instant::now();
         assert!(!sessions.authenticate_cookie(&token));
     }
 

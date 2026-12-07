@@ -456,7 +456,9 @@ fn rename_model_moves_key_forces_name_and_applies_fields() {
         "renamed/model",
         &revision,
         ModelFields {
-            family: FieldOp::Replace { value: "new-family".to_owned() },
+            family: FieldOp::Replace {
+                value: "new-family".to_owned(),
+            },
             ..ModelFields::default()
         },
     )
@@ -468,7 +470,8 @@ fn rename_model_moves_key_forces_name_and_applies_fields() {
 
     let doc = raw(&path);
     let models = doc
-        .get("providers").and_then(Value::as_object)
+        .get("providers")
+        .and_then(Value::as_object)
         .and_then(|p| p.get("custom_llm"))
         .and_then(|p| p.get("models"))
         .and_then(Value::as_object)
@@ -498,10 +501,12 @@ fn rename_model_noop_id_still_applies_fields_and_forces_name() {
     let result = rename_model(
         &path,
         &ref_,
-        "nested/model",   // same ID
+        "nested/model", // same ID
         &revision,
         ModelFields {
-            family: FieldOp::Replace { value: "same-id-family".to_owned() },
+            family: FieldOp::Replace {
+                value: "same-id-family".to_owned(),
+            },
             ..ModelFields::default()
         },
     )
@@ -512,7 +517,10 @@ fn rename_model_noop_id_still_applies_fields_and_forces_name() {
 
     let m = model_json(&path);
     assert_eq!(m.get("name").and_then(Value::as_str), Some("nested/model"));
-    assert_eq!(m.get("family").and_then(Value::as_str), Some("same-id-family"));
+    assert_eq!(
+        m.get("family").and_then(Value::as_str),
+        Some("same-id-family")
+    );
 }
 
 #[test]
@@ -542,7 +550,7 @@ fn rename_model_rejects_collision_without_writing() {
     let result = rename_model(
         &path,
         &ref_,
-        "model-b",   // collision
+        "model-b", // collision
         &revision,
         ModelFields::default(),
     );

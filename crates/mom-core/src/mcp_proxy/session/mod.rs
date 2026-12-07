@@ -3,8 +3,8 @@ mod legacy;
 mod spawn;
 
 pub(crate) use bridge::{LowLevelBridge, ModernBridge};
-pub(crate) use legacy::LegacySession;
 pub(crate) use legacy::finish_cleanup;
+pub(crate) use legacy::LegacySession;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -70,7 +70,11 @@ impl Drop for PendingSession {
                 .expect("cleanup registry remains open");
             tokio::spawn(async move {
                 let _permit = permit;
-                if manager.close_registered_joined(session.clone()).await.is_err() {
+                if manager
+                    .close_registered_joined(session.clone())
+                    .await
+                    .is_err()
+                {
                     record(
                         LogType::McpProxy,
                         LogStatus::Error,
@@ -155,13 +159,6 @@ impl LegacySessionManager {
         }
     }
 
-    /// Wrap an already-registered session in a rollback guard.
-    /// Only for tests that need to simulate a pending handoff.
-    #[cfg(test)]
-    pub(super) fn pending_session(&self, session: Arc<LegacySession>) -> PendingSession {
-        self.wrap_pending(session)
-    }
-
     async fn create_session_owned(
         &self,
         service: &ProxyServiceConfig,
@@ -176,18 +173,16 @@ impl LegacySessionManager {
         let spawned =
             spawn::spawn_session(&self.manager, service, permit, proxy_token.clone()).await?;
 
+        let session_id = spawned.id.to_string();
         let session = Arc::new(LegacySession::new(
-            spawned.id.clone(),
+            spawned,
             service.id.clone(),
             self.manager.clone(),
-            spawned.owner,
             Duration::from_secs(idle_timeout_secs),
-            spawned.task,
-            spawned.bridge_cancel,
             proxy_token,
         ));
 
-        sessions.insert(spawned.id.to_string(), session.clone());
+        sessions.insert(session_id, session.clone());
         drop(sessions);
 
         record(
@@ -361,7 +356,10 @@ impl LegacySessionManager {
         counts
     }
 
-    pub(super) async fn close_revoked_service_sessions(&self, service_id: &str) -> Result<(), AppError> {
+    pub(super) async fn close_revoked_service_sessions(
+        &self,
+        service_id: &str,
+    ) -> Result<(), AppError> {
         let manager = self.clone();
         let service_id = service_id.to_string();
         let permit = self.cleanup_work.accept()?;

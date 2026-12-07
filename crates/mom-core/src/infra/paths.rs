@@ -97,8 +97,8 @@ impl ConfigPaths {
             global_dir.join("opencode.jsonc"),
         ];
         let mut global_skill_dirs = vec![
-            home.join(".claude/skills"),
-            home.join(".agents/skills"),
+            home.join(".claude").join("skills"),
+            home.join(".agents").join("skills"),
             global_dir.join("skill"),
             global_dir.join("skills"),
         ];
@@ -527,16 +527,22 @@ impl ConfigPaths {
         paths.global_config_files = vec![
             root.join("opencode.json"),
             root.join("opencode.jsonc"),
-            root.join(".opencode/opencode.json"),
-            root.join(".opencode/opencode.jsonc"),
+            root.join(".opencode").join("opencode.json"),
+            root.join(".opencode").join("opencode.jsonc"),
         ];
-        paths.agent_dirs = vec![root.join(".opencode/agent"), root.join(".opencode/agents")];
-        paths.global_skill_dirs = vec![root.join(".opencode/skill"), root.join(".opencode/skills")];
+        paths.agent_dirs = vec![
+            root.join(".opencode").join("agent"),
+            root.join(".opencode").join("agents"),
+        ];
+        paths.global_skill_dirs = vec![
+            root.join(".opencode").join("skill"),
+            root.join(".opencode").join("skills"),
+        ];
         paths.command_dirs = vec![
-            root.join(".opencode/command"),
-            root.join(".opencode/commands"),
+            root.join(".opencode").join("command"),
+            root.join(".opencode").join("commands"),
         ];
-        paths.plugin_dirs = vec![root.join(".opencode/plugins")];
+        paths.plugin_dirs = vec![root.join(".opencode").join("plugins")];
         paths.resource_write_dir = root.join(".opencode");
         paths.project_root = Some(root);
         paths.validate_resource_root()?;
@@ -553,7 +559,7 @@ impl ConfigPaths {
     }
 
     pub fn native_global_skills_dir(&self) -> PathBuf {
-        self.user_config_dir.join("opencode/skills")
+        self.user_config_dir.join("opencode").join("skills")
     }
 
     pub fn resolve_skill_path(&self, source: &str) -> Option<PathBuf> {
@@ -561,7 +567,14 @@ impl ConfigPaths {
             .strip_prefix("~/")
             .or_else(|| source.strip_prefix("~\\"))
         {
-            return Some(self.home.join(relative));
+            // Config values are hand-written with `/` on every platform; folding
+            // them keeps a Windows path free of mixed separators.
+            return Some(
+                relative
+                    .split(['/', '\\'])
+                    .filter(|part| !part.is_empty())
+                    .fold(self.home.clone(), |path, part| path.join(part)),
+            );
         }
 
         if source == "~" {

@@ -1,0 +1,6 @@
+# Pin the toolchain so a plain `cargo`/`rustc` in this checkout matches CI.
+# CI installs the same version via dtolnay/rust-toolchain; without this file a
+# developer's default toolchain silently changes the clippy lint set.
+[toolchain]
+channel = "1.96.0"
+components = ["clippy", "rustfmt"]

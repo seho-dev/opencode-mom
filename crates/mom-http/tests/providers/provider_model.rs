@@ -101,7 +101,10 @@ async fn start() -> (tempfile::TempDir, Listener, String, Client) {
     assert_eq!(pairing.status(), 200);
     let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
     let body: Value = pairing.json().await.unwrap();
-    assert!(body["data"]["token"].is_null(), "token must not appear in body");
+    assert!(
+        body["data"]["token"].is_null(),
+        "token must not appear in body"
+    );
     let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     (home, listener, cookie, client)
 }
@@ -773,7 +776,9 @@ async fn slash_containing_provider_ids_do_not_route_and_model_ids_do() {
     // A bare slash in the path never matches a single-segment route.
     let response = client
         .put(url(&listener, "/api/v1/providers/bad/id"))
-        .header("cookie", &cookie).header("x-mom-session", "1").header("origin", &origin_of(&listener))
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
+        .header("origin", &origin_of(&listener))
         .json(&json!({ "expectedRevision": "x", "fields": {} }))
         .send()
         .await
@@ -816,7 +821,9 @@ async fn malformed_and_oversized_json_are_rejected_without_echo_or_writes() {
     // Malformed JSON embedding a secret: the rejection must not echo it back.
     let response = client
         .post(url(&listener, "/api/v1/providers"))
-        .header("cookie", &cookie).header("x-mom-session", "1").header("origin", &origin_of(&listener))
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
+        .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(format!(
             r#"{{"id":"broken","fields":{{"package":{{"op":"replace","value":"{PROBE}"""#
@@ -848,7 +855,9 @@ async fn malformed_and_oversized_json_are_rejected_without_echo_or_writes() {
     .to_string();
     let response = client
         .post(url(&listener, "/api/v1/providers"))
-        .header("cookie", &cookie).header("x-mom-session", "1").header("origin", &origin_of(&listener))
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
+        .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(big)
         .send()
@@ -874,7 +883,9 @@ async fn malformed_and_oversized_json_are_rejected_without_echo_or_writes() {
     .to_string();
     let response = client
         .put(url(&listener, "/api/v1/models"))
-        .header("cookie", &cookie).header("x-mom-session", "1").header("origin", &origin_of(&listener))
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
+        .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(big)
         .send()
@@ -1032,7 +1043,9 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
     );
     let response = client
         .put(url(&listener, "/api/v1/providers/acme"))
-        .header("cookie", &cookie).header("x-mom-session", "1").header("origin", &origin_of(&listener))
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
+        .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(body)
         .send()
@@ -1055,7 +1068,9 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
     );
     let response = client
         .post(url(&listener, "/api/v1/models"))
-        .header("cookie", &cookie).header("x-mom-session", "1").header("origin", &origin_of(&listener))
+        .header("cookie", &cookie)
+        .header("x-mom-session", "1")
+        .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(body)
         .send()
@@ -1109,7 +1124,9 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
         );
         let response = client
             .request(method, url(&listener, suffix))
-            .header("cookie", &cookie).header("x-mom-session", "1").header("origin", &origin_of(&listener))
+            .header("cookie", &cookie)
+            .header("x-mom-session", "1")
+            .header("origin", &origin_of(&listener))
             .header("content-type", "application/json")
             .body(body_string)
             .send()
@@ -1155,7 +1172,9 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
         );
         let response = client
             .request(method.clone(), url(&listener, "/api/v1/models"))
-            .header("cookie", &cookie).header("x-mom-session", "1").header("origin", &origin_of(&listener))
+            .header("cookie", &cookie)
+            .header("x-mom-session", "1")
+            .header("origin", &origin_of(&listener))
             .header("content-type", "application/json")
             .body(body_string)
             .send()
@@ -1586,11 +1605,13 @@ async fn model_rename_migrates_group_ref_and_signals_reload_when_selected() {
         serde_json::json!(true),
         "rename affecting selected group must set reloadRecommended"
     );
-    assert_eq!(body["data"]["summary"]["id"], serde_json::json!("nested/model-v2"));
+    assert_eq!(
+        body["data"]["summary"]["id"],
+        serde_json::json!("nested/model-v2")
+    );
 
     // Group binding must be migrated to the new model ref.
-    let saved: Value =
-        serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
     assert_eq!(
         saved["groups"][0]["openCodeAgentOverrides"][0]["modelRef"],
         serde_json::json!("acme/nested/model-v2"),
@@ -1694,7 +1715,11 @@ async fn model_rename_aborts_before_any_write_when_dependent_file_is_corrupt() {
     .await;
 
     // Must fail.
-    assert_ne!(response.status(), 200, "rename must fail when a dependent file is corrupt");
+    assert_ne!(
+        response.status(),
+        200,
+        "rename must fail when a dependent file is corrupt"
+    );
 
     // opencode.jsonc must be bit-for-bit identical — no partial write.
     let oc_after = fs::read(opencode_path(home.path())).unwrap();

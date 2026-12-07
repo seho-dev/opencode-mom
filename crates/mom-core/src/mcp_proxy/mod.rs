@@ -20,9 +20,7 @@ use crate::error::AppError;
 use crate::logging::{operation, record, LogStatus, LogType};
 use crate::mcp_proxy::config::{GatewaySettings, ProxyConfig};
 use crate::mcp_proxy::process::{CloseReason, OwnerBudget, ProcessOwner};
-use crate::mcp_proxy::session::{
-    finish_cleanup, LegacySessionManager, Observation,
-};
+use crate::mcp_proxy::session::{finish_cleanup, LegacySessionManager, Observation};
 use crate::paths::ConfigPaths;
 
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(8);
@@ -146,11 +144,6 @@ impl ProxyService {
         &self,
     ) -> tokio::sync::RwLockReadGuard<'_, crate::mcp_proxy::config::ProxyConfig> {
         self.config.read().await
-    }
-
-    #[cfg(test)]
-    pub(super) fn set_events(&mut self, tx: tokio::sync::mpsc::UnboundedSender<Observation>) {
-        self.events = Some(tx);
     }
 
     pub(super) fn events(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Observation>> {

@@ -56,10 +56,15 @@ const commandOf = (permission) => {
 function handlerNames() {
   const match = read('src-tauri/src/lib.rs').match(/generate_handler!\s*\[([\s\S]*?)\]/);
   assert.ok(match, 'generate_handler! macro not found in lib.rs');
-  return match[1]
-    .split(',')
-    .map((entry) => entry.trim().replace(/^commands::/, ''))
-    .filter(Boolean);
+  return (
+    match[1]
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      // Commands live in different modules (`tray::`, `commands::app::`, the crate
+      // root). The ACL contract is the bare command name, so compare the leaf.
+      .map((entry) => entry.split('::').pop())
+  );
 }
 
 function manifestNames() {

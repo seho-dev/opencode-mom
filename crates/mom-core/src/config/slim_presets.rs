@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::document::{JsoncDoc, SLIM_SCHEMA};
 use crate::error::AppError;
-use crate::models::{GroupType, load_config};
+use crate::models::{load_config, GroupType};
 
 /// One user-managed native Slim preset: its name and raw JSON config object.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,4 +1,3 @@
-
 //! Bounded socket-level regression for middleware auth outcomes: rejected
 //! mutations are typed `not_dispatched`, while rejected reads (GET or an
 //! exempted read-style POST) carry no outcome. Every case leaves the isolated

@@ -30,6 +30,13 @@ run() {
   fi
 }
 
+is_windows() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # The CI jobs reject a dependency tree that reaches a desktop-only crate.
 boundary() {
   local manifest=$1 tree
@@ -53,8 +60,8 @@ cross_clippy() {
 
 host_skip() {
   case "$(uname -s)" in
-    Darwin) echo "package" ;;
-    *) echo "package helper" ;;
+    Darwin) ;;
+    *) echo "helper" ;;
   esac
 }
 
@@ -103,30 +110,41 @@ lane_http() {
 
 lane_cli() {
   step "mom-cli"
+  [ -f build/index.html ] || npm run build || return 1
   run "check" $C96 check --manifest-path crates/mom-cli/Cargo.toml --locked
   run "test" $C96 test --manifest-path crates/mom-cli/Cargo.toml --locked -- --test-threads=1
-  run "publication/shutdown suite" bash -c '
-    set -euo pipefail
-    '"$C96"' test --manifest-path crates/mom-cli/Cargo.toml \
-      --features publication-test --test shutdown --locked -- --list > /tmp/mom-shutdown-list.txt
-    printf "%s\n" \
-      "pty::barrier::post_publication_barrier_preserves_committed_config_on_shutdown: test" \
-      "pty::barrier::publication_barrier_past_soft_deadline_joins_on_signal: test" \
-      "pty::barrier::repeated_signals_do_not_exit_before_barrier_release: test" \
-      "pty::peer::sigterm_owned_peer_processes_terminate_and_ports_release: test" \
-      "pty::sigint_closes_cleanly_and_releases_ports: test" \
-      "pty::sigterm_closes_cleanly_and_releases_ports: test" | sort > /tmp/mom-shutdown-expected.txt
-    grep ": test$" /tmp/mom-shutdown-list.txt | sort > /tmp/mom-shutdown-actual.txt
-    diff -u /tmp/mom-shutdown-expected.txt /tmp/mom-shutdown-actual.txt
-    '"$C96"' test --manifest-path crates/mom-cli/Cargo.toml \
-      --features publication-test --test shutdown --locked -- --test-threads=1 \
-      | tee /tmp/mom-shutdown-results.txt
-    grep -E "^test result: ok\. 6 passed; 0 failed" /tmp/mom-shutdown-results.txt'
+  if ! is_windows; then
+    run "publication/shutdown suite" bash -c '
+      set -euo pipefail
+      tmp=$(mktemp -d "${TMPDIR:-/tmp}/mom-ci-shutdown.XXXXXX")
+      trap '\''rm -rf "$tmp"'\'' EXIT
+      '"$C96"' test --manifest-path crates/mom-cli/Cargo.toml \
+        --features publication-test --test shutdown --locked -- --list > "$tmp/list.txt"
+      printf "%s\n" \
+        "pty::barrier::post_publication_barrier_preserves_committed_config_on_shutdown: test" \
+        "pty::barrier::publication_barrier_past_soft_deadline_joins_on_signal: test" \
+        "pty::barrier::repeated_signals_do_not_exit_before_barrier_release: test" \
+        "pty::peer::sigterm_owned_peer_processes_terminate_and_ports_release: test" \
+        "pty::sigint_closes_cleanly_and_releases_ports: test" \
+        "pty::sigterm_closes_cleanly_and_releases_ports: test" | sort > "$tmp/expected.txt"
+      grep ": test$" "$tmp/list.txt" | sort > "$tmp/actual.txt"
+      diff -u "$tmp/expected.txt" "$tmp/actual.txt"
+      '"$C96"' test --manifest-path crates/mom-cli/Cargo.toml \
+        --features publication-test --test shutdown --locked -- --test-threads=1 \
+        | tee "$tmp/results.txt"
+      grep -E "^test result: ok\. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;" "$tmp/results.txt"'
+  else
+    printf 'skip publication/shutdown suite (non-Windows only, as in ci.yml)\n'
+  fi
   run "clippy" $C96 clippy --manifest-path crates/mom-cli/Cargo.toml --all-targets --locked -- -D warnings
   run "msrv 1.90 check" $C90 check --manifest-path crates/mom-cli/Cargo.toml --locked
   run "standalone release build" $C96 build --manifest-path crates/mom-cli/Cargo.toml --release --locked
-  run "standalone CLI without Node" python3 crates/mom-cli/tests/release-cli-standalone.py \
-    target/release/opencode-mom-cli
+  if ! is_windows; then
+    run "standalone CLI without Node" python3 crates/mom-cli/tests/release-cli-standalone.py \
+      target/release/opencode-mom-cli
+  else
+    printf 'skip standalone CLI without Node (non-Windows only, as in ci.yml)\n'
+  fi
   run "dependency boundary" boundary crates/mom-cli/Cargo.toml
 }
 
@@ -137,11 +155,13 @@ lane_backend() {
   if [ "$(uname -s)" = Darwin ]; then
     run "GUI publication/signal shutdown" bash -c '
       set -euo pipefail
+      tmp=$(mktemp -d "${TMPDIR:-/tmp}/mom-ci-signal.XXXXXX")
+      trap '\''rm -rf "$tmp"'\'' EXIT
       '"$C96"' test --manifest-path src-tauri/Cargo.toml --features publication-test \
-        --test publication_signal --locked -- --list > /tmp/mom-signal-list.txt
-      test "$(grep -c ": test$" /tmp/mom-signal-list.txt)" -eq 2
-      grep -Fx "real_process_joins_before_and_after_publication_on_signal: test" /tmp/mom-signal-list.txt
-      grep -Fx "clean_graceful_shutdown_reports_no_spurious_http_or_proxy_cleanup_failure: test" /tmp/mom-signal-list.txt
+        --test publication_signal --locked -- --list > "$tmp/list.txt"
+      test "$(grep -c ": test$" "$tmp/list.txt")" -eq 2
+      grep -Fx "real_process_joins_before_and_after_publication_on_signal: test" "$tmp/list.txt"
+      grep -Fx "clean_graceful_shutdown_reports_no_spurious_http_or_proxy_cleanup_failure: test" "$tmp/list.txt"
       '"$C96"' test --manifest-path src-tauri/Cargo.toml --features publication-test \
         --test publication_signal --locked -- --test-threads=1'
   else
@@ -196,16 +216,21 @@ ALL_LANES=(changes frontend core http cli backend helper msrv cross)
 lanes=("$@")
 [ ${#lanes[@]} -eq 0 ] && lanes=(${MOM_CI_LANES:-${ALL_LANES[@]}})
 
-for skip in $(host_skip); do
-  for lane in $(printf '%s\n' "${lanes[@]}"); do
-    [ "$lane" = "$skip" ] || continue
-    printf 'skip lane %s (needs a %s runner)\n' "$lane" "$skip"
-    lanes=("${lanes[@]/$skip}")
+skip_list=$(host_skip)
+filtered_lanes=()
+for lane in "${lanes[@]}"; do
+  skipped=0
+  for skip in $skip_list; do
+    if [ "$lane" = "$skip" ]; then
+      printf 'skip lane %s (unsupported on %s)\n' "$lane" "$(uname -s)"
+      skipped=1
+      break
+    fi
   done
+  [ "$skipped" -eq 0 ] && filtered_lanes+=("$lane")
 done
 
-for lane in "${lanes[@]}"; do
-  [ -n "$lane" ] || continue
+for lane in ${filtered_lanes[@]+"${filtered_lanes[@]}"}; do
   if ! declare -F "lane_$lane" >/dev/null; then
     printf '\033[31mci-local: unknown lane %s\033[0m\n' "$lane" >&2
     printf 'lanes: %s\n' "${ALL_LANES[*]}" >&2

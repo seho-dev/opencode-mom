@@ -26,21 +26,17 @@ Workflow and script changes always require full validation. Editing only `docs/c
 | :--- | :--- | :--- | :--- |
 | `changes` | ubuntu-24.04 | always | classify diff |
 | `frontend` | ubuntu-24.04 | `code` | version check, `node --test` (release-version, ci-changes, command-surface), `npm run check` (Biome), `npm run check:types` (Svelte/TypeScript), Rust fmt (parent + helper), unit + component tests, `npm run build`, upload `frontend-${{ github.run_id }}` |
-| `native-checks-windows` | windows-2022 | `code` | Clippy `-D warnings` + backend tests, both blocking |
-| `native-checks-macos` | macos-15 | `code` | helper fetch/check/test/clippy, backend clippy + tests, GUI publication/signal shutdown (2 gated cases) |
+| `native-checks-windows` | windows-2022, 75-minute timeout | `code` | merged Windows lane: backend Clippy `-D warnings` + backend tests, then the 6 required `native_http_safety` cases (enumerate, diff, run with `--test-threads=1`) |
+| `native-checks-macos` | macos-15, 150-minute timeout | `code` | merged macOS lane: installs 1.96.0 with Clippy plus 1.90.0 and 1.77.2, then helper fetch/check/test/clippy, backend clippy + tests, GUI publication/signal shutdown (2 gated cases), both MSRV checks, and finally the frontend artifact → app + DMG build → exact-artifact assert → release archive and upload |
 | `native-package-windows` | windows-2022 | `code` | frontend artifact → NSIS build → exact-artifact assert |
-| `native-package-macos` | macos-15 | `code` | frontend artifact → app + DMG, archive when `inputs.ref` set |
-| `core-linux` | ubuntu-24.04 | `code` | `crates/mom-core` check/test/Clippy/MSRV 1.90.0/dependency tree on 1.96.0 |
-| `core-macos` | macos-15 | `code` | same `mom-core` gate set on arm64 |
-| `core-windows` | windows-2022 | `code` | same `mom-core` gate set on x86_64-msvc |
-| `portable-http-cli` | ubuntu-24.04, macos-15, windows-2022 | `code` | 3-OS matrix: `mom-http`/`mom-cli` check/test/clippy/MSRV 1.90.0/dependency boundary, embedded-SPA boundary + build-failure isolation, CLI shutdown suite, standalone CLI without Node/checkout |
-| `desktop-safety-windows` | windows-2022 | `code` | enumerate then run 6 required `native_http_safety` cases |
-| `rust-msrv` | macos-15 | `code` | backend on 1.90.0, helper on 1.77.2 |
-| `tauri-windows`, `tauri-macos` | ubuntu-24.04 | `always()` | required gates: frontend, `core-*`, `portable-http-cli`, `desktop-safety-windows`, platform checks/package and MSRV must be `success` (code) or `skipped` (docs-only) |
+| `portable-http-cli` | ubuntu-24.04, macos-15, windows-2022, 60-minute timeout | `code` | 3-OS matrix: the five `mom-core` gates plus `mom-http`/`mom-cli` check/test/clippy/MSRV 1.90.0/dependency boundary, embedded-SPA boundary + build-failure isolation, CLI shutdown suite, standalone CLI without Node/checkout |
+| `tauri-windows`, `tauri-macos` | ubuntu-24.04 | `always()` | required gates: `frontend`, `portable-http-cli`, `native-checks-windows`, `native-checks-macos` and the Windows package job must be `success` (code) or `skipped` (docs-only) |
+
+`core-linux`, `core-windows`, `core-macos`, `rust-msrv`, `desktop-safety-windows` and `native-package-macos` are gone. A code run now starts 8 job definitions (10 job instances, three of them matrix legs) instead of 14 definitions (16 instances): the five `mom-core` gates run once per platform inside the `portable-http-cli` matrix, the six `native_http_safety` cases run at the end of `native-checks-windows`, and the macOS Tauri package runs at the end of `native-checks-macos`. Every step those jobs ran still runs, on the same platform, with the same command.
 
 ### mom-core gates
 
-`core-linux`, `core-macos`, and `core-windows` are blocking jobs that run only when `code=true`. Each checks out the same ref, installs Rust 1.96.0 with Clippy plus Rust 1.90.0 for the MSRV step, caches under the root workspace (`. -> target`) with a per-job `shared-key` (`core-linux`, `core-macos`, `core-windows`), and runs the same five steps against `crates/mom-core/Cargo.toml`:
+The five `mom-core` gates run inside the `portable-http-cli` matrix, so they run once on each of the three platforms the dedicated `core-linux`, `core-macos` and `core-windows` jobs used to cover. The matrix job checks out the same ref, installs Rust 1.96.0 with Clippy plus Rust 1.90.0 for the MSRV step, caches under the root workspace (`. -> target`), and runs the same five steps against `crates/mom-core/Cargo.toml`:
 
 ```bash
 cargo +1.96.0 check --manifest-path crates/mom-core/Cargo.toml --locked
@@ -50,13 +46,28 @@ cargo +1.90.0 check --manifest-path crates/mom-core/Cargo.toml --locked
 cargo +1.96.0 tree --manifest-path crates/mom-core/Cargo.toml --locked -e normal,build
 ```
 
-The macOS and Windows jobs additionally add the `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` targets to the toolchain. Each job has a 30-minute timeout. Both required aggregators (`tauri-windows`, `tauri-macos`) list all three as `needs` and assert each result equals `success` (`code=true`) or `skipped` (`code=false`), the same rule applied to `frontend`, the native checks/package jobs, and `rust-msrv`.
+The steps are unconditional, so every matrix leg runs them; the `mom-http` and `mom-cli` steps follow in the same job. The matrix has a 60-minute timeout.
 
-`native-checks-macos` has a GUI publication/signal step immediately after the backend tests. It lists the tests with `--features publication-test --test publication_signal -- --list`, asserts exactly two names — `real_process_joins_before_and_after_publication_on_signal` and `clean_graceful_shutdown_reports_no_spurious_http_or_proxy_cleanup_failure` — then runs them serially with `--test-threads=1`.
+`native-checks-macos` has a GUI publication/signal step immediately after the backend tests. It lists the tests with `--features publication-test --test publication_signal --locked -- --list`, asserts exactly two names — `real_process_joins_before_and_after_publication_on_signal` and `clean_graceful_shutdown_reports_no_spurious_http_or_proxy_cleanup_failure` — then runs them serially with `--test-threads=1`.
 
-`desktop-safety-windows` enumerates six required `native_http_safety` case names, diffs the list, then runs them with `--features native-safety-test --test-threads=1` and asserts `6 passed; 0 failed`. It uses no real OS power policy; the safety cases are business-path tests on Windows.
+The same job then runs the MSRV checks and finishes with the macOS Tauri package: it installs the frontend dependencies, downloads the `frontend` artifact, builds the app and the DMG, asserts the exact artifact names and versions, archives the `.app` when `inputs.ref` is set, and uploads the release evidence.
 
-`portable-http-cli` is a 3-OS matrix (`code` only, `fail-fast: false`) that reuses the `frontend` build artifact and runs, per OS, `mom-http` and `mom-cli` check/test/clippy/MSRV 1.90.0 plus `tree` dependency-boundary checks rejecting `tauri`, `wry` and `macos-helper`. Non-Windows runners also verify the embedded-SPA test, SPA build-script isolation, the 6-case CLI publication/shutdown suite, and the standalone release CLI without Node or a checkout. Both required aggregators include this job in `needs` and assert `success` (code) or `skipped` (docs-only).
+`native-checks-windows` ends with the six required `native_http_safety` cases: it enumerates the case names, diffs the list against the expected six, then runs them with `--features native-safety-test --test-threads=1` and asserts `6 passed; 0 failed`. It uses no real OS power policy; the safety cases are business-path tests on Windows. The job runs under `shell: bash` because those steps use `set -euo pipefail`.
+
+`portable-http-cli` is a 3-OS matrix (`code` only, `fail-fast: false`) that reuses the `frontend` build artifact and runs, per OS, the five `mom-core` gates, then `mom-http` and `mom-cli` check/test/clippy/MSRV 1.90.0, the embedded-SPA boundary test, the standalone CLI release build, plus `tree` dependency-boundary checks rejecting `tauri`, `wry` and `macos-helper`. The SPA build-script isolation, the 6-case CLI publication/shutdown suite and the standalone release CLI smoke test without Node or a checkout run on the non-Windows runners only. Both required aggregators include this job in `needs` and assert `success` (code) or `skipped` (docs-only).
+
+### Required gates
+
+Both aggregators run on `ubuntu-24.04` with a 5-minute timeout and `if: always()`. Their `needs` lists are:
+
+| Gate | `needs` |
+| :--- | :--- |
+| `tauri-windows` | `changes`, `frontend`, `portable-http-cli`, `native-checks-windows`, `native-package-windows`, `native-checks-macos` |
+| `tauri-macos` | `changes`, `frontend`, `portable-http-cli`, `native-checks-windows`, `native-checks-macos` |
+
+Each gate requires `changes` to succeed and every other dependency to match the expected result, which the change detector sets to `success` for a code change and `skipped` for a docs-only change. The per-platform `mom-core` results are folded into `PORTABLE_RESULT` and the `native_http_safety` results into `CHECKS_RESULT`, so a `mom-core` or safety failure still fails the gate through the job that runs them. The Windows gate reads the macOS job as `MACOS_RUST_RESULT`; that job now also builds the macOS package, so a macOS packaging failure blocks the Windows gate as well. The macOS gate reads the same job as `MACOS_RUST_RESULT` and the Windows job as `CHECKS_RESULT`.
+
+`if: always()` is what keeps the check set stable. On a docs-only push every heavy job is skipped, and the gates still run and report `success` against an expected `skipped`.
 
 The root `Cargo.toml` is the workspace: `members = ["src-tauri", "crates/mom-core", "crates/mom-http", "crates/mom-cli"]`, `default-members = ["src-tauri"]`, and `exclude = ["src-tauri/native/macos-helper"]`. The lockfile is root `Cargo.lock` and shared `target/` is at repository root. Each gate selects its crate by `--manifest-path` rather than relying on default members; the desktop manifest stays in `src-tauri/`.
 
@@ -72,6 +83,20 @@ Concurrency: `pull_request` → `<workflow>-pr-<number>` with `cancel-in-progres
 - Rust: `Swatinem/rust-cache@v2`, per-job `workspaces`, per-target `shared-key`, `cache-bin: false`. `target/` is never uploaded as an artifact.
 - Keys include the Rust toolchain id and the lockfile hash, so a toolchain or dependency bump writes fresh entries.
 - `save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}` — ordinary CI and main-branch release validation can save Rust caches; tag-triggered reusable validation only restores them. Failed builds may save compiled dependencies with `cache-on-failure: true`.
+
+The merged macOS cache, the merged Windows cache and the portable cache carry their distinguishing prefix in `prefix-key`:
+
+| Job | `shared-key` | `prefix-key` | Save rule |
+| :--- | :--- | :--- | :--- |
+| `native-checks-windows` | `native-checks-x86_64-pc-windows-msvc` | `v0-rust-1.96.0-<root Cargo.lock hash>` | `save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`, `cache-on-failure: false` |
+| `native-checks-macos` | `native-checks-macos-combined-aarch64-apple-darwin` | `v0-rust-1.96.0-1.90.0-1.77.2` | `save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}`, `cache-on-failure: true` |
+| `portable-http-cli` | `portable-${{ runner.os }}-${{ runner.arch }}` | `v0-rust-1.96.0-1.90.0-<root Cargo.lock hash>` | `save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`, `cache-on-failure: false` |
+
+`prefix-key` is the supported input for this. rust-cache ignores its `key` input whenever `shared-key` is set, while `prefix-key` is always the base of the key. The final key is the prefix, then the `shared-key`, then the runner OS and architecture, then rust-cache's own hashes of the installed Rust versions, the Cargo environment, the workspace manifests and the lockfiles, so the automatic per-platform, toolchain, manifest and lock hashing still keeps every lane separate. The merged macOS cache covers the root workspace and the helper workspace and names its three-toolchain compiler set in one entry. The Windows check cache and the portable cache keep their compiled dependency outputs with `cache-targets: true` and name their toolchains and the root `Cargo.lock` hash.
+
+The Windows check cache and the portable cache save only on a push to `main` with an empty `inputs.ref`, and `cache-on-failure: false` keeps a failed build from publishing a cache a later run would trust. The macOS and Windows package caches keep `cache-on-failure: true` and the wider `save-if` rule.
+
+`cache-workspace-crates` is not set in any job. Upstream `Swatinem/rust-cache@v2` defaults it to `false`, which caches the registry and the dependency crates and leaves the workspace's own artifacts — including the release CLI binary that `portable-http-cli` builds — out of the cache. The input is omitted deliberately: the required actionlint (1.7.7) rejects it as an unknown action input, so adding it explicitly would fail the workflow gate.
 
 Ten GB is the repository cache budget; eviction is repo-wide, not per lane. An unauthenticated audit measured ~2.82 GiB before this change; the post-change figure is unmeasured.
 
@@ -98,7 +123,7 @@ from this repository's code.
 
 ### Toolchain pinning
 
-CI, packaging and release pin Rust 1.96.0. `rust-msrv` separately verifies the declared minimums: parent 1.90.0, standalone macOS helper 1.77.2. Never build the parent with the helper toolchain.
+CI, packaging and release pin Rust 1.96.0. The declared minimums are verified inside `native-checks-macos`: parent 1.90.0, standalone macOS helper 1.77.2. Never build the parent with the helper toolchain.
 
 ### Frontend type checking
 
@@ -130,6 +155,8 @@ Release concurrency: `release-prepare-<repo>` and `release-publish-<tag>`, `canc
 
 The last 35 runs (23 CI, 12 Release) hold 17 step details; the rest have expired. Recent CI: macOS job 15m24s, frontend build 36s, Clippy ~2m24s, backend tests ~3m37s, Tauri package ~7m05s, post-cache step ~43s. Last Release 20m05s: Intel build 19m29s, bundle step 17m41s. The warm-run bottleneck is unknown — no auth or logs were available to attribute it.
 
+The merge cuts a full code run from 16 job instances to 10 and from 14 job definitions to 8, and it cuts macOS runner requests from 5 to 2 and Windows runner requests from 5 to 3. Those counts are structural rather than measured. A pre-merge analysis of 14 CI runs, taken while the workflow still had 16 job instances, recorded 259.28 cumulative macOS scheduling minutes, 41.36% of the combined wait and execution, and 501.20 `portable-http-cli` runner minutes, 45.99% of the overall total. The merged workflow has no observed data yet, so its effect is unmeasured.
+
 ## Verification
 
 `scripts/ci-local.sh` mirrors `ci.yml` lane by lane, so a green local run means the
@@ -138,6 +165,8 @@ same commands CI runs have passed instead of a hand-copied subset.
 ```bash
 bash scripts/ci-local.sh                      # every lane this host can run
 bash scripts/ci-local.sh cli http             # selected lanes
+bash scripts/ci-local.sh mac-rust             # the merged macOS lane, opt-in
+bash scripts/ci-local.sh safety               # the Windows safety cases, opt-in
 MOM_CI_LANES="frontend core" bash scripts/ci-local.sh
 ```
 
@@ -145,12 +174,14 @@ MOM_CI_LANES="frontend core" bash scripts/ci-local.sh
 | :--- | :--- |
 | `changes` | `changes` + the `node --test` and version-source steps of `frontend` |
 | `frontend` | `frontend`: Biome, `check:types`, Rust fmt (parent + helper), unit + component tests, build |
-| `core` | `core-linux`/`core-macos`/`core-windows`: check, test, Clippy, MSRV 1.90.0, dependency tree |
+| `core` | the `mom-core` half of `portable-http-cli`: check, test, Clippy, MSRV 1.90.0, dependency tree |
 | `http` | `portable-http-cli`'s `mom-http` half, including embedded-SPA and SPA build isolation |
 | `cli` | `portable-http-cli`'s `mom-cli` half, including the 6-case shutdown suite and the standalone release CLI |
 | `backend` | `native-checks-*` backend half, plus the GUI publication/signal step on macOS |
 | `helper` | macOS helper fetch/check/test/Clippy |
-| `msrv` | `rust-msrv`: backend 1.90.0, helper 1.77.2 |
+| `msrv` | the MSRV half of `native-checks-macos`: the backend 1.90.0 check runs on every host; on macOS the helper dependencies are fetched with 1.90.0 and 1.77.2 before the backend check, and the helper 1.77.2 check and test follow it |
+| `mac-rust` | opt-in composite of the `native-checks-macos` job: `helper` → `backend` → `msrv` on macOS, skipped on other hosts. It is not in the default lane set, so a no-argument run is unchanged and does not repeat its constituent lanes |
+| `safety` | opt-in composite of the `native_http_safety` half of `native-checks-windows`: enumerate, diff, run with `--test-threads=1`. Windows-only, skipped on other hosts, and not in the default lane set |
 | `cross` | no CI equivalent: Clippy for `x86_64-pc-windows-gnu` and `x86_64-unknown-linux-gnu`, to compile the `cfg` branches a single host never builds |
 
 The script always invokes Cargo through `rustup run <version>`, because a
@@ -163,9 +194,10 @@ dependencies; point `MOM_CI_LINUX_CC` at a clang or `zig cc` wrapper. Without
 either the lane reports a skip, not a pass.
 
 Lanes that cannot run on the host report a skip: the Tauri packaging jobs have
-no local lane at all, and `backend`'s signal step plus `helper`/`msrv`'s 1.77.2
-half are macOS-only. A green local run therefore covers the portable gates; the
-three-OS matrix still needs the real runners.
+no local lane at all, `backend`'s signal step and the `helper` and `mac-rust`
+lanes are macOS-only, and `msrv`'s helper half needs macOS. A green local run
+therefore covers the portable gates; the three-OS matrix still needs the real
+runners.
 
 ```bash
 # Workflows. The only ignore is GitHub's official `queue` key, unknown to actionlint 1.7.12.

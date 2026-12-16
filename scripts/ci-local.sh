@@ -3,11 +3,11 @@
 #
 # The toolchain is pinned by rust-toolchain.toml, but a developer `cargo` on
 # PATH may be a fork that ignores `+toolchain`, so every Cargo step goes
-# through `rustup run <version>` exactly like the CI runners do.
+# through `rustup run <version>` to select the same toolchains as CI.
 #
 # Usage: bash scripts/ci-local.sh [lane ...]
-#   Lanes: changes frontend core http cli backend helper msrv cross
-#   Default: every lane this host can run (see `host_skip`).
+#   Lanes: changes frontend core http cli backend helper msrv cross safety mac-rust
+#   Default: individual lanes this host can run (see `host_skip`).
 #   Env:   MOM_CI_LANES="core cli" is equivalent to positional args.
 set -uo pipefail
 
@@ -56,6 +56,31 @@ host_skip() {
     Darwin) echo "package" ;;
     *) echo "package helper" ;;
   esac
+}
+
+# The native safety cases are Windows-only in CI (native-checks-windows).
+lane_safety() {
+  step "native safety cases (Windows-only in CI)"
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) ;;
+    *) printf 'skip safety (needs a Windows runner)\n'; return 0 ;;
+  esac
+  run "enumerate" $C96 test --manifest-path src-tauri/Cargo.toml \
+    --features native-safety-test --test native_http_safety --locked -- --list > native-safety-list.txt
+  printf '%s\n' \
+    'bootstrap_accepts_native_labels_and_origins_but_rejects_foreign_port_and_userinfo_then_closes: test' \
+    'management_bind_fails_fast_when_port_already_occupied: test' \
+    'persist_failure_with_parent_as_file_leaves_snapshot_and_generations_unchanged_without_finish: test' \
+    'preparation_busy_leaves_target_absent_snapshot_and_all_generations_unchanged_not_dispatched: test' \
+    'repeated_bootstrap_for_same_window_does_not_exhaust_session_pool: test' \
+    'successful_target_commits_before_finish_with_generations_incremented_and_no_transition_lock: test' \
+    | sort > expected-safety-list.txt
+  grep ': test$' native-safety-list.txt | sort > actual-safety-list.txt
+  diff -u expected-safety-list.txt actual-safety-list.txt
+  run "run required cases" $C96 test --manifest-path src-tauri/Cargo.toml \
+    --features native-safety-test --test native_http_safety --locked -- --test-threads=1 \
+    | tee native-safety-results.txt
+  grep -E '^test result: ok\. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' native-safety-results.txt
 }
 
 lane_changes() {
@@ -162,15 +187,31 @@ lane_helper() {
 }
 
 lane_msrv() {
-  step "rust-msrv"
+  step "Rust minimum supported versions"
+  local host
+  host=$(uname -s)
+  if [ "$host" = Darwin ]; then
+    run "helper 1.90 fetch" $C90 fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml \
+      --locked --target aarch64-apple-darwin
+    run "helper 1.77 fetch" $C77 fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml \
+      --locked --target aarch64-apple-darwin
+  fi
   run "backend 1.90" $C90 check --manifest-path src-tauri/Cargo.toml --all-targets --locked
-  [ "$(uname -s)" = Darwin ] || { printf 'skip helper 1.77 (macOS-only)\n'; return 0; }
-  run "helper 1.77 fetch" $C77 fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml \
-    --locked --target aarch64-apple-darwin
+  [ "$host" = Darwin ] || { printf 'skip helper 1.77 (macOS-only)\n'; return 0; }
   run "helper 1.77 check" $C77 check --manifest-path src-tauri/native/macos-helper/Cargo.toml \
     --all-targets --offline --locked
   run "helper 1.77 test" $C77 test --manifest-path src-tauri/native/macos-helper/Cargo.toml \
     --offline --locked
+}
+
+lane_mac-rust() {
+  step "macOS Rust checks"
+  [ "$(uname -s)" = Darwin ] || { printf 'skip (macOS-only)\n'; return 0; }
+  # Fetch helper dependencies before the backend builds the helper offline.
+  lane_helper
+  lane_backend
+  lane_core
+  lane_msrv
 }
 
 # CI runs these targets on their own runners; the local substitute is a
@@ -192,15 +233,16 @@ lane_cross() {
   done
 }
 
-ALL_LANES=(changes frontend core http cli backend helper msrv cross)
+DEFAULT_LANES=(changes frontend core http cli backend helper msrv cross safety)
+ALL_LANES=("${DEFAULT_LANES[@]}" mac-rust)
 lanes=("$@")
-[ ${#lanes[@]} -eq 0 ] && lanes=(${MOM_CI_LANES:-${ALL_LANES[@]}})
+[ ${#lanes[@]} -eq 0 ] && lanes=(${MOM_CI_LANES:-${DEFAULT_LANES[@]}})
 
 for skip in $(host_skip); do
-  for lane in $(printf '%s\n' "${lanes[@]}"); do
-    [ "$lane" = "$skip" ] || continue
-    printf 'skip lane %s (needs a %s runner)\n' "$lane" "$skip"
-    lanes=("${lanes[@]/$skip}")
+  for index in "${!lanes[@]}"; do
+    [ "${lanes[$index]}" = "$skip" ] || continue
+    printf 'skip lane %s (needs a %s runner)\n' "$skip" "$skip"
+    lanes[$index]=''
   done
 done
 

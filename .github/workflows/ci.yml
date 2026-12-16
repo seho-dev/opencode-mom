@@ -125,7 +125,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -144,9 +147,11 @@ jobs:
         with:
           workspaces: . -> target
           shared-key: native-checks-x86_64-pc-windows-msvc
-          cache-on-failure: true
+          prefix-key: ${{ format('v0-rust-{0}-{1}', '1.96.0', hashFiles('Cargo.lock')) }}
+          cache-targets: true
           cache-bin: false
-          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+          save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Lint Rust backend
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
@@ -154,12 +159,34 @@ jobs:
       - name: Run Rust backend tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
+      - name: Enumerate required native safety cases
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml --features native-safety-test --test native_http_safety --locked -- --list > native-safety-list.txt
+          printf '%s\n' \
+            'bootstrap_accepts_native_labels_and_origins_but_rejects_foreign_port_and_userinfo_then_closes: test' \
+            'management_bind_fails_fast_when_port_already_occupied: test' \
+            'persist_failure_with_parent_as_file_leaves_snapshot_and_generations_unchanged_without_finish: test' \
+            'preparation_busy_leaves_target_absent_snapshot_and_all_generations_unchanged_not_dispatched: test' \
+            'repeated_bootstrap_for_same_window_does_not_exhaust_session_pool: test' \
+            'successful_target_commits_before_finish_with_generations_incremented_and_no_transition_lock: test' | sort > expected-safety-list.txt
+          grep ': test$' native-safety-list.txt | sort > actual-safety-list.txt
+          diff -u expected-safety-list.txt actual-safety-list.txt
+
+      - name: Run required native safety cases
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml --features native-safety-test --test native_http_safety --locked -- --test-threads=1 | tee native-safety-results.txt
+          grep -E '^test result: ok\. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' native-safety-results.txt
+
   native-checks-macos:
     name: macOS Rust checks
-    needs: changes
+    needs: [changes, frontend]
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 150
+    env:
+      APP_VERSION: ${{ needs.frontend.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -167,19 +194,33 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
+      - name: Setup Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.23.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
       - name: Setup Rust 1.96.0 with Clippy
         uses: dtolnay/rust-toolchain@1.96.0
         with:
           components: clippy
           targets: aarch64-apple-darwin
 
-      - name: Cache Rust check outputs
+      - name: Install the backend and helper MSRV toolchains
+        shell: bash
+        run: |
+          rustup toolchain install 1.90.0 --profile minimal --no-self-update
+          rustup toolchain install 1.77.2 --profile minimal --no-self-update
+
+      - name: Cache macOS Rust checks by compiler set
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             . -> target
             src-tauri/native/macos-helper -> target
-          shared-key: native-checks-aarch64-apple-darwin
+          shared-key: native-checks-macos-combined-aarch64-apple-darwin
+          prefix-key: ${{ format('v0-rust-{0}-{1}-{2}', '1.96.0', '1.90.0', '1.77.2') }}
           cache-on-failure: true
           cache-bin: false
           save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
@@ -210,6 +251,70 @@ jobs:
           printf '%s\n' "$tests" | grep -Fx 'real_process_joins_before_and_after_publication_on_signal: test'
           printf '%s\n' "$tests" | grep -Fx 'clean_graceful_shutdown_reports_no_spurious_http_or_proxy_cleanup_failure: test'
           cargo test --manifest-path src-tauri/Cargo.toml --features publication-test --test publication_signal --locked -- --test-threads=1
+
+      - name: Fetch macOS helper dependencies for the backend MSRV
+        run: cargo +1.90.0 fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml --locked --target aarch64-apple-darwin
+
+      - name: Fetch macOS helper dependencies for the helper MSRV
+        run: cargo +1.77.2 fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml --locked --target aarch64-apple-darwin
+
+      - name: Check Rust backend MSRV
+        run: cargo +1.90.0 check --manifest-path src-tauri/Cargo.toml --all-targets --locked
+
+      - name: Check macOS helper MSRV
+        run: cargo +1.77.2 check --manifest-path src-tauri/native/macos-helper/Cargo.toml --all-targets --offline --locked
+
+      - name: Test macOS helper MSRV
+        run: cargo +1.77.2 test --manifest-path src-tauri/native/macos-helper/Cargo.toml --offline --locked
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Download frontend build
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-${{ github.run_id }}
+          path: build/
+
+      - name: Verify downloaded frontend build
+        run: test -f build/index.html
+
+      - name: Fetch macOS helper dependencies for the package build
+        run: cargo fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml --locked --target aarch64-apple-darwin
+
+      - name: Build macOS Tauri packages
+        run: npm run tauri -- build --ci --target aarch64-apple-darwin --bundles app,dmg --config '{"build":{"beforeBuildCommand":null}}' -- --locked
+
+      - name: Ensure the build did not change app versions or locks
+        run: git diff --exit-code -- package.json package-lock.json Cargo.toml Cargo.lock src-tauri/Cargo.toml crates/mom-core/Cargo.toml crates/mom-http/Cargo.toml crates/mom-cli/Cargo.toml src-tauri/tauri.conf.json src-tauri/Info.plist src-tauri/native/macos-helper/Cargo.toml src-tauri/native/macos-helper/Cargo.lock
+
+      - name: Assert exact macOS app and DMG artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d 'target/aarch64-apple-darwin/release/bundle/macos/opencode-mom.app'
+          plist='target/aarch64-apple-darwin/release/bundle/macos/opencode-mom.app/Contents/Info.plist'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "${APP_VERSION%%-*}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "${APP_VERSION/-beta./b}"
+          test -f "target/aarch64-apple-darwin/release/bundle/dmg/opencode-mom_${APP_VERSION}_aarch64.dmg"
+          mkdir -p release-assets
+          cp "target/aarch64-apple-darwin/release/bundle/dmg/opencode-mom_${APP_VERSION}_aarch64.dmg" release-assets/
+
+      - name: Archive macOS app for release
+        if: inputs.ref != ''
+        shell: bash
+        run: |
+          tar -czf "release-assets/opencode-mom_${APP_VERSION}_aarch64.app.tar.gz" \
+            -C target/aarch64-apple-darwin/release/bundle/macos opencode-mom.app
+
+      - name: Upload macOS Tauri evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: opencode-mom-tauri-macos-${{ needs.frontend.outputs.version }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.ref != '' && 14 || 3 }}
+          overwrite: true
 
   native-package-windows:
     name: Windows Tauri package
@@ -289,231 +394,6 @@ jobs:
           retention-days: ${{ inputs.ref != '' && 14 || 3 }}
           overwrite: true
 
-  native-package-macos:
-    name: macOS Tauri package
-    needs: [changes, frontend]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: macos-15
-    timeout-minutes: 60
-    env:
-      APP_VERSION: ${{ needs.frontend.outputs.version }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Setup Node 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22.23.0'
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Setup Rust 1.96.0 with Clippy
-        uses: dtolnay/rust-toolchain@1.96.0
-        with:
-          components: clippy
-          targets: aarch64-apple-darwin
-
-      - name: Cache Rust package outputs
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            src-tauri/native/macos-helper -> target
-          shared-key: native-package-aarch64-apple-darwin
-          cache-on-failure: true
-          cache-bin: false
-          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Download frontend build
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-${{ github.run_id }}
-          path: build/
-
-      - name: Verify downloaded frontend build
-        run: test -f build/index.html
-
-      - name: Fetch macOS helper dependencies
-        run: cargo fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml --locked --target aarch64-apple-darwin
-
-      - name: Build macOS Tauri packages
-        run: npm run tauri -- build --ci --target aarch64-apple-darwin --bundles app,dmg --config '{"build":{"beforeBuildCommand":null}}' -- --locked
-
-      - name: Ensure the build did not change app versions or locks
-        run: git diff --exit-code -- package.json package-lock.json Cargo.toml Cargo.lock src-tauri/Cargo.toml crates/mom-core/Cargo.toml crates/mom-http/Cargo.toml crates/mom-cli/Cargo.toml src-tauri/tauri.conf.json src-tauri/Info.plist src-tauri/native/macos-helper/Cargo.toml src-tauri/native/macos-helper/Cargo.lock
-
-      - name: Assert exact macOS app and DMG artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -d 'target/aarch64-apple-darwin/release/bundle/macos/opencode-mom.app'
-          plist='target/aarch64-apple-darwin/release/bundle/macos/opencode-mom.app/Contents/Info.plist'
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "${APP_VERSION%%-*}"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "${APP_VERSION/-beta./b}"
-          test -f "target/aarch64-apple-darwin/release/bundle/dmg/opencode-mom_${APP_VERSION}_aarch64.dmg"
-          mkdir -p release-assets
-          cp "target/aarch64-apple-darwin/release/bundle/dmg/opencode-mom_${APP_VERSION}_aarch64.dmg" release-assets/
-
-      - name: Archive macOS app for release
-        if: inputs.ref != ''
-        shell: bash
-        run: |
-          tar -czf "release-assets/opencode-mom_${APP_VERSION}_aarch64.app.tar.gz" \
-            -C target/aarch64-apple-darwin/release/bundle/macos opencode-mom.app
-
-      - name: Upload macOS Tauri evidence
-        uses: actions/upload-artifact@v7
-        with:
-          name: opencode-mom-tauri-macos-${{ needs.frontend.outputs.version }}
-          path: release-assets/*
-          if-no-files-found: error
-          retention-days: ${{ inputs.ref != '' && 14 || 3 }}
-          overwrite: true
-
-  core-linux:
-    name: Linux mom-core checks
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Setup Rust 1.96.0 with Clippy
-        uses: dtolnay/rust-toolchain@1.96.0
-        with:
-          components: clippy
-
-      - name: Setup Rust 1.90.0 for MSRV
-        uses: dtolnay/rust-toolchain@1.90.0
-
-      - name: Cache mom-core outputs
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-          shared-key: core-linux
-          cache-on-failure: true
-          cache-bin: false
-          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
-
-      - name: Check mom-core
-        run: cargo +1.96.0 check --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Test mom-core
-        run: cargo +1.96.0 test --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Lint mom-core
-        run: cargo +1.96.0 clippy --manifest-path crates/mom-core/Cargo.toml --all-targets --locked -- -D warnings
-
-      - name: Check mom-core MSRV
-        run: cargo +1.90.0 check --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Check mom-core dependency tree
-        run: cargo +1.96.0 tree --manifest-path crates/mom-core/Cargo.toml --locked -e normal,build
-
-  core-macos:
-    name: macOS mom-core checks
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Setup Rust 1.96.0 with Clippy
-        uses: dtolnay/rust-toolchain@1.96.0
-        with:
-          components: clippy
-          targets: aarch64-apple-darwin
-
-      - name: Setup Rust 1.90.0 for MSRV
-        uses: dtolnay/rust-toolchain@1.90.0
-
-      - name: Cache mom-core outputs
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-          shared-key: core-macos
-          cache-on-failure: true
-          cache-bin: false
-          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
-
-      - name: Check mom-core
-        run: cargo +1.96.0 check --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Test mom-core
-        run: cargo +1.96.0 test --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Lint mom-core
-        run: cargo +1.96.0 clippy --manifest-path crates/mom-core/Cargo.toml --all-targets --locked -- -D warnings
-
-      - name: Check mom-core MSRV
-        run: cargo +1.90.0 check --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Check mom-core dependency tree
-        run: cargo +1.96.0 tree --manifest-path crates/mom-core/Cargo.toml --locked -e normal,build
-
-  core-windows:
-    name: Windows mom-core checks
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Setup Rust 1.96.0 with Clippy
-        uses: dtolnay/rust-toolchain@1.96.0
-        with:
-          components: clippy
-          targets: x86_64-pc-windows-msvc
-
-      - name: Setup Rust 1.90.0 for MSRV
-        uses: dtolnay/rust-toolchain@1.90.0
-
-      - name: Cache mom-core outputs
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-          shared-key: core-windows
-          cache-on-failure: true
-          cache-bin: false
-          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
-
-      - name: Check mom-core
-        run: cargo +1.96.0 check --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Test mom-core
-        run: cargo +1.96.0 test --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Lint mom-core
-        run: cargo +1.96.0 clippy --manifest-path crates/mom-core/Cargo.toml --all-targets --locked -- -D warnings
-
-      - name: Check mom-core MSRV
-        run: cargo +1.90.0 check --manifest-path crates/mom-core/Cargo.toml --locked
-
-      - name: Check mom-core dependency tree
-        run: cargo +1.96.0 tree --manifest-path crates/mom-core/Cargo.toml --locked -e normal,build
-
   portable-http-cli:
     name: Portable HTTP and CLI (${{ matrix.os }})
     needs: [changes, frontend]
@@ -523,7 +403,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -544,6 +424,26 @@ jobs:
           components: clippy
       - name: Setup Rust 1.90.0
         uses: dtolnay/rust-toolchain@1.90.0
+      - name: Cache portable Rust dependencies and compiled dependency outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          shared-key: portable-${{ runner.os }}-${{ runner.arch }}
+          prefix-key: ${{ format('v0-rust-{0}-{1}-{2}', '1.96.0', '1.90.0', hashFiles('Cargo.lock')) }}
+          cache-targets: true
+          cache-bin: false
+          cache-on-failure: false
+          save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Check mom-core
+        run: cargo +1.96.0 check --manifest-path crates/mom-core/Cargo.toml --locked
+      - name: Test mom-core
+        run: cargo +1.96.0 test --manifest-path crates/mom-core/Cargo.toml --locked
+      - name: Lint mom-core
+        run: cargo +1.96.0 clippy --manifest-path crates/mom-core/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Check mom-core MSRV
+        run: cargo +1.90.0 check --manifest-path crates/mom-core/Cargo.toml --locked
+      - name: Check mom-core dependency tree
+        run: cargo +1.96.0 tree --manifest-path crates/mom-core/Cargo.toml --locked -e normal,build
       - name: Check mom-http
         run: cargo +1.96.0 check --manifest-path crates/mom-http/Cargo.toml --locked
       - name: Test mom-http
@@ -595,44 +495,9 @@ jobs:
           cargo +1.96.0 tree --manifest-path crates/mom-cli/Cargo.toml --locked -e normal,build > cli-deps.txt
           if grep -Ei '(^|[^[:alnum:]_-])(tauri|wry|macos-helper)([[:space:]]|$)' cli-deps.txt; then exit 1; fi
 
-  desktop-safety-windows:
-    name: Windows desktop HTTP safety
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: windows-2022
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.96.0
-      - name: Enumerate required native safety cases
-        run: |
-          set -euo pipefail
-          cargo test --manifest-path src-tauri/Cargo.toml --features native-safety-test --test native_http_safety --locked -- --list > native-safety-list.txt
-          printf '%s\n' \
-            'bootstrap_accepts_native_labels_and_origins_but_rejects_foreign_port_and_userinfo_then_closes: test' \
-            'management_bind_fails_fast_when_port_already_occupied: test' \
-            'persist_failure_with_parent_as_file_leaves_snapshot_and_generations_unchanged_without_finish: test' \
-            'preparation_busy_leaves_target_absent_snapshot_and_all_generations_unchanged_not_dispatched: test' \
-            'repeated_bootstrap_for_same_window_does_not_exhaust_session_pool: test' \
-            'successful_target_commits_before_finish_with_generations_incremented_and_no_transition_lock: test' | sort > expected-safety-list.txt
-          grep ': test$' native-safety-list.txt | sort > actual-safety-list.txt
-          diff -u expected-safety-list.txt actual-safety-list.txt
-      - name: Run required native safety cases
-        run: |
-          set -euo pipefail
-          cargo test --manifest-path src-tauri/Cargo.toml --features native-safety-test --test native_http_safety --locked -- --test-threads=1 | tee native-safety-results.txt
-          grep -E '^test result: ok\. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' native-safety-results.txt
-
   tauri-windows:
     name: Tauri Windows required gate
-    needs: [changes, frontend, core-linux, core-macos, core-windows, portable-http-cli, desktop-safety-windows, native-checks-windows, native-package-windows,
-      rust-msrv]
+    needs: [changes, frontend, portable-http-cli, native-checks-windows, native-package-windows, native-checks-macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -643,14 +508,10 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
-          CORE_LINUX_RESULT: ${{ needs.core-linux.result }}
-          CORE_MACOS_RESULT: ${{ needs.core-macos.result }}
-          CORE_WINDOWS_RESULT: ${{ needs.core-windows.result }}
           PORTABLE_RESULT: ${{ needs.portable-http-cli.result }}
-          DESKTOP_SAFETY_RESULT: ${{ needs.desktop-safety-windows.result }}
           CHECKS_RESULT: ${{ needs.native-checks-windows.result }}
           PACKAGE_RESULT: ${{ needs.native-package-windows.result }}
-          MSRV_RESULT: ${{ needs.rust-msrv.result }}
+          MACOS_RUST_RESULT: ${{ needs.native-checks-macos.result }}
         run: |
           set -euo pipefail
           test "$CHANGES_RESULT" = success
@@ -659,17 +520,13 @@ jobs:
             false) expected=skipped ;;
             *) echo 'Missing or invalid code-change output' >&2; exit 1 ;;
           esac
-          for core in "$CORE_LINUX_RESULT" "$CORE_MACOS_RESULT" "$CORE_WINDOWS_RESULT"; do
-            test "$core" = "$expected"
-          done
-          for result in "$FRONTEND_RESULT" "$PORTABLE_RESULT" "$DESKTOP_SAFETY_RESULT" "$CHECKS_RESULT" "$PACKAGE_RESULT" "$MSRV_RESULT"; do
+          for result in "$FRONTEND_RESULT" "$PORTABLE_RESULT" "$CHECKS_RESULT" "$PACKAGE_RESULT" "$MACOS_RUST_RESULT"; do
             test "$result" = "$expected"
           done
 
   tauri-macos:
     name: Tauri macOS required gate
-    needs: [changes, frontend, core-linux, core-macos, core-windows, portable-http-cli, desktop-safety-windows, native-checks-macos, native-package-macos,
-      rust-msrv]
+    needs: [changes, frontend, portable-http-cli, native-checks-windows, native-checks-macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -680,14 +537,9 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
-          CORE_LINUX_RESULT: ${{ needs.core-linux.result }}
-          CORE_MACOS_RESULT: ${{ needs.core-macos.result }}
-          CORE_WINDOWS_RESULT: ${{ needs.core-windows.result }}
           PORTABLE_RESULT: ${{ needs.portable-http-cli.result }}
-          DESKTOP_SAFETY_RESULT: ${{ needs.desktop-safety-windows.result }}
-          CHECKS_RESULT: ${{ needs.native-checks-macos.result }}
-          PACKAGE_RESULT: ${{ needs.native-package-macos.result }}
-          MSRV_RESULT: ${{ needs.rust-msrv.result }}
+          CHECKS_RESULT: ${{ needs.native-checks-windows.result }}
+          MACOS_RUST_RESULT: ${{ needs.native-checks-macos.result }}
         run: |
           set -euo pipefail
           test "$CHANGES_RESULT" = success
@@ -696,54 +548,6 @@ jobs:
             false) expected=skipped ;;
             *) echo 'Missing or invalid code-change output' >&2; exit 1 ;;
           esac
-          for core in "$CORE_LINUX_RESULT" "$CORE_MACOS_RESULT" "$CORE_WINDOWS_RESULT"; do
-            test "$core" = "$expected"
-          done
-          for result in "$FRONTEND_RESULT" "$PORTABLE_RESULT" "$DESKTOP_SAFETY_RESULT" "$CHECKS_RESULT" "$PACKAGE_RESULT" "$MSRV_RESULT"; do
+          for result in "$FRONTEND_RESULT" "$PORTABLE_RESULT" "$CHECKS_RESULT" "$MACOS_RUST_RESULT"; do
             test "$result" = "$expected"
           done
-
-  rust-msrv:
-    name: Rust minimum supported versions
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Setup helper Rust 1.77.2
-        uses: dtolnay/rust-toolchain@1.77.2
-
-      - name: Setup backend Rust 1.90.0
-        uses: dtolnay/rust-toolchain@1.90.0
-
-      - name: Cache Rust build outputs
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            src-tauri/native/macos-helper -> target
-          cache-on-failure: true
-          cache-bin: false
-          save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}
-
-      - name: Fetch macOS helper dependencies
-        run: cargo +1.90.0 fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml --locked --target aarch64-apple-darwin
-
-      - name: Fetch macOS helper dependencies for MSRV
-        run: cargo +1.77.2 fetch --manifest-path src-tauri/native/macos-helper/Cargo.toml --locked --target aarch64-apple-darwin
-
-      - name: Check Rust backend MSRV
-        run: cargo +1.90.0 check --manifest-path src-tauri/Cargo.toml --all-targets --locked
-
-
-      - name: Check macOS helper MSRV
-        run: cargo +1.77.2 check --manifest-path src-tauri/native/macos-helper/Cargo.toml --all-targets --offline --locked
-
-      - name: Test macOS helper MSRV
-        run: cargo +1.77.2 test --manifest-path src-tauri/native/macos-helper/Cargo.toml --offline --locked

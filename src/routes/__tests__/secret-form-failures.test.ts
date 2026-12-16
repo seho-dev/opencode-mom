@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import type { CommandAdapter } from '$src/config/adapter.js';
 import { type ConfigStore, createConfigStore } from '$src/config/store.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
-import type { ProviderDef } from '$src/types/providers.js';
+import type { ProviderDef, ProviderSection } from '$src/types/providers.js';
 import EditModelPage from '../models/[id]/edit/+page.svelte';
 import NewModelPage from '../models/new/+page.svelte';
 import EditProviderPage from '../providers/[id]/edit/+page.svelte';
@@ -107,7 +107,16 @@ async function failingStore() {
     updateModelFields: write,
     getProviderEditor: vi.fn().mockResolvedValue(providerEditor()),
     getModelEditor: vi.fn().mockResolvedValue(modelEditor()),
-    getProviderSection: vi.fn(),
+    getProviderSection: vi.fn((_id: string, _revision: string, section: ProviderSection) =>
+      Promise.resolve(
+        {
+          package: provider.package,
+          base_url: provider.settings?.baseURL,
+          api_key: provider.settings?.apiKey,
+          headers: provider.headers,
+        }[section] ?? null,
+      ),
+    ),
     getModelSection: vi.fn(),
   };
   const config = createConfigStore(adapter as unknown as CommandAdapter, false, false);
@@ -160,17 +169,14 @@ test.each(['new', 'edit'] as const)('%s provider keeps failed credentials local 
   });
   // Sections the user never touched are never sent as clears.
   expect(Object.values(fields).some((operation) => (operation as { op: string }).op === 'clear')).toBe(false);
-  // Saved values never reach the DOM; only the user's own typed secrets stay in the draft.
+  // After a failed save, credentials stay in the mounted form and out of shared state.
   expect(screen.getByLabelText<HTMLInputElement>('API key').value).toBe(key);
-  expect(screen.getByRole('textbox', { name: 'Headers' }).textContent).toBe('');
-  expect(document.body.textContent).not.toContain('saved-key');
-  expect(document.body.textContent).not.toContain('saved-provider-header');
-  expectPrivateFailure(config, operation, [key, header]);
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Headers' }).value).toBe(headers);
+  expectPrivateFailure(config, operation, [key, header, 'saved-key', 'saved-provider-header']);
 
   mounted.unmount();
   expectPrivateFailure(config, operation, [key, header]);
-  // Unmount drops the local draft: the reopened form shows no persisted secret.
-  expect(document.body.textContent).not.toContain(key);
+  expect(screen.queryByDisplayValue(key)).toBeNull();
 });
 
 test.each(['new', 'edit'] as const)('%s model keeps failed secrets local until unmount', async (mode) => {

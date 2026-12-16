@@ -8,6 +8,8 @@ Source-relative paths below are relative to `src/routes/`, not this docs directo
 
 - **Forms**: Provider/model/agent/group editors use TanStack Form with Zod; MCP/skill editors retain full JSON/Markdown drafts. `ModelForm` delegates persistence through `onSave`.
 
+- **Provider editing**: In `edit` mode the provider form reads existing values through revision-gated section reads (`getProviderSection(id, revision, section)`), pre-populates the form with them, and masks the API key by default. The provider editor renders no per-field action bars: unchanged values are omitted from the update payload, changed inputs are sent as replacements, and emptying a configured field clears it on explicit save.
+
 ## Navigation and immutable edit drafts
 
 - **Navigation**: Use links for route entry and `goto` from `$app/navigation` after successful saves; read IDs through `$app/state`. Model/agent/MCP/skill links encode identifiers with `encodeURIComponent`. Group copy opens `/groups/new?copyFrom=<encoded-source-id>` and custom model copy opens `/models/new?copyFrom=<encoded-provider-model-ref>` without writing until explicit save.
@@ -16,10 +18,7 @@ Source-relative paths below are relative to `src/routes/`, not this docs directo
 
 - **Model copying and formatting**: Custom model copying opens a detached in-memory draft with the source provider preselected (still editable) and an initial collision-free ID (`-copy`, `-copy-2`) within that source provider. Known model fields (capabilities, limits, pricing, settings, headers, variants) are deep-copied, source models remain untouched, and built-in catalog models remain read-only since the service catalog does not expose full editable definitions. Each variant row editor requires a single JSON object with override keys (excluding `id`, e.g. `{"settings":{"reasoningEffort":"high"}}`), not a variants array.
 
-- **Partial-update field actions (`FieldIntentActions`)**: Provider and model editors track per-field intent (`preserve` / `replace` / `clear`) via the shared `FieldIntentActions` bar (`src/components/FieldIntentActions.svelte`), mapping to `FieldOp<T>` (`{ op: 'preserve' } | { op: 'replace'; value: T } | { op: 'clear' }`):
-  - `new` mode: `FieldIntentActions` is hidden because every field already starts at its default baseline; partial-update hints (`editor.replaceMetadataHint`, `editor.replaceObjectHint`, `editor.replaceVariantsHint`) are gated off when `mode === 'new'`.
-  - `edit` mode: shows `Clear {field}` (`{ op: 'clear' }`) and `Keep existing` (resets intent to `preserve`, omitting the field / `{ op: 'preserve' }` on save).
-  - `copy` mode: shows `Clear {field}` (`{ op: 'clear' }`) and `Discard changes` (resets the draft field back to the copied source baseline with `preserve` intent).
+- **Model runtime sections**: The model editor has no per-field action bars. Runtime sections (options/settings, headers, variants) are read on demand through revision-gated section reads (`getModelSection(ref, revision, section)`); in `edit` and `copy` mode each section exposes a `Load existing {field}` action and stays disabled while the model already has that section and it is not loaded yet. Loaded sections keep their stored value (`preserve`, omitted on save) until edited, and edits are sent as replacements. In `copy` mode a section missing on the source becomes `clear`, and the copy cannot be saved until every present runtime section has been loaded.
 
 - **Optional fields**: Omit unset optional form values instead of writing `null`, including provider options, model numeric fields, and group variants. Group saves also normalize blank variants to absence. Preserve explicit zero/false values, required nullable group/selection fields, and user-authored JSON nulls; full-document MCP/skill editors retain their document content rather than recursively stripping values.
 

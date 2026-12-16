@@ -633,7 +633,8 @@ export const en = {
   'providers.hideApiKey': 'Hide API key',
   'providers.headersLabel': 'Headers',
   'providers.headersHint': 'Optional request headers (JSON object).',
-  'providers.keepKeyHint': 'Blank leaves the saved key unchanged. Use Clear to remove it.',
+  'providers.editHeadersHint':
+    'Edits replace the whole JSON object. Enter {} to save an empty object, or leave the field blank to remove it.',
   'providers.saveProvider': 'Save provider',
   'providers.saveChanges': 'Save changes',
   'providers.notFound': 'The provider does not exist or has not been loaded yet.',
@@ -719,16 +720,9 @@ export const en = {
 
   'editor.configured': 'Configured',
   'editor.notSet': 'Not set',
-  'editor.preserved': 'Existing value kept',
-  'editor.willReplace': 'Will replace on save',
-  'editor.willClear': 'Will remove on save',
   'editor.loadField': 'Load existing {field}',
-  'editor.clearField': 'Clear {field}',
-  'editor.keepExisting': 'Keep existing',
-  'editor.discardChanges': 'Discard changes',
   'editor.savedNavigationFailed':
     'Saved, but the directory could not be opened. Return to the directory; do not save again.',
-  'editor.replaceMetadataHint': 'Editing replaces this section; Clear removes it.',
   'editor.loadFailed': 'Could not load this editor. Retry to read the current configuration.',
   'editor.sectionFailed':
     'Could not load the saved value. Your draft is unchanged. If the source changed, leave and reopen the editor.',
@@ -736,10 +730,6 @@ export const en = {
     'Save failed. Your draft is kept in this form. If the source changed, leave and reopen the editor; it is not merged automatically.',
   'editor.uncertainSave':
     'The save result could not be confirmed. Your draft is kept here. Inspect the configuration before saving again; this form will not resubmit.',
-  'editor.replaceObjectHint':
-    'Editing replaces this entire object, including removal of keys you leave out. {} saves an empty object; Clear removes the field.',
-  'editor.replaceVariantsHint':
-    'Editing replaces the entire variants list. Omitted rows are removed. Clear removes the variants field.',
   'editor.copyRuntimeHint':
     'Load the source runtime values before copying, or use Clear for each section you do not want to copy. Saving stays unavailable until every existing section is resolved.',
   'editor.loadCopyRuntime': 'Load source runtime values to copy',

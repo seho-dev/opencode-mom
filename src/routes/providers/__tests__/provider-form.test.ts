@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { ConfigStore } from '$src/config/store.svelte.js';
 import Harness from '$src/test-utils/harness.svelte';
-import type { ProviderEditor, ProviderFields } from '$src/types/providers.js';
+import type { ProviderEditor, ProviderFields, ProviderSection } from '$src/types/providers.js';
 import EditProviderPage from '../[id]/edit/+page.svelte';
 import NewProviderPage from '../new/+page.svelte';
 
@@ -16,10 +16,6 @@ vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: { params, url: new URL('http://localhost/providers/new') } }));
 vi.mock('$src/shell/toast.svelte.js', () => ({ toast }));
 
-// ProviderSummary never carries the configured package: it can itself be a secret, so the summary
-// only reports presence and the value is loaded through an authenticated section read.
-
-/** First argument of the first recorded call: the assertions already prove the call happened. */
 /** Argument `index` of the first recorded call: the assertions already prove the call happened. */
 function firstCall<T>(spy: { mock: { calls: unknown[][] } }, index = 0): T {
   const call = (spy.mock.calls as unknown as unknown[][])[0] as unknown[];
@@ -40,6 +36,13 @@ const editor = (overrides: Record<string, unknown> = {}): ProviderEditor => ({
   revision: 'rev-1',
 });
 
+const savedSections = {
+  package: '@opencode/ai/providers/openai-compatible',
+  api_key: 'sk-example-saved-key',
+  base_url: 'https://saved.example.com/v1',
+  headers: { 'X-Provider': 'example' },
+};
+
 function configWith(source: ProviderEditor | Error = editor()) {
   const createProvider = vi.fn().mockResolvedValue(editor());
   const updateProvider = vi.fn().mockResolvedValue(editor());
@@ -47,7 +50,9 @@ function configWith(source: ProviderEditor | Error = editor()) {
     if (source instanceof Error) return Promise.reject(source);
     return Promise.resolve(source);
   });
-  const getProviderSection = vi.fn();
+  const getProviderSection = vi.fn((_id: string, _revision: string, section: ProviderSection) =>
+    Promise.resolve(savedSections[section]),
+  );
   const config = {
     preferences: { locale: 'en', theme: 'dark' },
     providers: [],
@@ -151,25 +156,33 @@ test('new provider never clears secrets it was not given', async () => {
   expect(Object.values(fields).some((operation) => operation?.op === 'clear')).toBe(false);
 });
 
-test('edit keeps name immutable and sends only what the user opened or changed', async () => {
-  const source = editor();
-  const { config, updateProvider, getProviderSection } = configWith(source);
-  getProviderSection.mockResolvedValue('sk-live-secret');
+test('edit loads saved values, keeps the name immutable, and sends only changed inputs', async () => {
+  const { config, updateProvider, getProviderSection } = configWith();
 
   mount(EditProviderPage, config);
 
-  await waitFor(() => expect(screen.getByRole('textbox', { name: /Name/ })).not.toBeNull());
-  const name = screen.getByRole('textbox', { name: /Name/ }) as HTMLInputElement;
+  const baseUrl = (await screen.findByDisplayValue(savedSections.base_url)) as HTMLInputElement;
+  const name = screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
+  const adapter = screen.getByRole('combobox', { name: 'Adapter package' }) as HTMLInputElement;
+  const apiKey = screen.getByLabelText('API key') as HTMLInputElement;
+  const headers = screen.getByRole('textbox', { name: 'Headers' }) as HTMLTextAreaElement;
+
   expect(name.disabled).toBe(true);
   expect(name.value).toBe('existing');
-  // The saved key is never rendered: the summary only reports that one exists.
-  expect(screen.queryByDisplayValue('sk-live-secret')).toBeNull();
+  expect(adapter.value).toBe(savedSections.package);
+  expect(apiKey.value).toBe(savedSections.api_key);
+  expect(apiKey.type).toBe('password');
+  expect(JSON.parse(headers.value)).toEqual(savedSections.headers);
+  expect(getProviderSection).toHaveBeenCalledTimes(4);
+  for (const section of Object.keys(savedSections)) {
+    expect(getProviderSection).toHaveBeenCalledWith('existing', 'rev-1', section);
+  }
+  expect(screen.queryByRole('button', { name: /^Load existing\b/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Clear\b/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Keep existing' })).toBeNull();
+  expect(screen.queryByText('Existing value kept')).toBeNull();
 
-  // Unloaded sections stay preserved even after touching another field.
-  await fireEvent.input(screen.getByRole('textbox', { name: 'Base URL' }), {
-    target: { value: 'https://new.example.com' },
-  });
-  await fireEvent.input(screen.getByRole('combobox', { name: 'Adapter package' }), { target: { value: '' } });
+  await fireEvent.input(baseUrl, { target: { value: 'https://new.example.com' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
   await waitFor(() => expect(updateProvider).toHaveBeenCalledOnce());
@@ -181,81 +194,50 @@ test('edit keeps name immutable and sends only what the user opened or changed',
   expect(goto).toHaveBeenCalledWith('/providers');
 });
 
-test('edit never renders the configured package, even when it looks like a plain npm specifier', async () => {
-  // A package string is arbitrary user data and can be a secret; only an explicit section read may show it.
-  const packageCanary = 'sk-canary-package';
-  const source = editor({ package: null, hasPackage: true });
+test('edit leaves absent inputs empty and omits them and unchanged values on save', async () => {
+  const source = editor({ hasApiKey: false, hasBaseUrl: false, hasHeaders: false });
   const { config, updateProvider, getProviderSection } = configWith(source);
-  getProviderSection.mockResolvedValue(packageCanary);
 
   mount(EditProviderPage, config);
-  await screen.findByRole('button', { name: 'Load existing Adapter package' });
+  await screen.findByDisplayValue(savedSections.package);
+  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+  expect((screen.getByRole('textbox', { name: 'Base URL' }) as HTMLInputElement).value).toBe('');
+  expect((screen.getByRole('textbox', { name: 'Headers' }) as HTMLTextAreaElement).value).toBe('');
+  expect(getProviderSection).toHaveBeenCalledOnce();
+  expect(getProviderSection).toHaveBeenCalledWith('existing', 'rev-1', 'package');
 
-  const npm = screen.getByRole('combobox', { name: 'Adapter package' }) as HTMLInputElement;
-  expect(npm.value).toBe('');
-  expect(document.body.textContent).not.toContain(packageCanary);
-  expect(document.body.innerHTML).not.toContain(packageCanary);
-
-  await fireEvent.click(screen.getByRole('button', { name: 'Load existing Adapter package' }));
-  await waitFor(() => expect(getProviderSection).toHaveBeenCalledWith('existing', 'rev-1', 'package'));
-  await waitFor(() =>
-    expect((screen.getByRole('combobox', { name: 'Adapter package' }) as HTMLInputElement).value).toBe(packageCanary),
-  );
-
-  // Loading is read-only: the untrusted value is never written back implicitly.
   await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(updateProvider).toHaveBeenCalledOnce());
   expect(firstCall<{ fields: ProviderFields }>(updateProvider).fields).toEqual({});
 });
 
-test('edit loads a secret section on demand and clears it only when asked', async () => {
-  const source = editor();
-  const { config, updateProvider, getProviderSection } = configWith(source);
-  getProviderSection.mockResolvedValue('sk-live-secret');
+test('edit clears a saved API key only after the input is emptied and saved', async () => {
+  const { config, updateProvider } = configWith();
 
   mount(EditProviderPage, config);
-  await screen.findByRole('button', { name: 'Load existing API key' });
-
-  await fireEvent.click(screen.getByRole('button', { name: 'Load existing API key' }));
-  await waitFor(() => expect(getProviderSection).toHaveBeenCalledWith('existing', 'rev-1', 'api_key'));
-  await waitFor(() => expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('sk-live-secret'));
-  expect((screen.getByLabelText('API key') as HTMLInputElement).type).toBe('password');
-
-  // Loading is read-only.
+  const apiKey = await screen.findByDisplayValue(savedSections.api_key);
+  await fireEvent.input(apiKey, { target: { value: '' } });
+  expect(updateProvider).not.toHaveBeenCalled();
   await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
   await waitFor(() => expect(updateProvider).toHaveBeenCalledOnce());
-  expect(firstCall<{ fields: ProviderFields }>(updateProvider).fields).toEqual({});
-
-  // A completed save locks the form; reopening it starts a fresh draft.
-  cleanup();
-  const reopened = configWith(editor());
-  reopened.getProviderSection.mockResolvedValue('sk-live-secret');
-  mount(EditProviderPage, reopened.config);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Clear API key' }));
-  await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-
-  await waitFor(() => expect(reopened.updateProvider).toHaveBeenCalledOnce());
-  expect(firstCall<{ fields: ProviderFields }>(reopened.updateProvider).fields).toEqual({ apiKey: { op: 'clear' } });
+  expect(firstCall<{ fields: ProviderFields }>(updateProvider).fields).toEqual({ apiKey: { op: 'clear' } });
 });
 
-test('edit reports a failed section load without dropping the draft', async () => {
-  const { config, updateProvider, getProviderSection } = configWith(editor());
-  getProviderSection.mockRejectedValue(new Error('source changed'));
+test('edit reports a failed section load in a single banner and retries the read', async () => {
+  const { config, updateProvider, getProviderSection } = configWith();
+  getProviderSection.mockRejectedValueOnce(new Error('source changed'));
 
   mount(EditProviderPage, config);
-  await screen.findByRole('button', { name: 'Load existing Headers' });
+  const banner = await screen.findByRole('alert');
+  expect(banner.textContent).toContain('Could not load this editor. Retry to read the current configuration.');
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
 
-  await fireEvent.input(screen.getByRole('textbox', { name: 'Base URL' }), { target: { value: 'https://draft' } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Load existing Headers' }));
+  await fireEvent.click(within(banner).getByRole('button', { name: 'Retry' }));
 
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Could not load the saved value'));
-  expect((screen.getByRole('textbox', { name: 'Base URL' }) as HTMLInputElement).value).toBe('https://draft');
-
-  await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  await waitFor(() => expect(updateProvider).toHaveBeenCalledOnce());
-  expect(firstCall<{ fields: ProviderFields }>(updateProvider).fields).toEqual({
-    baseUrl: { op: 'replace', value: 'https://draft' },
-  });
+  await screen.findByDisplayValue(savedSections.base_url);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(updateProvider).not.toHaveBeenCalled();
 });
 
 test.each(['not_applied', 'not_dispatched'] as const)(

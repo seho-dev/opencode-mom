@@ -58,7 +58,7 @@ $effect(() => {
     </div>
   {:else if source}
     {#key source}
-      <ProviderForm {source} />
+      <ProviderForm {source} onRetry={() => retry += 1} />
     {/key}
   {/if}
 </FormPage>

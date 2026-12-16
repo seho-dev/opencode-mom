@@ -13,9 +13,11 @@ const i18n = getI18n();
     <Tooltip.Trigger class="field-help-trigger" aria-label={i18n.t('common.helpAbout', { label })}>
       <HelpCircle size={13} aria-hidden="true" />
     </Tooltip.Trigger>
-    <Tooltip.Content side="top" class="field-help-content">
-      <span class="field-help-title">{label}</span>
-      <span class="field-help-text">{tip}</span>
-    </Tooltip.Content>
+    <Tooltip.Portal>
+      <Tooltip.Content side="top" class="field-help-content">
+        <span class="field-help-title">{label}</span>
+        <span class="field-help-text">{tip}</span>
+      </Tooltip.Content>
+    </Tooltip.Portal>
   </Tooltip.Root>
 </Tooltip.Provider>

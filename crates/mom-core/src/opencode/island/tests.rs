@@ -144,7 +144,7 @@ fn api_is_clone_send_sync_and_dtos_are_camel_case() {
     assert_eq!(serde_json::to_value(message).unwrap()["truncated"], false);
     assert_eq!(
         serde_json::to_value(IslandSnapshot::default()).unwrap(),
-        json!({"sessions":[],"permissions":[],"questions":[]})
+        json!({"sessions":[],"permissions":[],"questions":[],"unavailablePermissions":[],"unavailableQuestions":[]})
     );
 }
 
@@ -590,6 +590,81 @@ fn question() -> Value {
             "options":[{"value":"one","label":"One"},{"value":"two","label":"Two"}]},
         {"key":"custom","type":"string","custom":true,"options":[]}
     ]})
+}
+
+#[test]
+fn snapshot_keeps_running_sessions_and_each_successful_pending_endpoint() {
+    let permission_status = Arc::new(std::sync::atomic::AtomicU16::new(500));
+    let form_status = Arc::new(std::sync::atomic::AtomicU16::new(404));
+    let upstream_permission = permission_status.clone();
+    let upstream_form = form_status.clone();
+    let server = FakeApi::new(move |method, target, _, stream| {
+        assert_eq!(method, "GET");
+        let (status, data) = match target {
+            "/api/session?limit=20&order=desc&parentID=null" => (
+                200,
+                json!({"data":[session("ses_desktop","/Users/example/Desktop/project",None,30),session("ses_other","/other",None,20)]}),
+            ),
+            "/api/session/active" => (200, json!({"data":{"ses_desktop":{"type":"running"}}})),
+            "/api/session/ses_desktop/permission" => (
+                upstream_permission.load(Ordering::Relaxed),
+                json!({"data":[permission("ses_desktop")]}),
+            ),
+            "/api/session/ses_other/permission" => (200, json!({"data":[permission("ses_other")]})),
+            "/api/session/ses_desktop/form" => (
+                200,
+                json!({"data":[{
+                    "id":"frm_desktop","sessionID":"ses_desktop","title":"Question","fields":[]
+                }]}),
+            ),
+            "/api/session/ses_other/form" => {
+                (upstream_form.load(Ordering::Relaxed), json!({"data":[]}))
+            }
+            _ => panic!("unexpected route {target}"),
+        };
+        if status == 200 {
+            respond(stream, status, &data);
+        } else {
+            raw(stream, status, "", b"PRIVATE upstream EPERM");
+        }
+    });
+    let api = server.api();
+    run(async {
+        for (permission_code, form_code) in [(500, 404), (404, 500)] {
+            permission_status.store(permission_code, Ordering::Relaxed);
+            form_status.store(form_code, Ordering::Relaxed);
+            let snapshot = api.snapshot().await.unwrap();
+            assert_eq!(snapshot.unavailable_permissions, ["ses_desktop"]);
+            assert_eq!(snapshot.unavailable_questions, ["ses_other"]);
+            assert_eq!(snapshot.sessions.len(), 2);
+            assert_eq!(snapshot.sessions[0].id, "ses_desktop");
+            assert_eq!(snapshot.sessions[0].status, "running");
+            assert_eq!(snapshot.permissions.len(), 1);
+            assert_eq!(snapshot.permissions[0].session_id, "ses_other");
+            assert_eq!(snapshot.questions.len(), 1);
+            assert_eq!(snapshot.questions[0].session_id, "ses_desktop");
+        }
+
+        for (permission_code, form_code) in [(401, 404), (500, 403)] {
+            permission_status.store(permission_code, Ordering::Relaxed);
+            form_status.store(form_code, Ordering::Relaxed);
+            let error = api.snapshot().await.unwrap_err();
+            assert!(error.message.contains(if permission_code == 401 {
+                "HTTP 401"
+            } else {
+                "HTTP 403"
+            }));
+            assert!(!error.message.contains("PRIVATE"));
+        }
+
+        permission_status.store(200, Ordering::Relaxed);
+        form_status.store(200, Ordering::Relaxed);
+        let recovered = api.snapshot().await.unwrap();
+        assert!(recovered.unavailable_permissions.is_empty());
+        assert!(recovered.unavailable_questions.is_empty());
+        assert_eq!(recovered.permissions.len(), 2);
+        assert_eq!(recovered.questions.len(), 1);
+    });
 }
 
 #[test]

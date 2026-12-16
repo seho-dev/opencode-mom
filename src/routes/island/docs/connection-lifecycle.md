@@ -10,6 +10,8 @@ Source-relative paths below are relative to `src/routes/island/`, not this docs 
 
 - **QuestionForm**: Multiselect options/custom values use shared Checkbox with explicit `id`/`for`, Island gold styling and busy/read-only disabled props; preserve field keys/option values. Space toggles; Enter on either checkbox never submits. Keyboard/ARIA/explicit-answer regressions live in `../../components/checkbox/__tests__/checkbox.test.ts`.
 
+- **Unavailable permission readback**: If the replied session’s permission read is unavailable or the bounded snapshot omits the session and its request, keep the reply unconfirmed and allow confirmed requests from other sessions when no reply is in flight. A successful read of that session that omits the original request confirms its removal. If the request returns on a background read, it stays locked until an explicit Refresh successfully reads that session. Refresh checks state without resending a reply.
+
 ## Uncertain sends and explicit recovery
 
 - **Uncertain send confirmation**: Only explicit Refresh confirms an uncertain attempt from a public user message with the exact submission ID. Same text/assistant IDs prove nothing; 409 is not success.

@@ -52,12 +52,14 @@ const compactHovered = $derived(domHovered || nativeHovered);
 let compactFocused = $state(false);
 let detailsOpen = $state(false);
 let permissionMenuKey = $state('');
-let permissionAttempt = $state<{
+type PermissionAttempt = {
   sessionId: string;
   id: string;
   status: 'replying' | 'checking' | 'pending' | 'uncertain';
   error: string;
-} | null>(null);
+};
+let permissionAttempt = $state<PermissionAttempt | null>(null);
+let unavailableAttempts = $state<PermissionAttempt[]>([]);
 let drafts = $state<
   Record<string, { text: string; id: string; uncertain: boolean; conflict: boolean; refreshed: boolean }>
 >({});
@@ -90,11 +92,17 @@ const pendingIds = $derived(
   new Set([...(snapshot?.permissions ?? []), ...(snapshot?.questions ?? [])].map((entry) => entry.sessionId)),
 );
 const pendingCount = $derived((snapshot?.permissions.length ?? 0) + (snapshot?.questions.length ?? 0));
+const unavailablePermissions = $derived(snapshot?.unavailablePermissions ?? []);
+const unavailableQuestions = $derived(snapshot?.unavailableQuestions ?? []);
+const unavailableIds = $derived(new Set([...unavailablePermissions, ...unavailableQuestions]));
 const sessions = $derived.by(() => {
   const entries = snapshot?.sessions ?? [];
 
   return entries
-    .filter((entry) => !entry.parentId || pendingIds.has(entry.id) || entry.status === 'running')
+    .filter(
+      (entry) =>
+        !entry.parentId || pendingIds.has(entry.id) || unavailableIds.has(entry.id) || entry.status === 'running',
+    )
     .sort((a, b) => priority(a) - priority(b) || b.updatedAt - a.updatedAt);
 });
 const selected = $derived(sessions.find((entry) => entry.id === selectedId));
@@ -140,6 +148,12 @@ const compactStatusLabel = $derived(
     : i18n.t('island.runningCount', { count: runningCount }),
 );
 const compactConnected = $derived(snapshot?.enabled === true && connection === 'connected');
+const partialPending = $derived(compactConnected && unavailableIds.size > 0);
+const pendingLabel = $derived.by(() => {
+  if (!partialPending) return i18n.t('island.pendingCount', { count: pendingCount });
+  if (pendingCount === 0) return i18n.t('island.pendingUnavailable');
+  return i18n.t('island.pendingPartial', { count: pendingCount });
+});
 const completionActive = $derived(compactConnected && completion !== null);
 const notificationLabel = $derived(
   hasCompactAttention
@@ -195,11 +209,23 @@ const compactCountsLabel = $derived(
   compactConnected
     ? i18n.t('island.compact.snapshotCounts', {
         sessions: compactSessionCount,
-        permissions: snapshot?.permissions.length ?? 0,
-        questions: snapshot?.questions.length ?? 0,
+        permissions: requestCount(snapshot?.permissions.length ?? 0, unavailablePermissions.length > 0, false),
+        questions: requestCount(snapshot?.questions.length ?? 0, unavailableQuestions.length > 0, false),
       })
     : i18n.t('island.compact.countsUnavailable'),
 );
+
+function requestCount(count: number, unavailable: boolean, capped = true) {
+  const known = capped && count > 99 ? '99+' : count;
+  if (!unavailable) return known;
+  return count ? `≥${known}` : '?';
+}
+
+function unavailableLabel(id: string) {
+  if (!unavailablePermissions.includes(id)) return i18n.t('island.questionsUnavailable');
+  if (!unavailableQuestions.includes(id)) return i18n.t('island.permissionsUnavailable');
+  return i18n.t('island.pendingUnavailable');
+}
 const running = $derived(snapshot?.enabled === true && connection === 'connected' && (runningCount ?? 0) > 0);
 const compactSession = $derived(snapshot?.sessions.find((entry) => entry.id === compactPermission?.sessionId));
 const compactIndex = $derived(
@@ -289,9 +315,22 @@ function syncPermission(result: IslandState, manual: boolean) {
 
   if (!result.enabled || result.connection !== 'connected' || permissionAttempt?.status === 'replying') return;
 
+  function readback(attempt: PermissionAttempt) {
+    if (result.permissions.some((entry) => samePermission(entry, attempt))) return 'present';
+    if (result.unavailablePermissions?.includes(attempt.sessionId)) return 'unavailable';
+    return result.sessions.some((session) => session.id === attempt.sessionId) ? 'removed' : 'unavailable';
+  }
+
+  unavailableAttempts = unavailableAttempts.filter((attempt) => {
+    const status = readback(attempt);
+    return status === 'unavailable' || (status === 'present' && !manual);
+  });
   if (permissionAttempt) {
-    if (!result.permissions.some((entry) => samePermission(entry, permissionAttempt))) permissionAttempt = null;
-    else if (manual) permissionAttempt = null;
+    const status = readback(permissionAttempt);
+    if (status === 'unavailable') {
+      unavailableAttempts = [...unavailableAttempts, permissionAttempt];
+      permissionAttempt = null;
+    } else if (status === 'removed' || manual) permissionAttempt = null;
     else if (permissionAttempt.status === 'checking') permissionAttempt.status = 'pending';
   }
 
@@ -307,6 +346,8 @@ function canReplyPermission(permission: IslandPermission) {
     connection === 'connected' &&
     !busy &&
     !permissionAttempt &&
+    !unavailablePermissions.includes(permission.sessionId) &&
+    !unavailableAttempts.some((attempt) => permission.sessionId === attempt.sessionId) &&
     snapshot.permissions.some((entry) => samePermission(entry, permission))
   );
 }
@@ -582,6 +623,7 @@ function resetConnection(generation: number) {
   messageSession = '';
   drafts = {};
   permissionAttempt = null;
+  unavailableAttempts = [];
   compactPermissionKey = '';
   permissionMenuKey = '';
   operationError = '';
@@ -1029,7 +1071,7 @@ onMount(() => {
           aria-label={i18n.t('island.peek')}
           aria-expanded={peeking}
           aria-controls={hasCompactAttention ? 'compact-permission-details' : 'compact-quick-area'}
-          aria-describedby={!peeking ? `compact-status-hint compact-counts-hint${!hasNotch ? ' compact-context-hint' : ''}${compactConnected && pendingCount ? ' compact-pending-hint' : ''}` : undefined}
+          aria-describedby={!peeking ? `compact-status-hint compact-counts-hint${!hasNotch ? ' compact-context-hint' : ''}${compactConnected && (pendingCount || partialPending) ? ' compact-pending-hint' : ''}` : undefined}
           aria-busy={resizing}
           onclick={() => revealDetails(true)}
         >
@@ -1063,7 +1105,7 @@ onMount(() => {
             aria-expanded={peeking}
             aria-controls={hasCompactAttention ? 'compact-permission-details' : 'compact-quick-area'}
             aria-label={i18n.t('island.statusControl')}
-            aria-describedby={`compact-status-hint${!peeking ? ` compact-counts-hint${!hasNotch ? ' compact-context-hint' : ''}` : ''}${compactConnected && pendingCount ? ' compact-pending-hint' : ''}${snapshot?.questions.length ? ' compact-questions-hint' : ''}`}
+            aria-describedby={`compact-status-hint${!peeking ? ` compact-counts-hint${!hasNotch ? ' compact-context-hint' : ''}` : ''}${compactConnected && (pendingCount || partialPending) ? ' compact-pending-hint' : ''}${snapshot?.questions.length ? ' compact-questions-hint' : ''}`}
             onclick={() => revealDetails(true)}
           >
             <span class="compact-status">
@@ -1080,22 +1122,22 @@ onMount(() => {
                 >
                 {#if notchedCompact}
                   <span class="wing-pending-count" class:attention={compactConnected && pendingCount > 0}
-                    >{compactConnected ? pendingCount > 99 ? '99+' : pendingCount : '—'}</span
+                    >{compactConnected ? requestCount(pendingCount, partialPending) : '—'}</span
                   >
                 {/if}
               </span>
               {#if !hasNotch && !peeking}
                 <span class="compact-metrics" aria-hidden="true">
-                  {#if compactConnected && snapshot?.permissions.length}
+                  {#if compactConnected && (snapshot?.permissions.length || unavailablePermissions.length)}
                     <span class="compact-metric compact-permission-total">
                       <ShieldCheck size={10} aria-hidden="true" />
-                      <span>{snapshot.permissions.length > 99 ? '99+' : snapshot.permissions.length}</span>
+                      <span>{requestCount(snapshot?.permissions.length ?? 0, unavailablePermissions.length > 0)}</span>
                     </span>
                   {/if}
-                  {#if compactConnected && snapshot?.questions.length}
+                  {#if compactConnected && (snapshot?.questions.length || unavailableQuestions.length)}
                     <span class="compact-metric compact-question-total">
                       <CircleQuestionMark size={10} aria-hidden="true" />
-                      <span>{snapshot.questions.length > 99 ? '99+' : snapshot.questions.length}</span>
+                      <span>{requestCount(snapshot?.questions.length ?? 0, unavailableQuestions.length > 0)}</span>
                     </span>
                   {/if}
                   <span class="compact-metric compact-session-total">
@@ -1113,10 +1155,8 @@ onMount(() => {
               {#if !hasNotch && !peeking}
                 <span id="compact-context-hint" class="sr-only">{compactContextLabel}</span>
               {/if}
-              {#if compactConnected && pendingCount}
-                <span id="compact-pending-hint" class="sr-only"
-                  >{i18n.t('island.pendingCount', { count: pendingCount })}</span
-                >
+              {#if compactConnected && (pendingCount || partialPending)}
+                <span id="compact-pending-hint" class="sr-only">{pendingLabel}</span>
               {/if}
             </span>
           </button>
@@ -1152,9 +1192,9 @@ onMount(() => {
               <ShieldCheck size={12} aria-hidden="true" />
               {#if compactError}
                 <span class="permission-error" role="alert" title={compactError}>{compactError}</span>
-              {:else if permissionAttempt}
+              {:else if permissionAttempt || unavailableAttempts.some((attempt) => attempt.sessionId === permission.sessionId)}
                 <span role="status"
-                  >{i18n.t(permissionAttempt.status === 'replying' ? 'island.replying' : 'island.permissionReadback')}</span
+                  >{i18n.t(permissionAttempt?.status === 'replying' ? 'island.replying' : 'island.permissionReadback')}</span
                 >
               {:else}
                 <span
@@ -1164,6 +1204,11 @@ onMount(() => {
                   {compactSession ? project(compactSession) : compactPermission.sessionId}
                   <span class="origin-divider">/</span>
                   {compactSession?.title || i18n.t('island.untitled')}
+                </span>
+              {/if}
+              {#if partialPending}
+                <span class="ml-auto shrink-0" role="status" title={i18n.t('island.partialRequests')}>
+                  {pendingLabel}<span class="sr-only">. {i18n.t('island.partialRequests')}</span>
                 </span>
               {/if}
             </div>
@@ -1249,6 +1294,12 @@ onMount(() => {
             <span>{i18n.t('island.quickArea')}</span>
             <span role="status">{compactStatusLabel}</span>
           </div>
+          {#if partialPending}
+            <p role="status" title={i18n.t('island.partialRequests')}>
+              {pendingLabel}
+              · {i18n.t('island.partialRequests')}
+            </p>
+          {/if}
           <p class:error={!!compactError} title={compactError || selected?.directory}>
             {compactError || (snapshot?.questions.length ? i18n.t('island.openQuestions') : selected?.title || i18n.t('island.noSessions'))}
           </p>
@@ -1270,8 +1321,8 @@ onMount(() => {
       <header class="content-arrival flex h-11 shrink-0 items-center justify-between gap-3 px-5">
         <div class="flex min-w-0 items-center gap-2">
           <h1 class="m-0 truncate text-[13px] font-semibold">{i18n.t('island.title')}</h1>
-          {#if pendingCount}
-            <span class="pending-badge">{i18n.t('island.pendingCount', { count: pendingCount })}</span>
+          {#if pendingCount || partialPending}
+            <span class="pending-badge">{pendingLabel}</span>
           {/if}
         </div>
         <div class="flex gap-1">
@@ -1300,6 +1351,9 @@ onMount(() => {
         {#if snapshot?.error}
           <span class="ml-2 break-words text-[#f0b3a9] [overflow-wrap:anywhere]">{snapshot.error}</span>
         {/if}
+        {#if partialPending}
+          <span class="ml-2">{i18n.t('island.partialRequests')}</span>
+        {/if}
       </div>
       {#if queryError || operationError || listenerError || permissionAttempt?.error}
         <p class="mx-5 my-2 shrink-0 break-words text-xs text-[#f0b3a9]" role="alert">
@@ -1327,6 +1381,9 @@ onMount(() => {
               <span class:attention={pendingIds.has(session.id)} class="mt-1.5 block text-[10px] text-[#b6b6bd]"
                 >{i18n.t(connection !== 'connected' ? 'island.session.unknown' : pendingIds.has(session.id) ? 'island.pending' : `island.session.${session.status}`)}</span
               >
+              {#if partialPending && unavailableIds.has(session.id)}
+                <span class="mt-1 block text-[10px] text-[#e3c787]">{unavailableLabel(session.id)}</span>
+              {/if}
             </button>
           {:else}
             <p class="m-0 p-3 text-xs leading-5 text-[#b6b6bd]">{i18n.t('island.noSessions')}</p>
@@ -1359,6 +1416,9 @@ onMount(() => {
                 aria-label={i18n.t('island.recentMessages')}
                 aria-busy={messagesLoading}
               >
+                {#if unavailableAttempts.some((attempt) => attempt.sessionId === selectedId)}
+                  <p class="my-2 text-[11px] text-[#e3c787]" role="status">{i18n.t('island.permissionReadback')}</p>
+                {/if}
                 {#each permissions as permission (`${permission.sessionId}/${permission.id}`)}
                   <article class="request-card">
                     <h3 class="m-0 text-[11px] font-semibold text-[#e3c787]">{i18n.t('island.permission')}</h3>

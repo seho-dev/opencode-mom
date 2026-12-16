@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use reqwest::{Method, RequestBuilder, Response};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -31,6 +31,8 @@ pub struct IslandSnapshot {
     pub sessions: Vec<IslandSession>,
     pub permissions: Vec<IslandPermission>,
     pub questions: Vec<IslandQuestion>,
+    pub unavailable_permissions: Vec<String>,
+    pub unavailable_questions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -248,14 +250,30 @@ impl IslandApi {
         path: &[&str],
         query: &[(&str, &str)],
     ) -> Result<T, AppError> {
+        self.read_with_availability(path, query, false)
+            .await?
+            .ok_or_else(|| failure("required API response unavailable"))
+    }
+
+    async fn read_with_availability<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &[&str],
+        query: &[(&str, &str)],
+        allow_unavailable: bool,
+    ) -> Result<Option<T>, AppError> {
         let response = self
             .request(Method::GET, path)?
             .query(query)
             .send()
             .await
             .map_err(request_error)?;
-        if response.status() != reqwest::StatusCode::OK {
-            return Err(failure(&format!("API HTTP {}", response.status().as_u16())));
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::NOT_FOUND | StatusCode::INTERNAL_SERVER_ERROR if allow_unavailable => {
+                self.connection.ensure_current()?;
+                return Ok(None);
+            }
+            status => return Err(failure(&format!("API HTTP {}", status.as_u16()))),
         }
 
         let value = transport::decode_json::<super::active::JsonObject<T>>(
@@ -265,7 +283,7 @@ impl IslandApi {
         .map(|value| value.0)?;
         self.connection.ensure_current()?;
 
-        Ok(value)
+        Ok(Some(value))
     }
 
     async fn write(&self, request: RequestBuilder) -> Result<(), AppError> {

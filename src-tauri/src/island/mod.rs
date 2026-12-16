@@ -50,6 +50,8 @@ pub(crate) struct IslandState {
     sessions: Vec<api::IslandSession>,
     permissions: Vec<api::IslandPermission>,
     questions: Vec<api::IslandQuestion>,
+    unavailable_permissions: Vec<String>,
+    unavailable_questions: Vec<String>,
     preferences: AppPreferences,
     notch_width: f64,
     top_inset: f64,
@@ -524,6 +526,8 @@ impl IslandService {
             sessions: Vec::new(),
             permissions: Vec::new(),
             questions: Vec::new(),
+            unavailable_permissions: Vec::new(),
+            unavailable_questions: Vec::new(),
             preferences: cache.preferences,
             notch_width: cache.notch_width,
             top_inset: cache.top_inset,
@@ -532,6 +536,8 @@ impl IslandService {
         state.sessions = snapshot.sessions.clone();
         state.permissions = snapshot.permissions.clone();
         state.questions = snapshot.questions.clone();
+        state.unavailable_permissions = snapshot.unavailable_permissions.clone();
+        state.unavailable_questions = snapshot.unavailable_questions.clone();
         state
     }
 

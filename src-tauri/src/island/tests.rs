@@ -655,8 +655,7 @@ fn coalescer_completion_deduplication_and_root_confirmation() {
     };
     cache.snapshot = Arc::new(IslandSnapshot {
         sessions: vec![root_a.clone(), child_b],
-        permissions: Vec::new(),
-        questions: Vec::new(),
+        ..Default::default()
     });
 
     let mut coalescer = Coalescer::default();
@@ -720,8 +719,7 @@ fn coalescer_completion_deduplication_and_root_confirmation() {
     };
     let new_snapshot = IslandSnapshot {
         sessions: vec![root_a, late_root],
-        permissions: Vec::new(),
-        questions: Vec::new(),
+        ..Default::default()
     };
 
     assert!(coalescer.publish(&mut cache, 7, 1, 1, new_snapshot));
@@ -768,8 +766,7 @@ fn coalescer_retains_newer_cached_snapshot_and_increments_completion_on_older_re
     };
     let newer_snapshot = Arc::new(IslandSnapshot {
         sessions: vec![newer_root],
-        permissions: Vec::new(),
-        questions: Vec::new(),
+        ..Default::default()
     });
     cache.snapshot = Arc::clone(&newer_snapshot);
 
@@ -789,11 +786,7 @@ fn coalescer_retains_newer_cached_snapshot_and_increments_completion_on_older_re
     assert!(coalescer.completions[0].root);
 
     // Stale generation rejected: no increment, no completed_events
-    let older_snapshot = IslandSnapshot {
-        sessions: Vec::new(),
-        permissions: Vec::new(),
-        questions: Vec::new(),
-    };
+    let older_snapshot = IslandSnapshot::default();
     assert!(!coalescer.publish(&mut cache, 6, 1, 3, older_snapshot.clone()));
     assert_eq!(cache.completion_sequence, 0);
     assert!(cache.completed_events.is_empty());
@@ -832,8 +825,7 @@ fn coalescer_retains_newer_cached_snapshot_and_increments_completion_on_older_re
     };
     let incoming_snapshot = IslandSnapshot {
         sessions: vec![incoming_root, incoming_child],
-        permissions: Vec::new(),
-        questions: Vec::new(),
+        ..Default::default()
     };
     let mut second_coalescer = Coalescer::default();
     second_coalescer.record(
@@ -959,6 +951,8 @@ fn public_state_is_camel_case_and_disabled_by_default() {
         sessions: Vec::new(),
         permissions: Vec::new(),
         questions: Vec::new(),
+        unavailable_permissions: Vec::new(),
+        unavailable_questions: Vec::new(),
         preferences: AppPreferences::default(),
         notch_width: 0.0,
         top_inset: 0.0,
@@ -1293,14 +1287,28 @@ fn state_snapshot_stays_coherent_after_cache_replacement() {
     let snapshot = {
         let mut cache = lock(&service.cache);
         cache.enabled = true;
-        assert!(cache.publish(0, 1, permission_snapshot()));
+        assert!(cache.publish(
+            0,
+            1,
+            IslandSnapshot {
+                unavailable_permissions: vec!["ses_b".into()],
+                unavailable_questions: vec!["ses_a".into()],
+                ..permission_snapshot()
+            }
+        ));
         Arc::clone(&cache.snapshot)
     };
     let state = service.state();
     assert!(Arc::ptr_eq(&snapshot, &lock(&service.cache).snapshot));
     assert_eq!(state.permissions[0].id, "per_pending");
+    let wire = serde_json::to_value(&state).unwrap();
+    assert_eq!(wire["unavailablePermissions"], serde_json::json!(["ses_b"]));
+    assert_eq!(wire["unavailableQuestions"], serde_json::json!(["ses_a"]));
     lock(&service.cache).stop();
-    assert!(service.state().permissions.is_empty());
+    let disabled = service.state();
+    assert!(disabled.permissions.is_empty());
+    assert!(disabled.unavailable_permissions.is_empty());
+    assert!(disabled.unavailable_questions.is_empty());
     assert_eq!(state.permissions[0].id, snapshot.permissions[0].id);
 }
 

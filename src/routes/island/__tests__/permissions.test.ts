@@ -15,6 +15,59 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: native.listen }));
 
 const { mount, peek, expand } = createHarness(native);
 
+test.each([0, 180])(
+  'partial pending state stays connected and restores exact counts after refresh (notch %s)',
+  async (notchWidth) => {
+    const initial = { ...state(), notchWidth, unavailablePermissions: ['running'], unavailableQuestions: ['running'] };
+    const view = mount({}, initial);
+    await screen.findByText('1 known pending');
+    expect(view.container.querySelector('main')?.getAttribute('data-state')).toBe('running');
+    expect(
+      view.container.querySelector(notchWidth ? '.wing-pending-count' : '.compact-permission-total span')?.textContent,
+    ).toBe('≥1');
+    if (!notchWidth) expect(view.container.querySelector('.compact-question-total span')?.textContent).toBe('?');
+    await peek();
+    expect(screen.getByText('git status')).toBeTruthy();
+    await expand();
+    expect(screen.getByText('Some requests couldn’t load. Refresh to check.')).toBeTruthy();
+    view.setState(state());
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await screen.findByText('1 pending');
+    expect(screen.queryByText('Some requests couldn’t load. Refresh to check.')).toBeNull();
+  },
+);
+
+test.each(['unavailable', 'omitted'])(
+  'permission readback stays unresolved when its session is %s',
+  async (readback) => {
+    const initial = state();
+    const other = { id: 'perm_other', sessionId: 'child', action: 'edit', resources: ['/child/file.ts'] };
+    const omitted = { ...initial, sessions: initial.sessions.filter((session) => session.id !== 'pending') };
+    const view = mount({}, initial);
+    await peek();
+    const partial = readback === 'omitted' ? omitted : { ...initial, unavailablePermissions: ['pending'] };
+    view.setState({ ...partial, permissions: [other] });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }));
+    await screen.findByText('/child/file.ts');
+    const allowOther = screen.getByRole<HTMLButtonElement>('button', { name: 'Allow once' });
+    expect(allowOther.disabled).toBe(false);
+    view.setState({ ...omitted, permissions: [] });
+    await fireEvent.click(allowOther);
+    await waitFor(() => expect(screen.queryByText('/child/file.ts')).toBeNull());
+    view.setState(initial);
+    native.handlers.get('island:changed')?.();
+    await screen.findByText('git status');
+    const recoveredAllow = screen.getByRole<HTMLButtonElement>('button', { name: 'Allow once' });
+    expect(recoveredAllow.disabled).toBe(true);
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(recoveredAllow.disabled).toBe(false));
+    expect(view.config.islandReplyPermission.mock.calls).toEqual([
+      ['pending', 'perm_1', 'once', 0],
+      ['child', 'perm_other', 'once', 0],
+    ]);
+  },
+);
+
 test('compact child approval captures exact IDs, locks double clicks and queue, and never expands or loads messages', async () => {
   const initial = state();
 

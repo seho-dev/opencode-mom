@@ -12,6 +12,8 @@ export interface IslandState {
   sessions: IslandSession[];
   permissions: IslandPermission[];
   questions: IslandQuestion[];
+  unavailablePermissions?: string[];
+  unavailableQuestions?: string[];
   preferences: AppPreferences;
   notchWidth: number;
   topInset: number;

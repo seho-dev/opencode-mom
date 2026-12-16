@@ -109,6 +109,13 @@ impl IslandApi {
         let pending: Data<Vec<Value>> = self
             .read(&["session", session_id, "permission"], &[])
             .await?;
+        Self::public_permissions(session_id, pending)
+    }
+
+    fn public_permissions(
+        session_id: &str,
+        pending: Data<Vec<Value>>,
+    ) -> Result<Vec<IslandPermission>, AppError> {
         if pending.data.len() > MAX_PENDING {
             return Err(failure("permission display limit exceeded"));
         }
@@ -150,8 +157,10 @@ impl IslandApi {
             .collect()
     }
 
-    async fn questions(&self, session_id: &str) -> Result<Vec<IslandQuestion>, AppError> {
-        let pending: Data<Vec<Value>> = self.read(&["session", session_id, "form"], &[]).await?;
+    fn public_questions(
+        session_id: &str,
+        pending: Data<Vec<Value>>,
+    ) -> Result<Vec<IslandQuestion>, AppError> {
         if pending.data.len() > MAX_PENDING {
             return Err(failure("form display limit exceeded"));
         }
@@ -293,13 +302,26 @@ impl IslandApi {
             .sessions
             .iter()
             .map(|session| async move {
-                let permissions = self.permissions(&session.id).await?;
-                let questions = self.questions(&session.id).await?;
+                let id = session.id.as_str();
+                let permissions = self
+                    .read_with_availability(&["session", id, "permission"], &[], true)
+                    .await?
+                    .map(|data| Self::public_permissions(id, data))
+                    .transpose()?;
+                let questions = self
+                    .read_with_availability(&["session", id, "form"], &[], true)
+                    .await?
+                    .map(|data| Self::public_questions(id, data))
+                    .transpose()?;
 
-                Ok((permissions, questions))
+                Ok((id, permissions, questions))
             })
             .collect();
-        bounded(pending, |(permissions, questions)| {
+        bounded(pending, |(id, permissions, questions)| {
+            let unavailable_permission = permissions.is_none().then_some(id);
+            let unavailable_question = questions.is_none().then_some(id);
+            let permissions = permissions.unwrap_or_default();
+            let questions = questions.unwrap_or_default();
             if snapshot.permissions.len()
                 + snapshot.questions.len()
                 + permissions.len()
@@ -309,15 +331,29 @@ impl IslandApi {
                 return Err(failure("pending request display limit exceeded"));
             }
             retained_bytes += encoded_len(&(&permissions, &questions))?;
+            for id in unavailable_permission
+                .into_iter()
+                .chain(unavailable_question)
+            {
+                retained_bytes += encoded_len(&id)? + 1;
+            }
             if retained_bytes > MAX_BYTES {
                 return Err(failure("snapshot retained byte limit exceeded"));
             }
             snapshot.permissions.extend(permissions);
             snapshot.questions.extend(questions);
+            snapshot
+                .unavailable_permissions
+                .extend(unavailable_permission.map(str::to_owned));
+            snapshot
+                .unavailable_questions
+                .extend(unavailable_question.map(str::to_owned));
 
             Ok(())
         })
         .await?;
+        snapshot.unavailable_permissions.sort_unstable();
+        snapshot.unavailable_questions.sort_unstable();
         let pending_ids: HashSet<_> = snapshot
             .permissions
             .iter()

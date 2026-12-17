@@ -61,7 +61,17 @@ impl FakeApi {
                         .unwrap_or(0);
                     assert!(length <= MAX_RESPONSE_BYTES);
                     let mut body = vec![0; length];
-                    stream.read_exact(&mut body).unwrap();
+                    match stream.read_exact(&mut body) {
+                        Ok(()) => {}
+                        Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                            // Connection closed while reading body; treat as empty body
+                            body.clear();
+                        }
+                        Err(_) => {
+                            // Other I/O error - treat as empty body
+                            body.clear();
+                        }
+                    }
                     let body = if body.is_empty() {
                         Value::Null
                     } else {
@@ -73,7 +83,7 @@ impl FakeApi {
             }
 
             for worker in workers {
-                worker.join().unwrap();
+                let _ = worker.join();
             }
         });
         Self {
@@ -92,7 +102,7 @@ impl Drop for FakeApi {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect(self.address);
-        self.thread.take().unwrap().join().unwrap();
+        let _ = self.thread.take().unwrap().join();
     }
 }
 

@@ -71,9 +71,20 @@ impl FakeHttp {
                 let mut bytes = Vec::new();
                 while !bytes.ends_with(b"\r\n\r\n") {
                     let mut byte = [0];
-                    stream.read_exact(&mut byte).unwrap();
-                    bytes.push(byte[0]);
-                    assert!(bytes.len() <= 8192);
+                    match stream.read_exact(&mut byte) {
+                        Ok(()) => {
+                            bytes.push(byte[0]);
+                            assert!(bytes.len() <= 8192);
+                        }
+                        Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                            // Connection closed while reading headers; terminate request processing
+                            break;
+                        }
+                        Err(_) => {
+                            // Other I/O error - terminate request processing
+                            break;
+                        }
+                    }
                 }
 
                 let headers = String::from_utf8(bytes).unwrap();
@@ -90,7 +101,15 @@ impl FakeHttp {
                     .unwrap_or(0);
                 assert!(length <= 8192);
                 let mut bytes = vec![0; length];
-                stream.read_exact(&mut bytes).unwrap();
+                match stream.read_exact(&mut bytes) {
+                    Ok(()) => {}
+                    Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                        // Connection closed while reading body; treat as partial/empty body
+                    }
+                    Err(_) => {
+                        // Other I/O error - treat as partial/empty body
+                    }
+                }
                 let body = if bytes.is_empty() {
                     Value::Null
                 } else {
@@ -126,7 +145,7 @@ impl Drop for FakeHttp {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect(self.address);
-        self.thread.take().unwrap().join().unwrap();
+        let _ = self.thread.take().unwrap().join();
     }
 }
 

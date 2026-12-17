@@ -96,7 +96,10 @@ async function failingStore() {
   );
   const adapter = {
     loadAppState: vi.fn().mockResolvedValue({
-      providers: [structuredClone(provider)],
+      // The backend answers /state with provider summaries, so no credential ever
+      // travels in this payload. Saved values reach the form through
+      // getProviderSection instead.
+      providers: [structuredClone(providerEditor().summary)],
       agents: [],
       groups: [],
       preferences: { locale: 'en', theme: 'dark' },

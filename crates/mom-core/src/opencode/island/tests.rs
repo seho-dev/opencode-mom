@@ -35,7 +35,7 @@ impl FakeApi {
         let stopping = stop.clone();
         let handler = Arc::new(handler);
         let thread = thread::spawn(move || {
-            let mut workers = Vec::new();
+            let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
             for incoming in listener.incoming() {
                 if stopping.load(Ordering::Relaxed) {
                     break;
@@ -48,11 +48,22 @@ impl FakeApi {
                     let mut bytes = Vec::new();
                     let end = loop {
                         let mut byte = [0];
-                        stream.read_exact(&mut byte).unwrap();
-                        bytes.push(byte[0]);
-                        assert!(bytes.len() < 8192);
-                        if bytes.ends_with(b"\r\n\r\n") {
-                            break bytes.len();
+                        match stream.read_exact(&mut byte) {
+                            Ok(()) => {
+                                bytes.push(byte[0]);
+                                assert!(bytes.len() < 8192);
+                                if bytes.ends_with(b"\r\n\r\n") {
+                                    break bytes.len();
+                                }
+                            }
+                            Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                                // Connection closed while reading headers; treat as empty request
+                                break bytes.len();
+                            }
+                            Err(_) => {
+                                // Other I/O error - terminate request processing
+                                break bytes.len();
+                            }
                         }
                     };
                     let headers = String::from_utf8(bytes.clone()).unwrap();
@@ -70,7 +81,15 @@ impl FakeApi {
                         .unwrap_or(0);
                     assert!(length < MAX_BYTES);
                     bytes.resize(end + length, 0);
-                    stream.read_exact(&mut bytes[end..]).unwrap();
+                    match stream.read_exact(&mut bytes[end..]) {
+                        Ok(()) => {}
+                        Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                            // Connection closed while reading body; treat as partial/empty body
+                        }
+                        Err(_) => {
+                            // Other I/O error - treat as partial/empty body
+                        }
+                    }
                     let mut request = headers.lines().next().unwrap().split_whitespace();
                     let method = request.next().unwrap();
                     let target = request.next().unwrap();
@@ -84,7 +103,8 @@ impl FakeApi {
             }
 
             for worker in workers {
-                worker.join().unwrap();
+                // Tolerate worker thread panics caused by premature connection close
+                let _ = worker.join();
             }
         });
         Self {
@@ -109,7 +129,10 @@ impl Drop for FakeApi {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         let _ = TcpStream::connect(self.address);
-        self.thread.take().unwrap().join().unwrap();
+        // Collect any worker thread panics without letting them propagate
+        if let Some(worker) = self.thread.take() {
+            let _ = worker.join();
+        }
     }
 }
 

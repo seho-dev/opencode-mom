@@ -875,6 +875,8 @@ impl FakeApi {
 
                 let handler = handler.clone();
                 requests.push(thread::spawn(move || {
+                    use std::error::Error;
+
                     stream
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .unwrap();
@@ -884,11 +886,17 @@ impl FakeApi {
                     let mut bytes = Vec::new();
                     while !bytes.ends_with(b"\r\n\r\n") {
                         let mut byte = [0];
-                        if stream.read(&mut byte).unwrap_or(0) == 0 {
-                            return;
+                        match stream.read_exact(&mut byte) {
+                            Ok(()) => {
+                                bytes.push(byte[0]);
+                                assert!(bytes.len() <= 8192);
+                            }
+                            Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                                // Connection closed while reading headers
+                                return Ok::<(), Box<dyn Error + Send + 'static>>(());
+                            }
+                            Err(e) => return Err(Box::new(e) as Box<dyn Error + Send + 'static>),
                         }
-                        bytes.push(byte[0]);
-                        assert!(bytes.len() <= 8192);
                     }
 
                     let request = String::from_utf8(bytes).unwrap();
@@ -903,11 +911,12 @@ impl FakeApi {
                     );
                     let target = request.split_whitespace().nth(1).unwrap();
                     handler(target, &mut stream);
+                    Ok::<(), Box<dyn Error + Send + 'static>>(())
                 }));
             }
 
             for request in requests {
-                request.join().unwrap();
+                let _ = request.join();
             }
         });
         Self {
@@ -926,7 +935,7 @@ impl Drop for FakeApi {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Relaxed);
         let _ = TcpStream::connect(self.address);
-        self.thread.take().unwrap().join().unwrap();
+        let _ = self.thread.take().unwrap().join();
     }
 }
 

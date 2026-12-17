@@ -35,6 +35,7 @@ fn cli(home: &Path, args: &[&str]) -> Command {
 
 /// The isolated HOME may only contain the seeded MCP HTTP port file: the
 /// management listener never writes user configuration.
+#[cfg(unix)]
 fn assert_only_seeded_files(home: &Path) {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {

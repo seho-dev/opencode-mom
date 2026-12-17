@@ -5,7 +5,8 @@
 Provides persistent application chrome, desktop/mobile navigation, appearance controls, feedback,
 and the loading overlay. `AppShell` renders route content; `src/routes/+layout.svelte` supplies
 the route content to `TransportGate`, which establishes the management session before mounting
-the console. Desktop connection failures retry native bootstrap. CLI browser sessions use pairing.
+the console. Desktop connection failures retry native bootstrap. The local-only CLI browser console
+requires no sign-in.
 
 ## Directory Structure
 

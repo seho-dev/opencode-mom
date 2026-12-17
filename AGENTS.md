@@ -6,7 +6,7 @@ Cross-platform desktop app for switching Oh My OpenAgent model groups. It stores
 
 ## Architecture
 
-GUI and CLI embed the same Rust management and domain crates in separate processes. Each owns its own listener, runtime state, and sessions; the CLI does not attach to the GUI.
+GUI and CLI embed the same Rust management and domain crates in separate processes. Each owns its own listener and runtime state; the CLI does not attach to the GUI.
 
 ```mermaid
 flowchart TB
@@ -35,7 +35,7 @@ flowchart TB
   CC --> F
 ```
 
-- `mom-http` owns Axum routing, Host/Origin checks, and management sessions. `mom-core` owns configuration persistence, projection, resource management, and OpenCode integration.
+- `mom-http` owns Axum routing, Host/Origin checks, and per-owner authentication. `mom-core` owns configuration persistence, projection, resource management, and OpenCode integration.
 - Management HTTP binds only to loopback and is separate from the MCP Proxy listener and key. GUI and CLI are independent product lines; do not add mixed-use compatibility or coordination.
 
 ### Management authentication
@@ -43,16 +43,19 @@ flowchart TB
 ```mermaid
 flowchart LR
   W["Tauri WebView"] -->|IPC| I["management_bootstrap · validate window and URL"]
-  B["CLI browser"] -->|POST pairing with terminal code| P["CLI mom-http · exchange one-time code"]
-  C["One-shot CLI"] --> A["Issue token in process"]
-  I --> S["Bearer token from the owning listener"]
-  P --> H["HttpOnly session cookie from the CLI listener"]
-  A --> S
-  S --> R["Authenticated /api/v1 requests"]
-  H --> R
+  I --> S["Per-window Bearer token from the desktop listener"]
+  B["CLI browser"] -->|Same-origin request| L["CLI mom-http · 127.0.0.1, unauthenticated"]
+  C["One-shot CLI"] --> A["Own one-shot authenticated listener"]
+  S --> R["Management /api/v1"]
+  A --> R
+  L --> R
 ```
 
-GUI does not accept browser pairing. The CLI browser code expires after five minutes and can only be used once. The browser uses an HttpOnly session cookie across reloads and tabs. The CLI listener retains the session verifier in memory. One-shot CLI commands shut down their temporary listener after use.
+Desktop starts its own management listener and authenticates every window automatically with a per-window Bearer token that lives as long as the process and is replaced on window bootstrap; there is no idle expiry.
+
+CLI Web is personal and local-only: no pairing, no session cookie, no terminal login, no API key, and no idle reconnection. `web` opens the browser interactively, reports its URL in `--json` output, keeps working across browser refreshes, and shuts its listener down at exit. The listener binds to `127.0.0.1` only, enforces the exact `Host` header, rejects forwarded headers, and checks same-origin browser requests for reads and writes. While the CLI runs, local programs and other local OS users that can reach the port are treated as trusted; there is no remote access.
+
+`doctor` uses a separate one-shot authenticated listener internally and shuts it down after use. The external MCP Proxy keeps its own listener and its own dedicated key.
 
 ## Stack
 
@@ -85,7 +88,7 @@ The desktop manifest stays in `src-tauri/`; the Cargo workspace root and its `ta
 
 - **Documentation**: Write all repository documentation in English; `README.md` is the canonical README. This does not change the app's supported UI languages.
 - **Svelte 5 runes only**: `$state`/`$derived`/`$props`/`$effect`; no Svelte stores.
-- **Transport boundary**: Business operations go through the authenticated loopback management API (`mom-http`) via `src/config/transport.ts` (Bearer for Tauri, session cookie for the CLI browser). The frontend `CommandAdapter` maps typed calls onto those HTTP routes; Tauri IPC is reserved for the 12 bootstrap/platform commands (window, tray, power, autostart, folder picker, notification settings/logs openers). See `scripts/command-surface.test.mjs`.
+- **Transport boundary**: Business operations go through the loopback management API (`mom-http`) via `src/config/transport.ts` (per-window Bearer for the Tauri WebView; same-origin unauthenticated requests for the local CLI browser). The frontend `CommandAdapter` maps typed calls onto those HTTP routes; Tauri IPC is reserved for the 12 bootstrap/platform commands (window, tray, power, autostart, folder picker, notification settings/logs openers). See `scripts/command-surface.test.mjs`.
 - **i18n**: route every user-visible string through keys in `en.ts` and `zh.ts`; keep both dictionaries in sync. Code comments in English.
 - **Backend errors**: return `AppError` codes (`not_found`, `references_blocked`, `validation_failed`, `configuration_failed`); the frontend `CommandError` mirrors them.
 - **Tests**: `.test.ts` (Vitest + jsdom, `src/test-utils/`) for component behavior, `.test.mjs` (node `--test`) for pure logic; Rust tests live in module `tests.rs` files or `src-tauri/tests/`.

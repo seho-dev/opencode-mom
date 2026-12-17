@@ -110,11 +110,18 @@ opencode-mom-cli web [--port N]
 opencode-mom-cli doctor
 ```
 
-- `web` starts the console on `127.0.0.1` and opens your browser. Sign in with the one-time code printed in the terminal. The code expires after five minutes. An HttpOnly session cookie keeps you signed in across reloads and tabs at the same console address. The CLI keeps the session in memory, so restarting the CLI requires pairing again.
-- `doctor` checks local MOM paths and exits.
+- `web` starts the console on `127.0.0.1` and opens your browser directly, with no sign-in step. The console lives for the lifetime of the CLI process: refreshing keeps working, and stopping the CLI shuts the listener down. With `--json`, the console URL is printed as JSON output.
+- `doctor` checks local MOM paths over its own one-shot authenticated listener and exits.
 - `--json` produces machine-readable output; `--help` lists all options.
 
 The management console is local-only. It supports diagnostic logs, MCP Proxy management, and external MCP HTTP settings when the corresponding services are available. Those settings apply to a separate listener. Desktop features such as native notifications, Mini Island, tray, window and power controls are unavailable in the browser.
+
+Security model:
+
+- The CLI listener binds to `127.0.0.1` only, requires an exact `Host` header, rejects forwarded headers, and checks that browser reads and writes come from the same origin.
+- The console is personal and local-only: while the CLI runs, any local program or other local OS user that can reach the port is treated as trusted. There is no remote access and no cross-host exposure.
+- The desktop app starts its own listener and authenticates each window automatically with a per-window Bearer token that lives as long as the process and is replaced when a window bootstraps. There is no idle expiry.
+- The external MCP Proxy keeps its own listener and its own dedicated key, separate from the management console.
 
 ## 🛠️ Development
 

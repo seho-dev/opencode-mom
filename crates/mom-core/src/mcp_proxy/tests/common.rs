@@ -168,7 +168,17 @@ impl TestServer {
             .unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::OK);
         let id = response.headers()["Mcp-Session-Id"].to_str().unwrap();
-        self.legacy_sessions.get_session(id).await.unwrap()
+        // Retry get_session briefly to handle races with concurrent shutdown
+        tokio::time::timeout(DEADLINE, async move {
+            loop {
+                if let Some(session) = self.legacy_sessions.get_session(id).await {
+                    return session;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("session not found before shutdown deadline")
     }
 
     pub(crate) async fn legacy_session_with_id(
@@ -186,7 +196,18 @@ impl TestServer {
             .to_str()
             .unwrap()
             .to_owned();
-        let session = self.legacy_sessions.get_session(&id).await.unwrap();
+        // Retry get_session briefly to handle races with concurrent shutdown
+        let id_clone = id.clone();
+        let session = tokio::time::timeout(DEADLINE, async move {
+            loop {
+                if let Some(session) = self.legacy_sessions.get_session(&id_clone).await {
+                    return session;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("session not found before shutdown deadline");
         (session, id)
     }
 

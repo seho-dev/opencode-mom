@@ -3,8 +3,8 @@
 //! browser session over the `x-mom-local` boundary, and exits 130 on SIGINT.
 //! `--help` returns before any startup and has no side effects.
 //!
-//! The human (non-`--json`) mode opens the system browser, which is an
-//! interactive side effect; only the machine-readable mode is exercised here.
+//! The human (non-`--json`) mode only prints the loopback URL; it never
+//! launches a browser, so both modes stay free of interactive side effects.
 
 #[cfg(unix)]
 use std::io;

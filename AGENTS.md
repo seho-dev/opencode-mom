@@ -53,7 +53,7 @@ flowchart LR
 
 Desktop starts its own management listener and authenticates every window automatically with a per-window Bearer token that lives as long as the process and is replaced on window bootstrap; there is no idle expiry.
 
-CLI Web is personal and local-only: no pairing, no session cookie, no terminal login, no API key, and no idle reconnection. `web` opens the browser interactively, reports its URL in `--json` output, keeps working across browser refreshes, and shuts its listener down at exit. The listener binds to `127.0.0.1` only, enforces the exact `Host` header, rejects forwarded headers, and checks same-origin browser requests for reads and writes. While the CLI runs, local programs and other local OS users that can reach the port are treated as trusted; there is no remote access.
+CLI Web is personal and local-only: no pairing, no session cookie, no terminal login, no API key, and no idle reconnection. `web` prints its URL and lets you open it in a browser manually, reports that URL in `--json` output, keeps working across browser refreshes, and shuts its listener down at exit. The listener binds to `127.0.0.1` only, enforces the exact `Host` header, rejects forwarded headers, and checks same-origin browser requests for reads and writes. While the CLI runs, local programs and other local OS users that can reach the port are treated as trusted; there is no remote access.
 
 `doctor` uses a separate one-shot authenticated listener internally and shuts it down after use. The external MCP Proxy keeps its own listener and its own dedicated key.
 

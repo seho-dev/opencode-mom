@@ -239,15 +239,18 @@ impl Storage {
 
             Err(_) => return Err(unavailable()),
         };
-        if !safe_metadata(&metadata, true)
-            || self
-                .directory_metadata
-                .as_ref()
-                .is_some_and(|_| !same_file(self.directory_id, file_id(&self.directory, &metadata)))
+        if !safe_metadata(&metadata, true) {
+            return Err(unavailable());
+        }
+        let directory_id = file_id(&self.directory, &metadata);
+        if self
+            .directory_metadata
+            .as_ref()
+            .is_some_and(|_| !same_file(self.directory_id, directory_id))
         {
             return Err(unavailable());
         }
-        self.directory_id = file_id(&self.directory, &metadata);
+        self.directory_id = directory_id;
         self.directory_metadata = Some(metadata);
         let mut entries = Vec::new();
         for (index, entry) in fs::read_dir(&self.directory)

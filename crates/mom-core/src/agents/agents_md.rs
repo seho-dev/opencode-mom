@@ -43,9 +43,9 @@ impl MarkdownAgentDocument {
         };
         let original_frontmatter = frontmatter.to_owned();
         let frontmatter_value = if frontmatter.trim().is_empty() {
-            serde_yaml::Value::Mapping(Default::default())
+            yaml_serde::Value::Mapping(Default::default())
         } else {
-            serde_yaml::from_str(frontmatter).map_err(|error| {
+            yaml_serde::from_str(frontmatter).map_err(|error| {
                 crate::error::AppError::validation(format!("invalid YAML frontmatter: {error}"))
             })?
         };
@@ -159,10 +159,10 @@ fn split_frontmatter(input: &str) -> Option<(&str, &str)> {
 }
 
 fn parse_frontmatter_object(source: &str) -> Result<Map<String, Value>, crate::error::AppError> {
-    let yaml: serde_yaml::Value = if source.trim().is_empty() {
-        serde_yaml::Value::Mapping(Default::default())
+    let yaml: yaml_serde::Value = if source.trim().is_empty() {
+        yaml_serde::Value::Mapping(Default::default())
     } else {
-        serde_yaml::from_str(source).map_err(|error| {
+        yaml_serde::from_str(source).map_err(|error| {
             crate::error::AppError::validation(format!("invalid YAML frontmatter: {error}"))
         })?
     };
@@ -175,22 +175,22 @@ fn parse_frontmatter_object(source: &str) -> Result<Map<String, Value>, crate::e
     Ok(fields)
 }
 
-fn yaml_to_json(value: serde_yaml::Value) -> Result<Value, crate::error::AppError> {
+fn yaml_to_json(value: yaml_serde::Value) -> Result<Value, crate::error::AppError> {
     match value {
-        serde_yaml::Value::Null => Ok(Value::Null),
-        serde_yaml::Value::Bool(value) => Ok(Value::Bool(value)),
-        serde_yaml::Value::Number(value) => serde_json::to_value(value)
+        yaml_serde::Value::Null => Ok(Value::Null),
+        yaml_serde::Value::Bool(value) => Ok(Value::Bool(value)),
+        yaml_serde::Value::Number(value) => serde_json::to_value(value)
             .map_err(|error| crate::error::AppError::validation(error.to_string())),
-        serde_yaml::Value::String(value) => Ok(Value::String(value)),
-        serde_yaml::Value::Sequence(values) => values
+        yaml_serde::Value::String(value) => Ok(Value::String(value)),
+        yaml_serde::Value::Sequence(values) => values
             .into_iter()
             .map(yaml_to_json)
             .collect::<Result<Vec<_>, _>>()
             .map(Value::Array),
-        serde_yaml::Value::Mapping(values) => {
+        yaml_serde::Value::Mapping(values) => {
             let mut object = Map::new();
             for (key, value) in values {
-                let serde_yaml::Value::String(key) = key else {
+                let yaml_serde::Value::String(key) = key else {
                     return Err(crate::error::AppError::validation(
                         "Markdown frontmatter must be an object",
                     ));
@@ -200,7 +200,7 @@ fn yaml_to_json(value: serde_yaml::Value) -> Result<Value, crate::error::AppErro
 
             Ok(Value::Object(object))
         }
-        serde_yaml::Value::Tagged(value) => yaml_to_json(value.value),
+        yaml_serde::Value::Tagged(value) => yaml_to_json(value.value),
     }
 }
 

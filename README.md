@@ -110,7 +110,7 @@ opencode-mom-cli web [--port N]
 opencode-mom-cli doctor
 ```
 
-- `web` starts the console on `127.0.0.1` and opens your browser directly, with no sign-in step. The console lives for the lifetime of the CLI process: refreshing keeps working, and stopping the CLI shuts the listener down. With `--json`, the console URL is printed as JSON output.
+- `web` starts the console on `127.0.0.1` and prints its URL; open that URL in your browser yourself. There is no sign-in step, no pairing code, and no session cookie. The console lives for the lifetime of the CLI process: refreshing keeps working, and stopping the CLI shuts the listener down. With `--json`, the console URL is printed as JSON output.
 - `doctor` checks local MOM paths over its own one-shot authenticated listener and exits.
 - `--json` produces machine-readable output; `--help` lists all options.
 

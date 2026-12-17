@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 mod runtime;
 
-const HELP: &str = "opencode-mom-cli [--json] web [--port N]\nopencode-mom-cli [--json] doctor\n\nWeb serves the management console on loopback. Use --json to print its URL without opening a browser.";
+const HELP: &str = "opencode-mom-cli [--json] web [--port N]\nopencode-mom-cli [--json] doctor\n\nWeb prints a loopback URL to open in your browser. Use --json for machine-readable output.";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -106,12 +106,10 @@ async fn web(args: &[String], json: bool) -> ExitCode {
     if json {
         println!("{}", serde_json::json!({"ok":true,"data":{"url":url}}));
     } else {
+        // The CLI never launches a browser: the console URL is printed and the
+        // operator opens it. A launcher process would outlive `web` on macOS and
+        // put a GUI window in front of scripted and headless runs.
         eprintln!("Management available at {url}");
-        // Only the interactive mode opens a browser: `--json` is the machine
-        // mode used by scripts and tests, and a launcher window there is noise.
-        if open_browser(&url).is_err() {
-            eprintln!("Browser launch failed; open the printed management URL manually");
-        }
     }
     #[cfg(unix)]
     let interrupted =
@@ -132,32 +130,6 @@ async fn web(args: &[String], json: bool) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
-}
-
-fn open_browser(url: &str) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    let mut command = std::process::Command::new("/usr/bin/open");
-    #[cfg(target_os = "linux")]
-    let mut command = std::process::Command::new("xdg-open");
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = std::process::Command::new("rundll32.exe");
-        command.arg("url.dll,FileProtocolHandler");
-        command
-    };
-    let mut child = command
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    // `web` must never block on a third-party launcher: `/usr/bin/open` can sit
-    // in LaunchServices indefinitely, which would stall the SIGINT/SIGTERM
-    // shutdown path behind it. Reap in a detached thread so no zombie is left.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
 }
 
 fn exit_code(body: &serde_json::Value) -> u8 {

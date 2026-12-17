@@ -106,10 +106,9 @@ Ten GB is the repository cache budget; eviction is repo-wide, not per lane. An u
 
 ### Action runtimes
 
-Every third-party action is pinned to a major that ships `runs.using: node24`, so
-no job runs on a runtime GitHub has deprecated:
+Both workflows pin every third-party action to a full commit SHA, with the version kept in a trailing comment. The pinned JavaScript actions use `runs.using: node24`, and `dtolnay/rust-toolchain` is a composite action, so no job runs on a runtime GitHub has deprecated:
 
-| Action | Major | Why |
+| Action | Major (pinned SHA) | Why |
 | :--- | :--- | :--- |
 | `actions/checkout` | `v7` | `v4` is `node20`; `v6`+ stores the persisted credential in `$RUNNER_TEMP` instead of `.git/config` |
 | `actions/setup-node` | `v7` | `v4` is `node20`; `v6`+ limits automatic caching to npm |

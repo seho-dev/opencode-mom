@@ -523,31 +523,3 @@ jobs:
           for result in "$FRONTEND_RESULT" "$PORTABLE_RESULT" "$CHECKS_RESULT" "$PACKAGE_RESULT" "$MACOS_RUST_RESULT"; do
             test "$result" = "$expected"
           done
-
-  tauri-macos:
-    name: Tauri macOS required gate
-    needs: [changes, frontend, portable-http-cli, native-checks-windows, native-checks-macos]
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Require successful checks or a documentation-only skip
-        shell: bash
-        env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          CODE: ${{ needs.changes.outputs.code }}
-          FRONTEND_RESULT: ${{ needs.frontend.result }}
-          PORTABLE_RESULT: ${{ needs.portable-http-cli.result }}
-          CHECKS_RESULT: ${{ needs.native-checks-windows.result }}
-          MACOS_RUST_RESULT: ${{ needs.native-checks-macos.result }}
-        run: |
-          set -euo pipefail
-          test "$CHANGES_RESULT" = success
-          case "$CODE" in
-            true) expected=success ;;
-            false) expected=skipped ;;
-            *) echo 'Missing or invalid code-change output' >&2; exit 1 ;;
-          esac
-          for result in "$FRONTEND_RESULT" "$PORTABLE_RESULT" "$CHECKS_RESULT" "$MACOS_RUST_RESULT"; do
-            test "$result" = "$expected"
-          done

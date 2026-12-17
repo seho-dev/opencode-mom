@@ -80,7 +80,7 @@ Concurrency: `pull_request` → `<workflow>-pr-<number>` with `cancel-in-progres
 
 - Node: `actions/setup-node@v7` `cache: npm` on `package-lock.json`. `node_modules` is never cached; `npm ci` reinstalls.
 - Rust: `Swatinem/rust-cache@v2`, per-job `workspaces`, per-target `shared-key`, `cache-bin: false`. `target/` is never uploaded as an artifact.
-- The `prefix-key` names the toolchain ids of its lane. `native-checks-windows` and `portable-http-cli` additionally fold in the root `Cargo.lock` hash, while `native-package-windows` and the release workflow's `build` job set no `prefix-key` and so share the upstream default `v0-rust`.
+- The `prefix-key` names the toolchain ids of its lane, and `rust-cache` hashes the workspace manifests and lock files into the final key itself. `native-package-windows` and the release workflow's `build` job set no `prefix-key` and so share the upstream default `v0-rust`.
 - `save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}` — only a push to `main` with an empty `inputs.ref` may publish a cache. Pull requests, manual runs and tag-triggered reusable validation only restore it. Used by `native-checks-windows` and `portable-http-cli`.
 - `save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}` — ordinary CI (empty `inputs.ref`) and a main-branch release run may publish a cache. Tag-triggered reusable validation only restores it. Used by `native-checks-macos` and `native-package-windows`.
 - `save-if: ${{ github.ref == 'refs/heads/main' }}` — only a run on the `main` branch may publish a cache. Used by the release workflow's `build` job.
@@ -90,13 +90,13 @@ The table lists all five Rust cache users:
 
 | Job | `shared-key` | `prefix-key` | Save rule |
 | :--- | :--- | :--- | :--- |
-| `native-checks-windows` | `native-checks-x86_64-pc-windows-msvc` | `v0-rust-1.96.0-<root Cargo.lock hash>` | `save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`, `cache-on-failure: false` |
+| `native-checks-windows` | `native-checks-x86_64-pc-windows-msvc` | `v0-rust-1.96.0` | `save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`, `cache-on-failure: false` |
 | `native-checks-macos` | `native-checks-macos-combined-aarch64-apple-darwin` | `v0-rust-1.96.0-1.90.0-1.77.2` | `save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}`, `cache-on-failure: true` |
 | `native-package-windows` | `native-package-x86_64-pc-windows-msvc` | none (upstream default `v0-rust`) | `save-if: ${{ !inputs.ref || github.ref == 'refs/heads/main' }}`, `cache-on-failure: true` |
-| `portable-http-cli` | `portable-${{ runner.os }}-${{ runner.arch }}` | `v0-rust-1.96.0-1.90.0-<root Cargo.lock hash>` | `save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`, `cache-on-failure: false` |
+| `portable-http-cli` | `portable-${{ runner.os }}-${{ runner.arch }}` | `v0-rust-1.96.0-1.90.0` | `save-if: ${{ !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`, `cache-on-failure: false` |
 | `build` (release workflow) | `native-package-x86_64-apple-darwin` | none (upstream default `v0-rust`) | `save-if: ${{ github.ref == 'refs/heads/main' }}`, `cache-on-failure: true` |
 
-`prefix-key` is the supported input for this. rust-cache ignores its `key` input whenever `shared-key` is set, while `prefix-key` is always the base of the key. The final key is the prefix, then the `shared-key`, then the runner OS and architecture, then rust-cache's own hashes of the installed Rust versions, the Cargo environment, the workspace manifests and the lockfiles, so the automatic per-platform, toolchain, manifest and lock hashing still keeps every lane separate. The merged macOS cache covers the root workspace and the helper workspace and names its three-toolchain compiler set in one entry. The Windows check cache and the portable cache keep their compiled dependency outputs with `cache-targets: true` and name their toolchains and the root `Cargo.lock` hash.
+`prefix-key` is the supported input for this. rust-cache ignores its `key` input whenever `shared-key` is set, while `prefix-key` is always the base of the key. The final key is the prefix, then the `shared-key`, then the runner OS and architecture, then rust-cache's own hashes of the installed Rust versions, the Cargo environment, the workspace manifests and the lockfiles, so the automatic per-platform, toolchain, manifest and lock hashing still keeps every lane separate. The merged macOS cache covers the root workspace and the helper workspace and names its three-toolchain compiler set in one entry. The Windows check cache and the portable cache keep their compiled dependency outputs with `cache-targets: true` and name only their toolchains.
 
 The Windows check cache and the portable cache save only on a push to `main` with an empty `inputs.ref`, and `cache-on-failure: false` keeps a failed build from publishing a cache a later run would trust. The macOS and Windows package caches keep `cache-on-failure: true` and the wider `save-if` rule.
 

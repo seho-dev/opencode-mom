@@ -147,7 +147,7 @@ jobs:
         with:
           workspaces: . -> target
           shared-key: native-checks-x86_64-pc-windows-msvc
-          prefix-key: ${{ format('v0-rust-{0}-{1}', '1.96.0', hashFiles('Cargo.lock')) }}
+          prefix-key: ${{ format('v0-rust-{0}', '1.96.0') }}
           cache-targets: true
           cache-bin: false
           cache-on-failure: false
@@ -429,7 +429,7 @@ jobs:
         with:
           workspaces: . -> target
           shared-key: portable-${{ runner.os }}-${{ runner.arch }}
-          prefix-key: ${{ format('v0-rust-{0}-{1}-{2}', '1.96.0', '1.90.0', hashFiles('Cargo.lock')) }}
+          prefix-key: ${{ format('v0-rust-{0}-{1}', '1.96.0', '1.90.0') }}
           cache-targets: true
           cache-bin: false
           cache-on-failure: false

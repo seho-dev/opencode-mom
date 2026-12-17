@@ -23,18 +23,6 @@ impl Runtime {
         self.listener.address
     }
 
-    /// Issue a new one-time pairing code for browser `web` mode.
-    pub fn new_pairing(&self) -> Option<String> {
-        self.listener.new_pairing()
-    }
-
-    /// Return a `Send + Clone` handle for the TTY pairing-refresh thread.
-    /// The refresh thread is Unix-only (it reads `/dev/tty`), so the accessor is too.
-    #[cfg(unix)]
-    pub fn pairing_reissuer(&self) -> mom_http::listener::PairingReissuer {
-        self.listener.pairing_reissuer()
-    }
-
     /// Accepted-work disposition counters for post-shutdown reporting.
     pub fn work_dispositions(&self) -> [usize; 5] {
         self.listener.work_dispositions()

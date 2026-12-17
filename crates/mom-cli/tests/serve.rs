@@ -1,21 +1,24 @@
-//! Focused CLI coverage for `web` redirected stdio and a missing
-//! controlling terminal: the command exits 2 with a typed JSON error before
-//! `Runtime::start`, so no network listener binds and no config file is
-//! created. The no-TTY condition is deterministic: the child calls `setsid`
-//! in `pre_exec`, detaching from any terminal the test runner inherited.
-//! `--help` returns before that path and has no side effects.
+//! Focused CLI coverage for `web`: the command starts without a controlling
+//! terminal, reports its loopback URL in `--json` mode, serves the local
+//! browser session over the `x-mom-local` boundary, and exits 130 on SIGINT.
+//! `--help` returns before any startup and has no side effects.
+//!
+//! The human (non-`--json`) mode opens the system browser, which is an
+//! interactive side effect; only the machine-readable mode is exercised here.
 
 #[cfg(unix)]
 use std::io;
 use std::path::Path;
 use std::process::Command;
-#[cfg(unix)]
-use std::process::Output;
 
 #[cfg(unix)]
 extern "C" {
     fn setsid() -> i32;
+    fn kill(pid: i32, sig: i32) -> i32;
 }
+
+#[cfg(unix)]
+const SIGINT: i32 = 2;
 
 fn cli(home: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_opencode-mom-cli"));
@@ -30,11 +33,46 @@ fn cli(home: &Path, args: &[&str]) -> Command {
     command
 }
 
+/// The isolated HOME may only contain the seeded MCP HTTP port file: the
+/// management listener never writes user configuration.
+fn assert_only_seeded_files(home: &Path) {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                out.push(path.strip_prefix(root).unwrap().to_path_buf());
+            }
+        }
+    }
+    let mut written = Vec::new();
+    walk(home, home, &mut written);
+    assert_eq!(
+        written,
+        vec![std::path::PathBuf::from(
+            ".config/opencode-mom/mom-http.json"
+        )],
+        "CLI wrote unexpected files into the isolated HOME"
+    );
+}
+
+/// Spawn `web` without a controlling terminal and return its stdout lines.
 #[cfg(unix)]
-fn run_detached(home: &Path, args: &[&str]) -> Output {
+fn spawn_web(
+    home: &Path,
+    args: &[&str],
+) -> (std::process::Child, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, BufReader};
     use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::sync::mpsc;
 
     let mut command = cli(home, args);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     // SAFETY: setsid is a plain syscall; the forked child is not a process
     // group leader, so it succeeds and drops the controlling terminal.
     unsafe {
@@ -45,81 +83,156 @@ fn run_detached(home: &Path, args: &[&str]) -> Output {
             Ok(())
         });
     }
-    command.output().unwrap()
+    let mut child = command.spawn().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    (child, receiver)
+}
+
+/// The `--json` readiness line: a credential-free loopback URL.
+#[cfg(unix)]
+fn readiness_url(lines: &std::sync::mpsc::Receiver<String>) -> String {
+    let line = lines
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the CLI must report its readiness URL");
+    let body: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(body["ok"], true, "{line}");
+    body["data"]["url"]
+        .as_str()
+        .expect("credential-free URL string")
+        .to_owned()
+}
+
+/// A real local-browser read: the `x-mom-local` marker plus the exact served
+/// origin. Fails on any non-2xx or bad body.
+#[cfg(unix)]
+fn read_groups(url: &str) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let origin = url.trim_end_matches('/');
+        let groups = client
+            .get(format!("{origin}/api/v1/groups"))
+            .header("x-mom-local", "1")
+            .header("origin", origin)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            groups.status(),
+            200,
+            "the local marker must authorize management reads"
+        );
+        let body: serde_json::Value = groups.json().await.unwrap();
+        assert_eq!(body["ok"], true);
+    });
 }
 
 #[cfg(unix)]
-fn assert_validation_json(output: &Output) {
-    assert_eq!(
-        output.status.code(),
-        Some(2),
-        "stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let body: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(body["ok"], false);
-    assert_eq!(body["error"]["code"], "validation_failed");
-    assert_eq!(
-        body["error"]["message"],
-        "Private controlling terminal required for pairing"
-    );
-    assert!(body.get("data").is_none());
-    assert!(
-        output.stderr.is_empty(),
-        "stderr must stay clean in --json mode"
-    );
+fn seed_http_port(home: &Path, port: u16) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let path = home.join(".config/opencode-mom/mom-http.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .unwrap();
+    let body = serde_json::json!({ "port": port, "allowLan": false });
+    file.write_all(&serde_json::to_vec(&body).unwrap()).unwrap();
 }
 
-fn assert_untouched(home: &Path) {
-    assert_eq!(
-        std::fs::read_dir(home).unwrap().count(),
-        0,
-        "tty gate must reject before ConfigPaths initialization"
-    );
+#[cfg(unix)]
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 #[cfg(unix)]
 #[test]
-fn web_json_without_controlling_terminal_exits_two_without_starting_listener() {
+fn web_json_starts_without_a_controlling_terminal_and_serves_the_local_browser_session() {
     let home = tempfile::tempdir().unwrap();
-    let output = run_detached(home.path(), &["--json", "web"]);
-    assert_validation_json(&output);
-    assert_untouched(home.path());
+    let mcp_port = free_port();
+    seed_http_port(home.path(), mcp_port);
+
+    let (mut child, lines) = spawn_web(home.path(), &["--json", "web"]);
+    let url = readiness_url(&lines);
+    assert!(
+        url.starts_with("http://127.0.0.1:"),
+        "URL must be loopback and credential-free: {url}"
+    );
+    assert!(
+        !url.contains('@') && !url.contains("token"),
+        "URL leaked credentials"
+    );
+    let mgmt_port: u16 = url
+        .trim_start_matches("http://127.0.0.1:")
+        .trim_end_matches('/')
+        .parse()
+        .unwrap();
+
+    read_groups(&url);
+
+    // SAFETY: the pid belongs to the just-spawned child, owned until wait.
+    unsafe { kill(child.id() as i32, SIGINT) };
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130), "SIGINT must yield 130");
+
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", mgmt_port)).is_ok(),
+        "management listener must release its port"
+    );
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", mcp_port)).is_ok(),
+        "MCP HTTP listener must release its port"
+    );
+    assert_only_seeded_files(home.path());
 }
 
 #[cfg(unix)]
 #[test]
-fn web_with_explicit_port_without_controlling_terminal_binds_nothing() {
+fn web_json_honors_an_explicit_port() {
     let home = tempfile::tempdir().unwrap();
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
-    let output = run_detached(home.path(), &["--json", "web", "--port", &port.to_string()]);
-    assert_validation_json(&output);
-    assert!(
-        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(),
-        "port must be free: no listener was started"
-    );
-    assert_untouched(home.path());
-}
+    let mcp_port = free_port();
+    seed_http_port(home.path(), mcp_port);
+    let port = free_port();
 
-#[cfg(unix)]
-#[test]
-fn web_plain_without_controlling_terminal_reports_error_on_stderr() {
-    let home = tempfile::tempdir().unwrap();
-    let output = run_detached(home.path(), &["web"]);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(
-        output.stdout.is_empty(),
-        "non-JSON mode prints nothing to stdout"
-    );
+    let (mut child, lines) =
+        spawn_web(home.path(), &["--json", "web", "--port", &port.to_string()]);
+    let url = readiness_url(&lines);
     assert_eq!(
-        String::from_utf8_lossy(&output.stderr).trim(),
-        "Private controlling terminal required for pairing"
+        url,
+        format!("http://127.0.0.1:{port}/"),
+        "the explicit port must be the served port"
     );
-    assert_untouched(home.path());
+
+    read_groups(&url);
+
+    // SAFETY: the pid belongs to the just-spawned child, owned until wait.
+    unsafe { kill(child.id() as i32, SIGINT) };
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130), "SIGINT must yield 130");
+    assert_only_seeded_files(home.path());
 }
 
 #[test]
@@ -137,7 +250,11 @@ fn help_has_no_side_effects_with_inherited_terminal() {
         "opencode-mom-cli [--json] web [--port N]\nopencode-mom-cli [--json] doctor"
     );
     assert!(output.stderr.is_empty());
-    assert_untouched(home.path());
+    assert_eq!(
+        std::fs::read_dir(home.path()).unwrap().count(),
+        0,
+        "help must not touch the isolated HOME"
+    );
 }
 
 #[test]
@@ -163,7 +280,11 @@ fn removed_commands_are_rejected_before_initialization() {
         );
         assert!(output.stderr.is_empty(), "{args:?}");
     }
-    assert_untouched(home.path());
+    assert_eq!(
+        std::fs::read_dir(home.path()).unwrap().count(),
+        0,
+        "an invalid command must not touch the isolated HOME"
+    );
 }
 
 #[cfg(unix)]
@@ -173,7 +294,6 @@ mod pty {
     use std::net::TcpListener;
     use std::os::raw::{c_char, c_int, c_ulong, c_void};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
     use std::os::unix::process::CommandExt;
     use std::path::Path;
@@ -182,12 +302,12 @@ mod pty {
 
     use serde_json::Value;
 
-    use super::cli;
+    use super::{cli, read_groups, seed_http_port, SIGINT};
 
     const O_RDWR: c_int = 0x2;
-    const SIGINT: c_int = 2;
     const SIGKILL: c_int = 9;
     const POLLIN: i16 = 0x0001;
+    const PAIRING_MARKER: &[u8] = b"Pairing code (expires in 5 minutes): ";
 
     #[cfg(target_os = "macos")]
     const TIOCSCTTY: c_ulong = 0x2000_7461;
@@ -213,7 +333,6 @@ mod pty {
         fn kill(pid: c_int, sig: c_int) -> c_int;
         fn poll(fds: *mut PollFd, nfds: usize, timeout: c_int) -> c_int;
         fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
-        fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
     }
 
     struct MasterFd(c_int);
@@ -242,21 +361,6 @@ mod pty {
         listener.local_addr().unwrap().port()
     }
 
-    /// Seeds an isolated MCP HTTP port so `serve` never attempts the 18765
-    /// default. File mode 0600 satisfies private_file's read contract.
-    fn seed_http_port(home: &Path, port: u16) {
-        let path = home.join(".config/opencode-mom/mom-http.json");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .unwrap();
-        let body = serde_json::json!({ "port": port, "allowLan": false });
-        io::Write::write_all(&mut file, serde_json::to_vec(&body).unwrap().as_slice()).unwrap();
-    }
-
     fn spawn_pty(home: &Path, args: &[&str]) -> (Child, MasterFd) {
         let master = unsafe { posix_openpt(O_RDWR) };
         assert!(master >= 0, "posix_openpt: {}", io::Error::last_os_error());
@@ -279,7 +383,7 @@ mod pty {
         // SAFETY: pre_exec runs in the forked child before exec. `setsid`
         // detaches into a new session, opening the slave and TIOCSCTTY makes it
         // the controlling terminal only; stdio stays on the real pipes so a
-        // pairing-code leak into stdout/stderr is provable.
+        // credential leak into stdout/stderr is provable.
         unsafe {
             command.pre_exec(move || {
                 // The parent keeps reading the master; the child must not hold it.
@@ -295,9 +399,8 @@ mod pty {
                     return Err(io::Error::last_os_error());
                 }
                 // The slave is the controlling terminal only: stdio stays on
-                // the real pipes so pairing-code leakage into stdout/stderr is
-                // provable. Keep the slave open for the child's lifetime so
-                // `/dev/tty` remains resolvable after exec.
+                // the real pipes. Keep the slave open for the child's lifetime
+                // so `/dev/tty` remains resolvable after exec.
                 Ok(())
             });
         }
@@ -348,44 +451,6 @@ mod pty {
         }
     }
 
-    const PAIRING_MARKER: &[u8] = b"Pairing code (expires in 5 minutes): ";
-
-    fn count_pairing_codes(bytes: &[u8]) -> usize {
-        bytes
-            .windows(PAIRING_MARKER.len())
-            .filter(|window| *window == PAIRING_MARKER)
-            .count()
-    }
-
-    /// Writes bytes into the PTY master; the CLI reads them from `/dev/tty`.
-    fn write_to_pty(master: c_int, bytes: &[u8]) {
-        // SAFETY: buf is readable for `bytes.len()` bytes; master is an open fd.
-        let n = unsafe { write(master, bytes.as_ptr().cast::<c_void>(), bytes.len()) };
-        assert_eq!(n as usize, bytes.len(), "PTY write failed");
-    }
-
-    fn pairing_codes(bytes: &[u8]) -> Vec<String> {
-        let mut codes = Vec::new();
-        let mut rest = bytes;
-        while let Some(pos) = rest
-            .windows(PAIRING_MARKER.len())
-            .position(|window| window == PAIRING_MARKER)
-        {
-            let after = &rest[pos + PAIRING_MARKER.len()..];
-            let code: Vec<u8> = after
-                .iter()
-                .take_while(|byte| byte.is_ascii_hexdigit())
-                .copied()
-                .collect();
-            let len = code.len();
-            if len == 32 {
-                codes.push(String::from_utf8(code).unwrap());
-            }
-            rest = &after[len..];
-        }
-        codes
-    }
-
     fn extract_url(pty: &[u8]) -> String {
         let line = pty
             .split(|byte| *byte == b'\n')
@@ -410,7 +475,7 @@ mod pty {
 
     /// Raw GET with the exact Host authority the management boundary requires.
     /// Returns true only for a 200 text/html SPA response, so a TCP accept or
-    /// a 400 invalid-authority reply cannot pass as real request acceptance.
+    /// a rejected boundary reply cannot pass as real request acceptance.
     fn get_spa_ok(port: u16) -> bool {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         let request = format!(
@@ -428,96 +493,8 @@ mod pty {
         status_ok && html_ok
     }
 
-    /// Exchanges a pairing code for an HttpOnly session cookie over real HTTP,
-    /// then reads /api/v1/groups with that cookie. Fails on any non-2xx or bad body.
-    fn pair_and_read_groups(url: &str, code: &str) {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .unwrap();
-            let origin = url.trim_end_matches('/');
-            let paired = client
-                .post(format!("{origin}/api/v1/pairing"))
-                .header("x-mom-pairing", "1")
-                .header("origin", origin)
-                .json(&serde_json::json!({ "code": code }))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(paired.status(), 200, "pairing must succeed");
-            assert_eq!(paired.headers()["cache-control"], "no-store");
-            let cookie_header = paired.headers()["set-cookie"]
-                .to_str()
-                .expect("pairing must set a session cookie")
-                .to_owned();
-            assert!(
-                cookie_header.contains("HttpOnly"),
-                "cookie must be HttpOnly"
-            );
-            let cookie_pair = cookie_header.split(';').next().unwrap().trim().to_owned();
-            let body: serde_json::Value = paired.json().await.unwrap();
-            assert_eq!(
-                body["data"],
-                serde_json::json!({}),
-                "pairing data must be empty"
-            );
-
-            let groups = client
-                .get(format!("{origin}/api/v1/groups"))
-                .header("cookie", cookie_pair)
-                .header("x-mom-session", "1")
-                .header("origin", origin)
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(
-                groups.status(),
-                200,
-                "token must authorize management reads"
-            );
-            let body: serde_json::Value = groups.json().await.unwrap();
-            assert_eq!(body["ok"], true);
-        });
-    }
-
-    /// A stale pairing code (replaced by a newer one) must be rejected with
-    /// 401, proving Enter actually rotated the single-use pairing secret.
-    fn assert_pairing_rejected(url: &str, code: &str) {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .unwrap();
-            let origin = url.trim_end_matches('/');
-            let paired = client
-                .post(format!("{origin}/api/v1/pairing"))
-                .header("x-mom-pairing", "1")
-                .header("origin", origin)
-                .json(&serde_json::json!({ "code": code }))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(
-                paired.status(),
-                401,
-                "a replaced pairing code must no longer authorize"
-            );
-        });
-    }
-
     #[test]
-    fn web_with_real_pty_keeps_code_on_tty_and_pipes_clean() {
+    fn web_with_real_pty_reports_only_the_url_and_exits_130() {
         let home = tempfile::tempdir().unwrap();
         let mcp_port = free_port();
         seed_http_port(home.path(), mcp_port);
@@ -550,13 +527,14 @@ mod pty {
             .parse()
             .unwrap();
 
-        // The pairing code is written to /dev/tty (the PTY), never stdout.
-        let pty = read_until(master.0, PAIRING_MARKER, Duration::from_secs(12));
-        assert_eq!(
-            count_pairing_codes(&pty),
-            1,
-            "exactly one pairing code must appear on the controlling terminal: {}",
-            String::from_utf8_lossy(&pty)
+        // The controlling terminal never receives a pairing code.
+        let terminal = read_until(master.0, PAIRING_MARKER, Duration::from_millis(500));
+        assert!(
+            !terminal
+                .windows(PAIRING_MARKER.len())
+                .any(|window| window == PAIRING_MARKER),
+            "the terminal must never carry a pairing code: {}",
+            String::from_utf8_lossy(&terminal)
         );
 
         // A real request must be accepted: exact Host authority, 200 HTML SPA.
@@ -564,11 +542,7 @@ mod pty {
             get_spa_ok(mgmt_port),
             "GET / with the correct Host must return 200 text/html"
         );
-
-        // Pair with the boot code over real HTTP, then use the token to read.
-        let codes = pairing_codes(&pty);
-        assert_eq!(codes.len(), 1, "boot pairing code must be exactly one");
-        pair_and_read_groups(&url, &codes[0]);
+        read_groups(&url);
 
         // SAFETY: pid is the spawned child's positive pid; SIGINT is valid.
         let pid = guard.0.as_ref().unwrap().id() as c_int;
@@ -594,114 +568,23 @@ mod pty {
         // Already reaped by wait_within above; drop disarms the RAII guard.
         drop(guard);
         assert_eq!(
-            count_pairing_codes(&stdout),
+            stdout
+                .windows(PAIRING_MARKER.len())
+                .filter(|window| *window == PAIRING_MARKER)
+                .count(),
             0,
-            "stdout must never carry the pairing code: {}",
+            "stdout must never carry a pairing code: {}",
             String::from_utf8_lossy(&stdout)
         );
         assert_eq!(
-            count_pairing_codes(&stderr),
+            stderr
+                .windows(PAIRING_MARKER.len())
+                .filter(|window| *window == PAIRING_MARKER)
+                .count(),
             0,
-            "stderr must never carry the pairing code: {}",
+            "stderr must never carry a pairing code: {}",
             String::from_utf8_lossy(&stderr)
         );
-
-        assert!(
-            TcpListener::bind(("127.0.0.1", mgmt_port)).is_ok(),
-            "management listener must release its port"
-        );
-        assert!(
-            TcpListener::bind(("127.0.0.1", mcp_port)).is_ok(),
-            "MCP HTTP listener must release its port"
-        );
-        assert_untouched_config(home.path());
-    }
-
-    #[test]
-    fn terminal_enter_issues_a_fresh_pairing_code_then_sigint_exits_130() {
-        let home = tempfile::tempdir().unwrap();
-        let mcp_port = free_port();
-        seed_http_port(home.path(), mcp_port);
-
-        let (child, master) = spawn_pty(home.path(), &["--json", "web"]);
-        let mut guard = ReapOnDrop(Some(child));
-
-        // Readiness URL comes from the single stdout line, consumed exactly
-        // once; the boot code comes from the PTY (/dev/tty).
-        let stdout_fd = guard
-            .0
-            .as_ref()
-            .unwrap()
-            .stdout
-            .as_ref()
-            .unwrap()
-            .as_raw_fd();
-        let stdout_ready = read_until(stdout_fd, b"\n", Duration::from_secs(12));
-        assert!(
-            String::from_utf8_lossy(&stdout_ready).contains("\"url\""),
-            "stdout must carry the readiness URL: {}",
-            String::from_utf8_lossy(&stdout_ready)
-        );
-        let url = extract_url(&stdout_ready);
-        let mgmt_port: u16 = url
-            .trim_start_matches("http://127.0.0.1:")
-            .trim_end_matches('/')
-            .parse()
-            .unwrap();
-
-        let boot = read_until(master.0, PAIRING_MARKER, Duration::from_secs(12));
-        let boot_codes = pairing_codes(&boot);
-        assert_eq!(
-            boot_codes.len(),
-            1,
-            "boot must issue one code: {}",
-            String::from_utf8_lossy(&boot)
-        );
-
-        // Enter on the controlling terminal replaces the pairing code.
-        write_to_pty(master.0, b"\r");
-        let replacement = read_until(master.0, PAIRING_MARKER, Duration::from_secs(12));
-        let all_codes = pairing_codes(&[boot.as_slice(), replacement.as_slice()].concat());
-        assert!(
-            all_codes.len() >= 2,
-            "Enter must issue a fresh pairing code; got {:?} in {}",
-            all_codes,
-            String::from_utf8_lossy(&replacement)
-        );
-        assert_ne!(
-            all_codes[0], all_codes[1],
-            "replacement code must differ from the boot code"
-        );
-
-        // The stale boot code no longer pairs; the fresh code does pair and
-        // authorize a management read over real HTTP.
-        assert_pairing_rejected(&url, &all_codes[0]);
-        pair_and_read_groups(&url, &all_codes[1]);
-
-        // SIGINT still exits 130 after the terminal task has been active.
-        let pid = guard.0.as_ref().unwrap().id() as c_int;
-        unsafe { kill(pid, SIGINT) };
-        let status = wait_within(guard.0.as_mut().unwrap(), Duration::from_secs(12)).unwrap();
-        assert_eq!(status.code(), Some(130), "SIGINT must yield 130");
-
-        let child = guard.0.as_mut().unwrap();
-        let mut stdout = stdout_ready;
-        let mut stderr = Vec::new();
-        child
-            .stdout
-            .take()
-            .unwrap()
-            .read_to_end(&mut stdout)
-            .unwrap();
-        child
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_end(&mut stderr)
-            .unwrap();
-        drop(guard);
-        assert_eq!(count_pairing_codes(&stdout), 0, "stdout leaked the code");
-        assert_eq!(count_pairing_codes(&stderr), 0, "stderr leaked the code");
 
         assert!(
             TcpListener::bind(("127.0.0.1", mgmt_port)).is_ok(),

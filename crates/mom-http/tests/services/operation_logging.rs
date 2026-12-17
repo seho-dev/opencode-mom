@@ -21,7 +21,6 @@ struct Harness {
     listener: Listener,
     service: Arc<LoggingService>,
     work: Arc<AcceptedWork>,
-    cookie: String,
     client: Client,
     origin: String,
 }
@@ -36,8 +35,7 @@ impl Harness {
     async fn post(&self, suffix: &str, body: Value) -> reqwest::Response {
         self.client
             .post(format!("{}{suffix}", self.origin))
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("origin", &self.origin)
             .json(&body)
             .send()
@@ -73,35 +71,17 @@ async fn start() -> Harness {
     let listener = Listener::bind_with_hooks(0, paths, None, work.clone(), hooks)
         .await
         .unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
         service,
         work,
-        cookie,
         client,
         origin,
     }
@@ -175,34 +155,17 @@ async fn shutdown_after_write_records_correct_outcome() {
     let listener2 = Listener::bind_with_hooks(0, paths, None, work2.clone(), hooks)
         .await
         .unwrap();
-    let code = listener2.new_pairing().unwrap();
     let client2 = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let origin2 = format!("http://127.0.0.1:{}", listener2.address.port());
-    let pairing = client2
-        .post(format!("{origin2}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin2)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    let cookie_hdr2 = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie2 = cookie_hdr2.split(';').next().unwrap().trim().to_owned();
     let harness2 = Harness {
         _home,
         listener: listener2,
         service: service2,
         work: work2,
-        cookie: cookie2,
         client: client2,
         origin: origin2,
     };

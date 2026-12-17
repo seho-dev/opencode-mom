@@ -2134,7 +2134,6 @@ dependencies = [
 name = "mom-cli"
 version = "0.1.0"
 dependencies = [
- "libc",
  "mom-core",
  "mom-http",
  "reqwest",

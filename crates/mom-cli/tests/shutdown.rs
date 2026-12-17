@@ -270,27 +270,6 @@ mod pty {
             .to_owned()
     }
 
-    fn pairing_code(master: c_int) -> String {
-        let pty = read_until(master, PAIRING_MARKER, Duration::from_secs(12));
-        let rest = pty
-            .windows(PAIRING_MARKER.len())
-            .position(|window| window == PAIRING_MARKER)
-            .map(|pos| &pty[pos + PAIRING_MARKER.len()..])
-            .unwrap_or_else(|| {
-                panic!(
-                    "no pairing code on /dev/tty: {}",
-                    String::from_utf8_lossy(&pty)
-                )
-            });
-        let code: Vec<u8> = rest
-            .iter()
-            .take_while(|byte| byte.is_ascii_hexdigit())
-            .copied()
-            .collect();
-        assert_eq!(code.len(), 32, "pairing code must be 32 hex chars");
-        String::from_utf8(code).unwrap()
-    }
-
     fn readiness(stdout: &Receiver<String>) -> (String, u16) {
         let line = until_line(stdout, "\"url\"", Duration::from_secs(12));
         let url = extract_url(&line);
@@ -300,6 +279,14 @@ mod pty {
             .parse()
             .unwrap();
         (url, port)
+    }
+
+    /// The controlling terminal must never receive a pairing code: the local
+    /// browser session needs no credential at all.
+    fn terminal_has_no_pairing_code(master: c_int) -> bool {
+        let pty = read_until(master, PAIRING_MARKER, Duration::from_millis(500));
+        !pty.windows(PAIRING_MARKER.len())
+            .any(|window| window == PAIRING_MARKER)
     }
 
     fn pairing_marker_count(text: &str) -> usize {
@@ -330,10 +317,10 @@ mod pty {
         seed_http_port(home.path(), mcp_port);
         let mut serve = spawn(home.path(), None, None);
         let (_, port) = readiness(&serve.stdout);
-        // Drain /dev/tty so the pairing-code write cannot back-pressure the
-        // child during shutdown.
-        let _ = pairing_code(serve.master.0);
-
+        assert!(
+            terminal_has_no_pairing_code(serve.master.0),
+            "the controlling terminal must never carry a pairing code"
+        );
         // SAFETY: the PID belongs to the just-spawned child, owned until wait.
         assert_eq!(unsafe { kill(serve.process.0.id() as c_int, SIGINT) }, 0);
         let status = wait_within(&mut serve.process.0, Duration::from_secs(15));
@@ -362,7 +349,10 @@ mod pty {
         seed_http_port(home.path(), mcp_port);
         let mut serve = spawn(home.path(), None, None);
         let (_, port) = readiness(&serve.stdout);
-        let _ = pairing_code(serve.master.0);
+        assert!(
+            terminal_has_no_pairing_code(serve.master.0),
+            "the controlling terminal must never carry a pairing code"
+        );
 
         // SAFETY: the PID belongs to the just-spawned child, owned until wait.
         assert_eq!(unsafe { kill(serve.process.0.id() as c_int, SIGTERM) }, 0);
@@ -585,7 +575,10 @@ mod pty {
             // ends at terminate_and_wait. It never signals peer PIDs.
             let mut guard = PeerGuard::new(&mut serve.process.0);
             let (_, port) = readiness(&serve.stdout);
-            let _ = pairing_code(serve.master.0);
+            assert!(
+                terminal_has_no_pairing_code(serve.master.0),
+                "the controlling terminal must never carry a pairing code"
+            );
 
             // Both owned PIDs must exist and be alive before signalling. The
             // peer spawns during runtime start (before readiness), so this is
@@ -704,10 +697,7 @@ mod pty {
         /// test can drive shutdown while the handler is parked at the barrier.
         /// Completion is observed through `Receiver::try_recv` without unstable
         /// `JoinHandle::is_finished`.
-        fn spawn_preferences_put(
-            url: &str,
-            cookie: String,
-        ) -> (JoinHandle<()>, Receiver<(StatusCode, Value)>) {
+        fn spawn_preferences_put(url: &str) -> (JoinHandle<()>, Receiver<(StatusCode, Value)>) {
             let url = url.trim_end_matches('/').to_owned();
             let (sender, receiver) = mpsc::channel();
             let handle = std::thread::spawn(move || {
@@ -724,8 +714,7 @@ mod pty {
                         .unwrap();
                     let response = client
                         .put(format!("{url}/api/v1/preferences"))
-                        .header("cookie", &cookie)
-                        .header("x-mom-session", "1")
+                        .header("x-mom-local", "1")
                         .header("origin", url.as_str())
                         .json(&serde_json::json!({
                             "theme": "dark",
@@ -746,7 +735,7 @@ mod pty {
 
         /// A fresh authenticated mutation after shutdown began must not be served:
         /// a non-200 reply, a dropped connection, or a timeout all qualify.
-        fn mutation_not_served(url: &str, cookie: &str) -> bool {
+        fn mutation_not_served(url: &str) -> bool {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -761,8 +750,7 @@ mod pty {
                 let origin = url.trim_end_matches('/');
                 let request = client
                     .put(format!("{origin}/api/v1/preferences"))
-                    .header("cookie", cookie)
-                    .header("x-mom-session", "1")
+                    .header("x-mom-local", "1")
                     .header("origin", origin)
                     .json(&serde_json::json!({
                         "theme": "light",
@@ -786,41 +774,6 @@ mod pty {
                 .map(str::to_owned)
         }
 
-        /// Exchanges the one-time pairing code for the HttpOnly session cookie
-        /// pair. `web` pairing never returns a bearer token in the body.
-        fn pair(url: &str, code: &str) -> String {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            runtime.block_on(async {
-                let client = reqwest::Client::builder()
-                    .no_proxy()
-                    .timeout(Duration::from_secs(20))
-                    .redirect(reqwest::redirect::Policy::none())
-                    .build()
-                    .unwrap();
-                let origin = url.trim_end_matches('/');
-                let response = client
-                    .post(format!("{origin}/api/v1/pairing"))
-                    .header("x-mom-pairing", "1")
-                    .header("origin", origin)
-                    .json(&serde_json::json!({ "code": code }))
-                    .send()
-                    .await
-                    .unwrap();
-                assert_eq!(response.status(), 200, "pairing must succeed");
-                let header = response.headers()["set-cookie"]
-                    .to_str()
-                    .expect("pairing must set a session cookie")
-                    .to_owned();
-                assert!(header.contains("HttpOnly"), "cookie must be HttpOnly");
-                let body: Value = response.json().await.unwrap();
-                assert_eq!(body["data"], serde_json::json!({}), "body carries no token");
-                header.split(';').next().unwrap().trim().to_owned()
-            })
-        }
-
         /// Drives one real authenticated mutation into a named barrier, signals
         /// the process, verifies admission closure and join past the 8s
         /// deadline, releases the barrier, then checks outcome/config/ports.
@@ -840,11 +793,8 @@ mod pty {
             let mut serve = spawn(home.path(), Some(stage), None);
             let (url, port) = readiness(&serve.stdout);
 
-            let code = pairing_code(serve.master.0);
-            let cookie = pair(&url, &code);
-
             // Park a real mutation at the barrier.
-            let (worker, completed) = spawn_preferences_put(&url, cookie.clone());
+            let (worker, completed) = spawn_preferences_put(&url);
             until_line(
                 &serve.stdout,
                 &format!("MOM_PUBLICATION_TEST_{stage}"),
@@ -892,7 +842,7 @@ mod pty {
                 );
             }
             assert!(
-                mutation_not_served(&url, &cookie),
+                mutation_not_served(&url),
                 "{stage}/{label}: no fresh mutation may be served after shutdown began"
             );
 
@@ -934,7 +884,7 @@ mod pty {
                 "{stage}/{label}: MCP HTTP port must be released after join"
             );
             assert!(
-                mutation_not_served(&url, &cookie),
+                mutation_not_served(&url),
                 "{stage}/{label}: admission must stay closed after exit"
             );
 

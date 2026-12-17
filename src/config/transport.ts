@@ -64,7 +64,6 @@ const READ_EXEMPT = new Set([
   '/island/state',
   '/island/refresh',
   '/island/messages',
-  '/pairing',
 ]);
 const isMutation = (method: string, path: string): boolean =>
   method !== 'GET' && !READ_EXEMPT.has(path) && !path.endsWith('/section');
@@ -86,15 +85,8 @@ const LOOPBACK_ENDPOINT = /^http:\/\/127\.0\.0\.1:\d+$/;
 
 export function createTransportBootstrap() {
   const mode = isTauri() ? 'native' : 'browser';
-  let endpoint = mode === 'browser' ? window.location.origin : '';
-  let token = '';
-  // Generation increments on each successful ready()/pair() so concurrent in-flight
-  // requests from an old session cannot clear the token of a newer one (applies in both
-  // bearer and cookie mode; replaces the token-equality guard for cookie sessions).
-  let sessionGeneration = 0;
+  let connection = { endpoint: mode === 'browser' ? window.location.origin : '', token: '' };
   const subscribers = new Set<() => void>();
-  // Probe timeout for native ready(): race both invoke and /capabilities against this limit.
-  // Applies only inside ready() via nativeProbeRace; ordinary requests are not bounded here.
   const PROBE_TIMEOUT_MS = 15_000;
   // Retry delays for GET-only network failures (fetch() throws, never on a response).
   // Writes (mutations and read-exempt POSTs) are never retried.
@@ -102,27 +94,27 @@ export function createTransportBootstrap() {
 
   const fetchOnce = (url: string, init: RequestInit): Promise<Response> => fetch(url, init);
 
-  const request = async <T>(path: string, method = 'GET', body?: unknown): Promise<T> => {
-    const requestToken = token;
-    const requestGeneration = sessionGeneration;
+  const request = async <T>(
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    requestConnection = connection,
+  ): Promise<T> => {
     const mutation = isMutation(method, path);
     const init: RequestInit = {
       method,
-      // Browser mode uses cookie-based sessions; native mode omits credentials (Bearer only).
-      credentials: mode === 'browser' ? 'same-origin' : 'omit',
+      credentials: 'omit',
       cache: 'no-store',
       redirect: 'error',
+      ...(mode === 'browser' ? { mode: 'same-origin' } : {}),
       headers: {
-        ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}),
+        ...(requestConnection.token ? { Authorization: `Bearer ${requestConnection.token}` } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(path === '/pairing' ? { 'x-mom-pairing': '1' } : {}),
-        // All browser API requests carry this header so the server can distinguish
-        // cookie-authenticated management sessions from unauthenticated browser requests.
-        ...(mode === 'browser' ? { 'x-mom-session': '1' } : {}),
+        ...(mode === 'browser' ? { 'x-mom-local': '1' } : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     };
-    const url = `${endpoint}/api/v1${path}`;
+    const url = `${requestConnection.endpoint}/api/v1${path}`;
     let response!: Response;
     try {
       // Only GET requests (never mutations or read-exempt POSTs) get transient network retries.
@@ -155,16 +147,10 @@ export function createTransportBootstrap() {
         ...(mutation ? { outcome: { disposition: 'unknown' } } : {}),
       };
     }
-    // Fire subscribers only when the request's session generation still matches the current one.
-    // This guards against stale concurrent requests (bearer or cookie mode) clearing a
-    // freshly re-paired session. Generation 0 means no session was ever established, so an
-    // initial unauthenticated ready() does not trigger the session-expired callback.
-    if (response.status === 401) {
-      if (requestGeneration > 0 && requestGeneration === sessionGeneration) {
-        token = '';
-        sessionGeneration = 0;
-        for (const subscriber of subscribers) subscriber();
-      }
+    // Only requests using the committed Bearer can invalidate it.
+    if (response.status === 401 && requestConnection.token && requestConnection === connection) {
+      connection = { endpoint: requestConnection.endpoint, token: '' };
+      for (const subscriber of subscribers) subscriber();
     }
     let envelope: {
       ok?: boolean;
@@ -361,74 +347,31 @@ export function createTransportBootstrap() {
     mode,
     adapter,
     async ready(): Promise<BrowserCapabilities> {
-      if (mode === 'native') {
-        // Race the invoke + capabilities GET against a probe timeout so a hung native
-        // backend never blocks the gate indefinitely (hung probe bound).
-        const probeTimeout: Promise<never> = new Promise((_, reject) =>
-          setTimeout(
-            () => reject({ code: 'service_unavailable', message: 'Management probe timed out.' }),
-            PROBE_TIMEOUT_MS,
-          ),
+      if (mode === 'browser') return parseCapabilities(await request<unknown>('/capabilities'));
+
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const probeTimeout = new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () => reject({ code: 'service_unavailable', message: 'Management probe timed out.' }),
+          PROBE_TIMEOUT_MS,
         );
-        const bootstrap = await Promise.race([
-          invoke<{ endpoint: string; token: string }>('management_bootstrap'),
-          probeTimeout,
-        ]);
+      });
+      try {
+        const bootstrap = await Promise.race([invoke<typeof connection>('management_bootstrap'), probeTimeout]);
         if (
           typeof bootstrap.endpoint !== 'string' ||
           !LOOPBACK_ENDPOINT.test(bootstrap.endpoint) ||
           typeof bootstrap.token !== 'string'
         )
           throw new Error('Invalid management bootstrap');
-        endpoint = bootstrap.endpoint;
-        token = bootstrap.token;
-        try {
-          const caps = parseCapabilities(await Promise.race([request<unknown>('/capabilities'), probeTimeout]));
-          sessionGeneration += 1;
-          return caps;
-        } catch (cause) {
-          token = '';
-          throw cause;
-        }
-      }
-      try {
-        const caps = parseCapabilities(await request<unknown>('/capabilities'));
-        sessionGeneration += 1;
+        const candidate = { endpoint: bootstrap.endpoint, token: bootstrap.token };
+        const caps = parseCapabilities(
+          await Promise.race([request<unknown>('/capabilities', 'GET', undefined, candidate), probeTimeout]),
+        );
+        connection = candidate;
         return caps;
-      } catch (cause) {
-        token = '';
-        throw cause;
-      }
-    },
-    async pair(code: string): Promise<BrowserCapabilities> {
-      // Browser mode authenticates via Set-Cookie; no bearer token is returned.
-      await request<Record<string, never>>('/pairing', 'POST', { code });
-      try {
-        const caps = parseCapabilities(await request<unknown>('/capabilities'));
-        sessionGeneration += 1;
-        return caps;
-      } catch (cause) {
-        token = '';
-        throw cause;
-      }
-    },
-    async logout(): Promise<void> {
-      const requestToken = token;
-      const requestGeneration = sessionGeneration;
-      // Cookie mode: always POST to clear the server-side cookie even when local bearer is ''.
-      // Bearer mode: no-op when there is no session token to revoke.
-      if (mode === 'native' && !requestToken) return;
-      try {
-        await request('/session', 'POST', {});
-      } catch (cause) {
-        if (!(cause && typeof cause === 'object' && 'code' in cause && cause.code === 'unauthenticated')) throw cause;
-      }
-      // Only clear the local session if no newer pair()/ready() superseded us while the
-      // /session POST was in flight (guards against a late logout clearing a re-paired session).
-      if (requestGeneration > 0 && requestGeneration === sessionGeneration) {
-        token = '';
-        sessionGeneration = 0;
-        for (const subscriber of subscribers) subscriber();
+      } finally {
+        clearTimeout(timeout);
       }
     },
     onUnauthorized(callback: () => void) {

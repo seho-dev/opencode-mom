@@ -7,11 +7,7 @@ import AppSidebar from './AppSidebar.svelte';
 import ConfigFeedback from './ConfigFeedback.svelte';
 import Toaster from './Toaster.svelte';
 
-let {
-  children,
-  onLogout,
-  logoutError = false,
-}: { children: Snippet; onLogout?: () => Promise<void>; logoutError?: boolean } = $props();
+let { children }: { children: Snippet } = $props();
 const config = getConfig();
 let macos = $state(false);
 
@@ -49,7 +45,7 @@ onMount(() => {
   {/if}
   <AppSidebar />
   <div class="workspace">
-    <AppHeader {macos} {onLogout} {logoutError} />
+    <AppHeader {macos} />
     <main class="content">{@render children()}</main>
   </div>
   <ConfigFeedback />

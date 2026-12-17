@@ -118,33 +118,15 @@ async fn reload_upstream_disconnect_returns_full_http500_typed_unknown() {
 
     let mut listener = Listener::bind(0, paths).await.unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
 
     let response = client
         .post(format!("{origin}/api/v1/opencode/reload"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin)
         .json(&json!({}))
         .send()

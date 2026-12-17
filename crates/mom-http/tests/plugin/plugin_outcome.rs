@@ -183,26 +183,6 @@ fn seed_target(paths: &ConfigPaths, url: &str) {
         .unwrap();
 }
 
-async fn paired(origin: &str, client: &Client, listener: &Listener) -> String {
-    let code = listener.new_pairing().unwrap();
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    cookie_hdr.split(';').next().unwrap().trim().to_owned()
-}
-
 #[tokio::test]
 async fn plugin_update_outcomes_over_real_loopback() {
     let home = tempfile::tempdir().unwrap();
@@ -223,13 +203,11 @@ async fn plugin_update_outcomes_over_real_loopback() {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let token = paired(&origin, &client, &listener).await;
 
     // Rejection before dispatch: an undeclared target performs no upstream POST.
     let rejected = client
         .post(format!("{origin}/api/v1/plugins/update"))
-        .header("cookie", &token)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin)
         .json(&json!({ "target": UNDECLARED }))
         .send()
@@ -251,8 +229,7 @@ async fn plugin_update_outcomes_over_real_loopback() {
     // Accepted POST then disconnect: full HTTP 500 typed unknown, no retry.
     let response = client
         .post(format!("{origin}/api/v1/plugins/update"))
-        .header("cookie", &token)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin)
         .json(&json!({ "target": DECLARED }))
         .send()

@@ -16,15 +16,11 @@ let {
   children,
   store,
   capabilities,
-  onLogout,
-  logoutError = false,
   isNative = false,
 }: {
   children: Snippet;
   store: ConfigStore;
   capabilities: BrowserCapabilities;
-  onLogout?: () => Promise<void>;
-  logoutError?: boolean;
   isNative?: boolean;
 } = $props();
 setCapabilities(() => capabilities);
@@ -114,7 +110,7 @@ onMount(() => {
 {#if isTray || isIsland}
   {@render children()}
 {:else}
-  <AppShell {onLogout} {logoutError}>{@render children()}</AppShell>
+  <AppShell>{@render children()}</AppShell>
   <SplashScreen visible={config.splashLoading} />
 {/if}
 

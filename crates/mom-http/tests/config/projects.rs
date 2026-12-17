@@ -10,56 +10,33 @@ use mom_http::listener::Listener;
 use reqwest::{Client, Response};
 use serde_json::{json, Value};
 
-async fn start() -> (tempfile::TempDir, Listener, String, Client) {
+use crate::common::{local, origin_of};
+
+async fn start() -> (tempfile::TempDir, Listener, Client) {
     let home = tempfile::tempdir().unwrap();
     let paths = ConfigPaths::for_home(home.path());
     let listener = Listener::bind(0, paths).await.unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
-    (home, listener, cookie, client)
+    (home, listener, client)
 }
 
-async fn post(
-    listener: &Listener,
-    client: &Client,
-    cookie: &str,
-    suffix: &str,
-    body: Value,
-) -> Response {
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    client
-        .post(format!(
+async fn post(listener: &Listener, client: &Client, suffix: &str, body: Value) -> Response {
+    let origin = origin_of(listener);
+    local(
+        client.post(format!(
             "http://127.0.0.1:{}{suffix}",
             listener.address.port()
-        ))
-        .header("cookie", cookie)
-        .header("x-mom-session", "1")
-        .header("origin", &origin)
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
+        )),
+        &origin,
+    )
+    .json(&body)
+    .send()
+    .await
+    .unwrap()
 }
 
 fn config_path(home: &Path) -> std::path::PathBuf {
@@ -75,14 +52,13 @@ fn valid_root(home: &Path) -> std::path::PathBuf {
 
 #[tokio::test]
 async fn add_project_validates_exact_canonical_root() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     let root = valid_root(home.path());
     let path = root.to_str().unwrap().to_owned();
 
     let response = post(
         &listener,
         &client,
-        &cookie,
         "/api/v1/projects",
         json!({ "path": path }),
     )
@@ -110,7 +86,6 @@ async fn add_project_validates_exact_canonical_root() {
     let bad = post(
         &listener,
         &client,
-        &cookie,
         "/api/v1/projects",
         json!({ "path": "relative/path" }),
     )
@@ -123,13 +98,12 @@ async fn add_project_validates_exact_canonical_root() {
 
 #[tokio::test]
 async fn select_project_invalid_or_missing_leaves_bytes_unchanged() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     let root = valid_root(home.path());
     let path = root.to_str().unwrap().to_owned();
     let added = post(
         &listener,
         &client,
-        &cookie,
         "/api/v1/projects",
         json!({ "path": path }),
     )
@@ -142,7 +116,6 @@ async fn select_project_invalid_or_missing_leaves_bytes_unchanged() {
         let response = post(
             &listener,
             &client,
-            &cookie,
             "/api/v1/projects/select",
             json!({ "id": id }),
         )
@@ -159,13 +132,12 @@ async fn select_project_invalid_or_missing_leaves_bytes_unchanged() {
 
 #[tokio::test]
 async fn remove_project_forgets_metadata_but_keeps_directory() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     let root = valid_root(home.path());
     let path = root.to_str().unwrap().to_owned();
     let added = post(
         &listener,
         &client,
-        &cookie,
         "/api/v1/projects",
         json!({ "path": path }),
     )
@@ -177,7 +149,6 @@ async fn remove_project_forgets_metadata_but_keeps_directory() {
     let response = post(
         &listener,
         &client,
-        &cookie,
         "/api/v1/projects/remove",
         json!({ "id": id }),
     )

@@ -11,6 +11,8 @@ use mom_http::server::OwnerHooks;
 use reqwest::Client;
 use serde_json::{json, Value};
 
+use crate::common::{local, origin_of};
+
 const ALPHA: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const BETA: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
@@ -65,31 +67,9 @@ fn client() -> Client {
         .unwrap()
 }
 
-async fn pair(listener: &Listener, client: &Client) -> String {
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let code = listener.new_pairing().unwrap();
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    cookie_hdr.split(';').next().unwrap().trim().to_owned()
-}
-
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    cookie: String,
     client: Client,
     origin: String,
 }
@@ -110,12 +90,10 @@ async fn start(hooks_for: impl FnOnce(&ConfigPaths) -> OwnerHooks) -> Harness {
     .await
     .unwrap();
     let client = client();
-    let cookie = pair(&listener, &client).await;
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
+    let origin = origin_of(&listener);
     Harness {
         _home: home,
         listener,
-        cookie,
         client,
         origin,
     }
@@ -123,12 +101,11 @@ async fn start(hooks_for: impl FnOnce(&ConfigPaths) -> OwnerHooks) -> Harness {
 
 impl Harness {
     fn post(&self, suffix: &str, body: Value) -> reqwest::RequestBuilder {
-        self.client
-            .post(format!("{}{suffix}", self.origin))
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
-            .header("origin", &self.origin)
-            .json(&body)
+        local(
+            self.client.post(format!("{}{suffix}", self.origin)),
+            &self.origin,
+        )
+        .json(&body)
     }
 
     async fn shutdown(mut self) {
@@ -229,7 +206,7 @@ async fn invalid_rejected_and_unauthenticated_use_never_notifies() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 401);
+    assert_eq!(response.status(), 403);
 
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert!(seen.lock().unwrap().is_empty());
@@ -251,13 +228,12 @@ async fn portable_owner_without_notification_hook_still_switches() {
     .await
     .unwrap();
     let client = client();
-    let cookie = pair(&listener, &client).await;
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
+    let token = listener.issue_token().unwrap();
+    let origin = origin_of(&listener);
     let post = |suffix: &str, body: Value| {
         client
             .post(format!("{origin}{suffix}"))
-            .header("cookie", &cookie)
-            .header("x-mom-session", "1")
+            .bearer_auth(&token)
             .header("origin", &origin)
             .json(&body)
     };

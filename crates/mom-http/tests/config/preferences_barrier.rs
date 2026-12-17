@@ -15,6 +15,8 @@ use mom_http::server::{OwnerHooks, PreferencesSaver};
 use reqwest::Client;
 use serde_json::{json, Value};
 
+use crate::common::{local, origin_of};
+
 const GROUP_CANARY: &str = "group-name-canary";
 const PROVIDER_CANARY: &str = "provider-secret-canary";
 const PROJECT_CANARY: &str = "/private/project-canary";
@@ -61,30 +63,6 @@ fn client() -> Client {
         .unwrap()
 }
 
-async fn pair(listener: &Listener, client: &Client) -> String {
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let code = listener.new_pairing().unwrap();
-    let response = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let cookie_hdr = response.headers()["set-cookie"]
-        .to_str()
-        .unwrap()
-        .to_owned();
-    let body: Value = response.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    cookie_hdr.split(';').next().unwrap().trim().to_owned()
-}
-
 fn assert_preferences_allowlist(body: &Value) {
     assert_eq!(body["ok"], json!(true));
     assert_eq!(body["data"]["theme"], json!("light"));
@@ -122,8 +100,7 @@ async fn preferences_get_waits_for_in_flight_write_and_returns_committed_value()
     .await
     .unwrap();
     let client = client();
-    let token = pair(&listener, &client).await;
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
+    let origin = origin_of(&listener);
 
     let (acquired_tx, acquired_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
@@ -142,18 +119,8 @@ async fn preferences_get_waits_for_in_flight_write_and_returns_committed_value()
     let mut get = Box::pin(tokio::spawn({
         let client = client.clone();
         let url = format!("{origin}/api/v1/preferences");
-        let token = token.clone();
         let origin = origin.clone();
-        async move {
-            client
-                .get(url)
-                .header("cookie", token)
-                .header("x-mom-session", "1")
-                .header("origin", origin)
-                .send()
-                .await
-                .unwrap()
-        }
+        async move { local(client.get(url), &origin).send().await.unwrap() }
     }));
     // The GET handler takes the process-wide config write lock in a blocking
     // worker. Once accepted work is active and the writer holds that lock, the
@@ -228,26 +195,23 @@ async fn cancelled_put_then_get_waits_for_commit_and_saver_runs_once() {
     .await
     .unwrap();
     let client = client();
-    let token = pair(&listener, &client).await;
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
+    let origin = origin_of(&listener);
 
     // PUT first: the saver blocks until released while holding the transition mutex.
     let put_client = client.clone();
-    let put_token = token.clone();
     let put_origin = origin.clone();
     let put = tokio::spawn(async move {
-        put_client
-            .put(format!("{put_origin}/api/v1/preferences"))
-            .header("cookie", &put_token)
-            .header("x-mom-session", "1")
-            .header("origin", &put_origin)
-            .json(&json!({
-                "theme": "dark",
-                "locale": "en",
-                "defaultPlugin": "omo"
-            }))
-            .send()
-            .await
+        local(
+            put_client.put(format!("{put_origin}/api/v1/preferences")),
+            &put_origin,
+        )
+        .json(&json!({
+            "theme": "dark",
+            "locale": "en",
+            "defaultPlugin": "omo"
+        }))
+        .send()
+        .await
     });
     entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -256,14 +220,8 @@ async fn cancelled_put_then_get_waits_for_commit_and_saver_runs_once() {
     put.abort();
 
     // GET arrives while the PUT still holds the lock: no early response.
-    let mut get = Box::pin(
-        client
-            .get(format!("{origin}/api/v1/preferences"))
-            .header("cookie", &token)
-            .header("x-mom-session", "1")
-            .header("origin", &origin)
-            .send(),
-    );
+    let mut get =
+        Box::pin(local(client.get(format!("{origin}/api/v1/preferences")), &origin).send());
     assert!(
         tokio::time::timeout(Duration::from_millis(100), get.as_mut())
             .await
@@ -279,11 +237,7 @@ async fn cancelled_put_then_get_waits_for_commit_and_saver_runs_once() {
         "saver must run exactly once even after client cancellation"
     );
 
-    let response = client
-        .get(format!("{origin}/api/v1/preferences"))
-        .header("cookie", &token)
-        .header("x-mom-session", "1")
-        .header("origin", &origin)
+    let response = local(client.get(format!("{origin}/api/v1/preferences")), &origin)
         .send()
         .await
         .unwrap();
@@ -314,22 +268,17 @@ async fn preferences_get_requires_auth_and_returns_only_allowlisted_fields() {
     .await
     .unwrap();
     let client = client();
-    let token = pair(&listener, &client).await;
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
+    let origin = origin_of(&listener);
 
     let unauthenticated = client
         .get(format!("{origin}/api/v1/preferences"))
         .send()
         .await
         .unwrap();
-    assert_eq!(unauthenticated.status(), 401);
+    assert_eq!(unauthenticated.status(), 403);
     assert!(!unauthenticated.text().await.unwrap().contains(GROUP_CANARY));
 
-    let response = client
-        .get(format!("{origin}/api/v1/preferences"))
-        .header("cookie", &token)
-        .header("x-mom-session", "1")
-        .header("origin", &origin)
+    let response = local(client.get(format!("{origin}/api/v1/preferences")), &origin)
         .send()
         .await
         .unwrap();

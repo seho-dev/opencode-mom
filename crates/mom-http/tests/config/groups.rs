@@ -8,6 +8,8 @@ use mom_http::listener::Listener;
 use reqwest::Client;
 use serde_json::{json, Value};
 
+use crate::common::{local, origin_of};
+
 const SK_CANARY: &str = "sk-groups-provider-canary-a13f";
 const URL_CANARY: &str = "https://groups-base.example.test";
 const PACKAGE_CANARY: &str = "@pkg/groups-canary";
@@ -84,52 +86,26 @@ fn assert_no_canary(body: &Value) {
     }
 }
 
-async fn start() -> (tempfile::TempDir, Listener, String, Client) {
+async fn start() -> (tempfile::TempDir, Listener, Client) {
     let home = tempfile::tempdir().unwrap();
     let paths = ConfigPaths::for_home(home.path());
     let listener = Listener::bind(0, paths).await.unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
-    (home, listener, cookie, client)
+    (home, listener, client)
 }
 
 async fn authed(
     method: reqwest::Method,
     listener: &Listener,
     client: &Client,
-    cookie: &str,
     suffix: &str,
     body: Option<Value>,
 ) -> reqwest::Response {
     let url = format!("http://127.0.0.1:{}{suffix}", listener.address.port());
-    let mut request = client
-        .request(method, url)
-        .header("cookie", cookie)
-        .header("x-mom-session", "1")
-        .header(
-            "origin",
-            format!("http://127.0.0.1:{}", listener.address.port()),
-        );
+    let mut request = local(client.request(method, url), &origin_of(listener));
     if let Some(body) = body {
         request = request.json(&body);
     }
@@ -138,7 +114,7 @@ async fn authed(
 
 #[tokio::test]
 async fn save_and_copy_write_app_config_only_and_never_leak_provider_settings() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed(home.path());
     let before = opencode_bytes(home.path());
 
@@ -146,7 +122,6 @@ async fn save_and_copy_write_app_config_only_and_never_leak_provider_settings() 
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/save",
         Some(json!({ "group": group(ALPHA, "alpha", "acme/fast") })),
     )
@@ -179,7 +154,6 @@ async fn save_and_copy_write_app_config_only_and_never_leak_provider_settings() 
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/copy",
         Some(json!({ "id": ALPHA })),
     )
@@ -202,13 +176,12 @@ async fn save_and_copy_write_app_config_only_and_never_leak_provider_settings() 
 
 #[tokio::test]
 async fn use_switches_selection_without_serializing_app_config() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed(home.path());
     let saved = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/save",
         Some(json!({ "group": group(ALPHA, "alpha", "acme/fast") })),
     )
@@ -219,7 +192,6 @@ async fn use_switches_selection_without_serializing_app_config() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/use",
         Some(json!({ "id": ALPHA })),
     )
@@ -250,7 +222,6 @@ async fn use_switches_selection_without_serializing_app_config() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/use",
         Some(json!({ "id": ALPHA })),
     )
@@ -274,14 +245,13 @@ async fn use_switches_selection_without_serializing_app_config() {
 
 #[tokio::test]
 async fn use_rejects_disabled_group_without_writing() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed(home.path());
     for (id, name) in [(ALPHA, "alpha"), (BETA, "beta")] {
         let response = authed(
             reqwest::Method::POST,
             &listener,
             &client,
-            &token,
             "/api/v1/groups/save",
             Some(json!({ "group": group(id, name, "acme/fast") })),
         )
@@ -292,7 +262,6 @@ async fn use_rejects_disabled_group_without_writing() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/use",
         Some(json!({ "id": ALPHA })),
     )
@@ -302,7 +271,6 @@ async fn use_rejects_disabled_group_without_writing() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/use",
         Some(json!({ "id": ALPHA })),
     )
@@ -316,7 +284,6 @@ async fn use_rejects_disabled_group_without_writing() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/save",
         Some(json!({ "group": disabled })),
     )
@@ -328,7 +295,6 @@ async fn use_rejects_disabled_group_without_writing() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/use",
         Some(json!({ "id": BETA })),
     )
@@ -350,14 +316,13 @@ async fn use_rejects_disabled_group_without_writing() {
 
 #[tokio::test]
 async fn delete_removes_groups_and_clears_the_selection() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed(home.path());
     for (id, name) in [(ALPHA, "alpha"), (BETA, "beta")] {
         let response = authed(
             reqwest::Method::POST,
             &listener,
             &client,
-            &token,
             "/api/v1/groups/save",
             Some(json!({ "group": group(id, name, "acme/fast") })),
         )
@@ -368,7 +333,6 @@ async fn delete_removes_groups_and_clears_the_selection() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/use",
         Some(json!({ "id": ALPHA })),
     )
@@ -379,7 +343,6 @@ async fn delete_removes_groups_and_clears_the_selection() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/delete",
         Some(json!({ "id": BETA })),
     )
@@ -397,7 +360,6 @@ async fn delete_removes_groups_and_clears_the_selection() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/delete",
         Some(json!({ "id": ALPHA })),
     )
@@ -413,7 +375,6 @@ async fn delete_removes_groups_and_clears_the_selection() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/delete",
         Some(json!({ "id": MISSING })),
     )
@@ -430,13 +391,12 @@ async fn delete_removes_groups_and_clears_the_selection() {
 
 #[tokio::test]
 async fn invalid_identity_and_unknown_fields_are_rejected_without_writes() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed(home.path());
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/save",
         Some(json!({ "group": group(ALPHA, "alpha", "acme/fast") })),
     )
@@ -505,7 +465,6 @@ async fn invalid_identity_and_unknown_fields_are_rejected_without_writes() {
             reqwest::Method::POST,
             &listener,
             &client,
-            &token,
             suffix,
             Some(body),
         )
@@ -528,13 +487,12 @@ async fn invalid_identity_and_unknown_fields_are_rejected_without_writes() {
 
 #[tokio::test]
 async fn save_rejects_duplicate_name_selected_disable_and_unknown_model_reference() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed(home.path());
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/save",
         Some(json!({ "group": group(ALPHA, "alpha", "acme/fast") })),
     )
@@ -544,7 +502,6 @@ async fn save_rejects_duplicate_name_selected_disable_and_unknown_model_referenc
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/use",
         Some(json!({ "id": ALPHA })),
     )
@@ -567,7 +524,6 @@ async fn save_rejects_duplicate_name_selected_disable_and_unknown_model_referenc
             reqwest::Method::POST,
             &listener,
             &client,
-            &token,
             "/api/v1/groups/save",
             Some(body),
         )
@@ -589,13 +545,12 @@ async fn save_rejects_duplicate_name_selected_disable_and_unknown_model_referenc
 
 #[tokio::test]
 async fn malformed_and_oversized_bodies_are_rejected_without_echo_or_writes() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed(home.path());
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/save",
         Some(json!({ "group": group(ALPHA, "alpha", "acme/fast") })),
     )
@@ -608,8 +563,7 @@ async fn malformed_and_oversized_bodies_are_rejected_without_echo_or_writes() {
             "http://127.0.0.1:{}/api/v1/groups/save",
             listener.address.port()
         ))
-        .header("cookie", &token)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header(
             "origin",
             format!("http://127.0.0.1:{}", listener.address.port()),
@@ -653,8 +607,7 @@ async fn malformed_and_oversized_bodies_are_rejected_without_echo_or_writes() {
                 "http://127.0.0.1:{}{suffix}",
                 listener.address.port()
             ))
-            .header("cookie", &token)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header(
                 "origin",
                 format!("http://127.0.0.1:{}", listener.address.port()),
@@ -697,33 +650,15 @@ async fn injected_closed_registry_closes_group_admission_only_in_its_listener() 
         .build()
         .unwrap();
     for (name, listener) in [("closed", &closed), ("open", &open)] {
-        let origin = format!("http://127.0.0.1:{}", listener.address.port());
-        let code = listener.new_pairing().unwrap();
-        let pairing = client
-            .post(format!("{origin}/api/v1/pairing"))
-            .header("x-mom-pairing", "1")
-            .header("origin", &origin)
-            .json(&json!({ "code": code }))
+        let token = listener.issue_token().unwrap();
+        let response = client
+            .post(format!("{}/api/v1/groups/use", origin_of(listener)))
+            .bearer_auth(&token)
+            .header("origin", origin_of(listener))
+            .json(&json!({ "id": ALPHA }))
             .send()
             .await
             .unwrap();
-        assert_eq!(pairing.status(), 200, "{name} pairing");
-        let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-        let body: Value = pairing.json().await.unwrap();
-        assert!(
-            body["data"]["token"].is_null(),
-            "token must not appear in body"
-        );
-        let cookie = cookie_hdr.split(';').next().unwrap().trim();
-        let response = authed(
-            reqwest::Method::POST,
-            listener,
-            &client,
-            cookie,
-            "/api/v1/groups/use",
-            Some(json!({ "id": ALPHA })),
-        )
-        .await;
         if name == "closed" {
             assert_eq!(response.status(), 503, "{name} group mutation");
             let body: Value = response.json().await.unwrap();
@@ -745,13 +680,12 @@ async fn injected_closed_registry_closes_group_admission_only_in_its_listener() 
 
 #[tokio::test]
 async fn closed_admission_rejects_every_group_mutation_with_503() {
-    let (home, mut listener, token, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed(home.path());
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &token,
         "/api/v1/groups/save",
         Some(json!({ "group": group(ALPHA, "alpha", "acme/fast") })),
     )
@@ -780,7 +714,6 @@ async fn closed_admission_rejects_every_group_mutation_with_503() {
             reqwest::Method::POST,
             &listener,
             &client,
-            &token,
             suffix,
             Some(body),
         )

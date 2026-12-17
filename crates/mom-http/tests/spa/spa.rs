@@ -40,34 +40,17 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-async fn start() -> (tempfile::TempDir, Listener, String, Client, String) {
+async fn start() -> (tempfile::TempDir, Listener, Client, String) {
     let home = tempfile::tempdir().unwrap();
     let paths = ConfigPaths::for_home(home.path());
     let listener = Listener::bind(0, paths).await.unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
-    (home, listener, cookie, client, origin)
+    (home, listener, client, origin)
 }
 
 fn url(origin: &str, suffix: &str) -> String {
@@ -154,7 +137,7 @@ fn assert_csp(csp: &str, index: &str) {
 
 #[tokio::test]
 async fn documents_are_unauthenticated_with_hardened_headers_and_pinned_csp() {
-    let (_home, mut listener, _cookie, client, origin) = start().await;
+    let (_home, mut listener, client, origin) = start().await;
 
     let index = get(&client, &origin, "/", true).await;
     assert_eq!(index.status(), StatusCode::OK);
@@ -197,7 +180,7 @@ async fn documents_are_unauthenticated_with_hardened_headers_and_pinned_csp() {
 
 #[tokio::test]
 async fn hashed_public_assets_and_fonts_are_served_without_auth() {
-    let (_home, mut listener, _cookie, client, origin) = start().await;
+    let (_home, mut listener, client, origin) = start().await;
 
     let index = get(&client, &origin, "/", true).await.text().await.unwrap();
     let mut js = None;
@@ -240,22 +223,21 @@ async fn hashed_public_assets_and_fonts_are_served_without_auth() {
 
 #[tokio::test]
 async fn api_unknown_and_encoded_paths_never_fall_back_to_html() {
-    let (home, mut listener, cookie, client, origin) = start().await;
+    let (home, mut listener, client, origin) = start().await;
     let config = ConfigPaths::for_home(home.path()).opencode_file();
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     fs::write(&config, format!(r#"{{"plugins":["{DECLARED}"]}}"#)).unwrap();
 
-    // Unauthenticated API request is a typed 401, not the SPA document.
+    // A request without the local marker is a typed rejection, not the SPA document.
     let response = get(&client, &origin, "/api/v1/unknown", true).await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(response.headers()["content-type"], "application/json");
     assert!(!response.text().await.unwrap().contains("<!doctype"));
 
     // Authenticated but unrouted API request is a typed 404, still not HTML.
     let response = client
         .get(url(&origin, "/api/v1/unknown"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin)
         .send()
         .await
@@ -292,7 +274,7 @@ async fn api_unknown_and_encoded_paths_never_fall_back_to_html() {
 
 #[tokio::test]
 async fn spa_fallback_guard_rejects_literal_traversal_and_backslash() {
-    let (_home, mut listener, _cookie, _client, _origin) = start().await;
+    let (_home, mut listener, _client, _origin) = start().await;
 
     // Literal dot segments and backslash hit the guard directly (unlike the
     // percent-encoded forms above, which are caught by the '%' branch).
@@ -317,8 +299,8 @@ async fn spa_fallback_guard_rejects_literal_traversal_and_backslash() {
 }
 
 #[tokio::test]
-async fn invalid_host_and_origin_are_rejected_and_api_requires_bearer() {
-    let (_home, mut listener, cookie, client, origin) = start().await;
+async fn invalid_host_and_origin_are_rejected_and_api_requires_the_local_marker() {
+    let (_home, mut listener, client, origin) = start().await;
 
     // Bad authority is rejected even for an otherwise public document.
     let bad_host = client
@@ -353,21 +335,20 @@ async fn invalid_host_and_origin_are_rejected_and_api_requires_bearer() {
     let body: Value = bad_origin.json().await.unwrap();
     assert_eq!(body["error"]["code"], json!("forbidden"));
 
-    // API still requires a valid Bearer token.
+    // The API still requires the local marker.
     let missing = get(&client, &origin, "/api/v1/groups", true).await;
-    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(missing.status(), StatusCode::FORBIDDEN);
     let invalid = client
         .get(url(&origin, "/api/v1/groups"))
-        .bearer_auth("not-a-session-token")
+        .header("x-mom-local", "true")
         .header("origin", &origin)
         .send()
         .await
         .unwrap();
-    assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(invalid.status(), StatusCode::FORBIDDEN);
     let authorized = client
         .get(url(&origin, "/api/v1/groups"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin)
         .send()
         .await
@@ -382,17 +363,18 @@ async fn invalid_host_and_origin_are_rejected_and_api_requires_bearer() {
 
 #[tokio::test]
 async fn non_document_methods_do_not_serve_spa() {
-    let (_home, mut listener, _cookie, client, origin) = start().await;
+    let (_home, mut listener, client, origin) = start().await;
 
-    // Non-document methods never fall back to SPA. Auth runs first: unauthenticated
-    // POST gets 401; an authenticated unknown route is a typed 404.
+    // Non-document methods never fall back to SPA. The boundary runs first: a
+    // request without the local marker gets 403; a marked unknown route is a
+    // typed 404.
     let response = client
         .request(Method::POST, url(&origin, "/groups"))
         .header("origin", &origin)
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(response.headers()["content-type"], "application/json");
 
     listener.shutdown().await.unwrap();

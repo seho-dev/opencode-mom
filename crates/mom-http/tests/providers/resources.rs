@@ -12,6 +12,8 @@ use mom_http::listener::Listener;
 use reqwest::{Client, Response};
 use serde_json::{json, Value};
 
+use crate::common::{local, origin_of};
+
 const GLOBAL_MCP: &str = "sk-global-mcp-canary";
 const PROJECT_MCP: &str = "sk-project-mcp-canary";
 const GLOBAL_SKILL: &str = "GlobalSkill";
@@ -66,48 +68,29 @@ fn group(id: &str, name: &str, model_ref: &str) -> Value {
     })
 }
 
-async fn start() -> (tempfile::TempDir, Listener, String, Client) {
+async fn start() -> (tempfile::TempDir, Listener, Client) {
     let home = tempfile::tempdir().unwrap();
     let paths = ConfigPaths::for_home(home.path());
     let listener = Listener::bind(0, paths).await.unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
-    (home, listener, cookie, client)
+    (home, listener, client)
 }
 
-async fn get(listener: &Listener, client: &Client, cookie: &str, suffix: &str) -> Response {
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    client
-        .get(format!(
+async fn get(listener: &Listener, client: &Client, suffix: &str) -> Response {
+    let origin = origin_of(listener);
+    local(
+        client.get(format!(
             "http://127.0.0.1:{}{suffix}",
             listener.address.port()
-        ))
-        .header("cookie", cookie)
-        .header("x-mom-session", "1")
-        .header("origin", &origin)
-        .send()
-        .await
-        .unwrap()
+        )),
+        &origin,
+    )
+    .send()
+    .await
+    .unwrap()
 }
 
 /// Resource list endpoints wrap the core `{data, diagnostics}` inside `{ok, data}`.
@@ -115,26 +98,19 @@ fn list_entries(body: &Value) -> &Vec<Value> {
     body["data"]["data"].as_array().unwrap()
 }
 
-async fn post(
-    listener: &Listener,
-    client: &Client,
-    cookie: &str,
-    suffix: &str,
-    body: Value,
-) -> Response {
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    client
-        .post(format!(
+async fn post(listener: &Listener, client: &Client, suffix: &str, body: Value) -> Response {
+    let origin = origin_of(listener);
+    local(
+        client.post(format!(
             "http://127.0.0.1:{}{suffix}",
             listener.address.port()
-        ))
-        .header("cookie", cookie)
-        .header("x-mom-session", "1")
-        .header("origin", &origin)
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
+        )),
+        &origin,
+    )
+    .json(&body)
+    .send()
+    .await
+    .unwrap()
 }
 
 fn names(body: &Value) -> Vec<String> {
@@ -193,7 +169,7 @@ fn seed_global_and_project(home: &Path) -> (String, PathBuf) {
 
 #[tokio::test]
 async fn resource_get_endpoints_require_authentication() {
-    let (_home, mut listener, _cookie, client) = start().await;
+    let (_home, mut listener, client) = start().await;
     let base = format!("http://127.0.0.1:{}", listener.address.port());
     for suffix in [
         "/api/v1/mcp",
@@ -205,18 +181,18 @@ async fn resource_get_endpoints_require_authentication() {
         let response = client.get(format!("{base}{suffix}")).send().await.unwrap();
         assert_eq!(
             response.status(),
-            401,
-            "{suffix} allowed unauthenticated GET"
+            403,
+            "{suffix} allowed a request without the local marker"
         );
         let body: Value = response.json().await.unwrap();
-        assert_eq!(body["error"]["code"], json!("unauthenticated"));
+        assert_eq!(body["error"]["code"], json!("forbidden"));
     }
     listener.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn resource_get_endpoints_reject_foreign_origin_and_host() {
-    let (_home, mut listener, cookie, client) = start().await;
+    let (_home, mut listener, client) = start().await;
     let base = format!("http://127.0.0.1:{}", listener.address.port());
     for suffix in [
         "/api/v1/mcp",
@@ -227,8 +203,7 @@ async fn resource_get_endpoints_reject_foreign_origin_and_host() {
     ] {
         let foreign = client
             .get(format!("{base}{suffix}"))
-            .header("cookie", &cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("origin", "https://evil.example")
             .send()
             .await
@@ -237,8 +212,7 @@ async fn resource_get_endpoints_reject_foreign_origin_and_host() {
 
         let bad_host = client
             .get(format!("{base}{suffix}"))
-            .header("cookie", &cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("host", "evil.example")
             .send()
             .await
@@ -250,10 +224,10 @@ async fn resource_get_endpoints_reject_foreign_origin_and_host() {
 
 #[tokio::test]
 async fn resource_gets_read_global_scope_and_never_leak_credentials() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seed_global_and_project(home.path());
 
-    let mcp = get(&listener, &client, &cookie, "/api/v1/mcp").await;
+    let mcp = get(&listener, &client, "/api/v1/mcp").await;
     assert_eq!(mcp.status(), 200);
     let mcp: Value = mcp.json().await.unwrap();
     assert_ok(&mcp);
@@ -264,7 +238,7 @@ async fn resource_gets_read_global_scope_and_never_leak_credentials() {
     assert!(targets.iter().any(|target| target.contains(GLOBAL_MCP)));
     assert!(targets.iter().all(|target| !target.contains(PROJECT_MCP)));
 
-    let skills = get(&listener, &client, &cookie, "/api/v1/skills").await;
+    let skills = get(&listener, &client, "/api/v1/skills").await;
     assert_eq!(skills.status(), 200);
     let skills: Value = skills.json().await.unwrap();
     assert_ok(&skills);
@@ -272,13 +246,13 @@ async fn resource_gets_read_global_scope_and_never_leak_credentials() {
     assert!(!names(&skills).contains(&PROJECT_SKILL.to_owned()));
     assert!(!skills.to_string().contains(PROJECT_MCP));
 
-    let commands = get(&listener, &client, &cookie, "/api/v1/commands").await;
+    let commands = get(&listener, &client, "/api/v1/commands").await;
     assert_eq!(commands.status(), 200);
     let commands: Value = commands.json().await.unwrap();
     assert_ok(&commands);
     assert!(commands["data"]["data"].is_array());
 
-    let behavior = get(&listener, &client, &cookie, "/api/v1/behavior").await;
+    let behavior = get(&listener, &client, "/api/v1/behavior").await;
     assert_eq!(behavior.status(), 200);
     let behavior: Value = behavior.json().await.unwrap();
     assert_ok(&behavior);
@@ -290,11 +264,11 @@ async fn resource_gets_read_global_scope_and_never_leak_credentials() {
 
 #[tokio::test]
 async fn resource_gets_read_project_scope_and_reject_bad_scope_id() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     let (project_id, _root) = seed_global_and_project(home.path());
     let scope = format!("?projectId={project_id}");
 
-    let mcp = get(&listener, &client, &cookie, &format!("/api/v1/mcp{scope}")).await;
+    let mcp = get(&listener, &client, &format!("/api/v1/mcp{scope}")).await;
     assert_eq!(mcp.status(), 200);
     let mcp: Value = mcp.json().await.unwrap();
     assert_ok(&mcp);
@@ -305,45 +279,27 @@ async fn resource_gets_read_project_scope_and_reject_bad_scope_id() {
     assert!(targets.iter().any(|target| target.contains(PROJECT_MCP)));
     assert!(targets.iter().all(|target| !target.contains(GLOBAL_MCP)));
 
-    let skills = get(
-        &listener,
-        &client,
-        &cookie,
-        &format!("/api/v1/skills{scope}"),
-    )
-    .await;
+    let skills = get(&listener, &client, &format!("/api/v1/skills{scope}")).await;
     assert_eq!(skills.status(), 200);
     let skills: Value = skills.json().await.unwrap();
     assert_ok(&skills);
     assert!(names(&skills).contains(&PROJECT_SKILL.to_owned()));
     assert!(!names(&skills).contains(&GLOBAL_SKILL.to_owned()));
 
-    let commands = get(
-        &listener,
-        &client,
-        &cookie,
-        &format!("/api/v1/commands{scope}"),
-    )
-    .await;
+    let commands = get(&listener, &client, &format!("/api/v1/commands{scope}")).await;
     assert_eq!(commands.status(), 200);
     let commands: Value = commands.json().await.unwrap();
     assert_ok(&commands);
 
     // Behavior is global-only and ignores the project scope.
-    let behavior = get(&listener, &client, &cookie, "/api/v1/behavior").await;
+    let behavior = get(&listener, &client, "/api/v1/behavior").await;
     assert_eq!(behavior.status(), 200);
     let behavior: Value = behavior.json().await.unwrap();
     assert_eq!(behavior["data"]["content"], json!(GLOBAL_BEHAVIOR));
 
     // Malformed and unknown project ids are rejected without falling back to global.
     for bad in ["not-a-uuid", "cccccccc-cccc-4ccc-8ccc-cccccccccccc"] {
-        let response = get(
-            &listener,
-            &client,
-            &cookie,
-            &format!("/api/v1/mcp?projectId={bad}"),
-        )
-        .await;
+        let response = get(&listener, &client, &format!("/api/v1/mcp?projectId={bad}")).await;
         let status = response.status();
         let text = response.text().await.unwrap();
         assert!(
@@ -357,7 +313,7 @@ async fn resource_gets_read_project_scope_and_reject_bad_scope_id() {
 
 #[tokio::test]
 async fn group_switch_prefers_uuid_then_unique_name_then_rejects_ambiguous_name() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
 
     // Two groups with the exact same name; ALPHA is also the UUID of one.
     seed_group(home.path(), ALPHA, "same");
@@ -386,8 +342,7 @@ async fn group_switch_prefers_uuid_then_unique_name_then_rejects_ambiguous_name(
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
     let response = client
         .post(format!("{origin}/api/v1/groups/use"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin)
         .json(&json!({ "id": ALPHA }))
         .send()
@@ -404,8 +359,7 @@ async fn group_switch_prefers_uuid_then_unique_name_then_rejects_ambiguous_name(
     // Unique name resolves to its UUID.
     let response = client
         .post(format!("{origin}/api/v1/groups/use"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin)
         .json(&json!({ "id": "unique" }))
         .send()
@@ -423,8 +377,7 @@ async fn group_switch_prefers_uuid_then_unique_name_then_rejects_ambiguous_name(
     let before = fs::read(config_path(home.path())).unwrap();
     let response = client
         .post(format!("{origin}/api/v1/groups/use"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin)
         .json(&json!({ "id": "same" }))
         .send()
@@ -441,7 +394,7 @@ async fn group_switch_prefers_uuid_then_unique_name_then_rejects_ambiguous_name(
 
 #[tokio::test]
 async fn state_returns_appstate_wire_shape_without_secret_canaries() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     let paths = ConfigPaths::for_home(home.path());
 
     // Provider with secret-bearing fields that summaries must never echo.
@@ -487,7 +440,7 @@ async fn state_returns_appstate_wire_shape_without_secret_canaries() {
         fs::write(&path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
     }
 
-    let response = get(&listener, &client, &cookie, "/api/v1/state").await;
+    let response = get(&listener, &client, "/api/v1/state").await;
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
     assert_ok(&body);
@@ -545,7 +498,7 @@ async fn state_returns_appstate_wire_shape_without_secret_canaries() {
 
 #[tokio::test]
 async fn resource_writes_enforce_explicit_project_scope_guard() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     let (project_id, root) = seed_global_and_project(home.path());
     let paths = ConfigPaths::for_home(home.path());
 
@@ -555,7 +508,6 @@ async fn resource_writes_enforce_explicit_project_scope_guard() {
     let response = post(
         &listener,
         &client,
-        &cookie,
         "/api/v1/mcp/create",
         json!({
             "projectId": project_id,
@@ -572,7 +524,6 @@ async fn resource_writes_enforce_explicit_project_scope_guard() {
     let response = post(
         &listener,
         &client,
-        &cookie,
         "/api/v1/skills/create",
         json!({
             "projectId": project_id,
@@ -597,7 +548,6 @@ async fn resource_writes_enforce_explicit_project_scope_guard() {
     let response = post(
         &listener,
         &client,
-        &cookie,
         "/api/v1/commands/create",
         json!({
             "projectId": project_id,

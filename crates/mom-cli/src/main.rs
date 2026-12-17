@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 mod runtime;
 
-const HELP: &str = "opencode-mom-cli [--json] web [--port N]\nopencode-mom-cli [--json] doctor\n\nBrowser pairing requires a controlling terminal; browser sessions are kept only in memory.";
+const HELP: &str = "opencode-mom-cli [--json] web [--port N]\nopencode-mom-cli [--json] doctor\n\nWeb serves the management console on loopback. Use --json to print its URL without opening a browser.";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -54,7 +54,6 @@ async fn main() -> ExitCode {
 }
 
 async fn web(args: &[String], json: bool) -> ExitCode {
-    use std::io::{IsTerminal, Write};
     let port = match args
         .iter()
         .map(String::as_str)
@@ -89,21 +88,6 @@ async fn web(args: &[String], json: bool) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    #[cfg(unix)]
-    let terminal = std::fs::OpenOptions::new().write(true).open("/dev/tty");
-    #[cfg(windows)]
-    let terminal = std::fs::OpenOptions::new().write(true).open("CONOUT$");
-    let mut terminal = match terminal {
-        Ok(terminal) if terminal.is_terminal() => terminal,
-        _ => {
-            output_error(
-                json,
-                "validation_failed",
-                "Private controlling terminal required for pairing",
-            );
-            return ExitCode::from(2);
-        }
-    };
     let paths = match mom_core::paths::ConfigPaths::from_environment() {
         Ok(paths) => paths,
         Err(_) => {
@@ -119,75 +103,6 @@ async fn web(args: &[String], json: bool) -> ExitCode {
         }
     };
     let url = format!("http://127.0.0.1:{}/", runtime.address().port());
-    let code = runtime.new_pairing();
-    if code.as_ref().is_none_or(|code| {
-        writeln!(terminal, "Pairing code (expires in 5 minutes): {code}").is_err()
-    }) {
-        let _ = runtime.shutdown().await;
-        output_error(
-            json,
-            "service_unavailable",
-            "Private pairing display unavailable",
-        );
-        return ExitCode::from(2);
-    }
-    #[cfg(unix)]
-    let terminal_task = (|| -> std::io::Result<_> {
-        use std::io::Read;
-        use std::os::unix::fs::OpenOptionsExt;
-        let sessions = runtime.pairing_reissuer();
-        let mut reader = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open("/dev/tty")?;
-        let mut writer = terminal.try_clone()?;
-        let (stop, stopped) = std::sync::mpsc::channel();
-        let task = std::thread::Builder::new()
-            .name("pairing-input".into())
-            .spawn(move || loop {
-                if stopped.try_recv().is_ok() {
-                    break;
-                }
-                let mut byte = [0];
-                match reader.read(&mut byte) {
-                    Ok(0) => break,
-                    Ok(_) if byte[0] == b'\n' || byte[0] == b'\r' => {
-                        let Some(code) = sessions.new_pairing() else {
-                            break;
-                        };
-                        if writeln!(writer, "Pairing code (expires in 5 minutes): {code}").is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        if stopped
-                            .recv_timeout(std::time::Duration::from_millis(100))
-                            .is_ok()
-                        {
-                            break;
-                        }
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
-            })?;
-        Ok((stop, task))
-    })();
-    #[cfg(unix)]
-    let (terminal_stop, terminal_task) = match terminal_task {
-        Ok(task) => task,
-        Err(_) => {
-            let _ = runtime.shutdown().await;
-            output_error(
-                json,
-                "service_unavailable",
-                "Private pairing input unavailable",
-            );
-            return ExitCode::from(2);
-        }
-    };
     if json {
         println!("{}", serde_json::json!({"ok":true,"data":{"url":url}}));
     } else {
@@ -206,11 +121,6 @@ async fn web(args: &[String], json: bool) -> ExitCode {
         let _ = tokio::signal::ctrl_c().await;
         true
     };
-    #[cfg(unix)]
-    {
-        let _ = terminal_stop.send(());
-        let _ = terminal_task.join();
-    }
     let cleanup = runtime.shutdown().await;
     let dispositions = runtime.work_dispositions();
     if dispositions[3] != 0 || dispositions[4] != 0 {
@@ -282,9 +192,10 @@ fn output_error(json: bool, code: &str, message: &str) {
 
 async fn doctor() -> Result<serde_json::Value, ()> {
     let paths = mom_core::paths::ConfigPaths::from_environment().map_err(|_| ())?;
-    let mut listener = mom_http::listener::Listener::bind(0, paths)
-        .await
-        .map_err(|_| ())?;
+    let mut listener =
+        mom_http::listener::Listener::bind_with_owner(0, paths, None, std::sync::Arc::default())
+            .await
+            .map_err(|_| ())?;
     let port = listener.address.port();
     let Some(token) = listener.issue_token() else {
         listener.shutdown().await.map_err(|_| ())?;

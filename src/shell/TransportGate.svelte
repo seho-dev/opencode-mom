@@ -1,59 +1,39 @@
 <script lang="ts">
 import { onMount, type Snippet } from 'svelte';
 import { page } from '$app/state';
+import { Button } from '$src/components/button/index.js';
 import { type ConfigStore, createConfigStore } from '$src/config/store.svelte.js';
 import { type BrowserCapabilities, createTransportBootstrap } from '$src/config/transport.js';
 import { setI18n } from '$src/i18n/context.js';
 import { createI18n } from '$src/i18n/i18n.svelte.js';
-import PairingPanel from './PairingPanel.svelte';
 import ReadyConsole from './ReadyConsole.svelte';
 
 let { children }: { children: Snippet } = $props();
 const bootstrap = createTransportBootstrap();
+const isNative = bootstrap.mode === 'native';
 const i18n = createI18n(() => (navigator.language.startsWith('zh') ? 'zh' : 'en'));
 setI18n(i18n);
 let capabilities = $state<BrowserCapabilities | null>(null);
 let store = $state.raw<ConfigStore | null>(null);
-let loading = $state(true);
-let error = $state(false);
-let sessionExpired = $state(false);
+let browserProbeFailed = $state(false);
+let connecting = false;
 let disposed = false;
-let request = 0;
-let logoutError = $state(false);
-let loggingOut = false;
 
 const NATIVE_RETRY_DELAYS = [1000, 2000, 4000, 8000] as const;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryAttempt = 0;
 
-function clearRetryTimer() {
-  clearTimeout(retryTimer);
-  retryTimer = undefined;
-}
-
 function scheduleNativeRetry() {
-  if (bootstrap.mode !== 'native' || disposed) return;
+  if (disposed || retryTimer !== undefined) return;
   const delay = NATIVE_RETRY_DELAYS[Math.min(retryAttempt, NATIVE_RETRY_DELAYS.length - 1)];
   retryAttempt += 1;
-  retryTimer = setTimeout(async () => {
-    if (disposed) return;
-    const seq = ++request;
-    try {
-      const result = await bootstrap.ready();
-      if (!disposed && seq === request) {
-        retryAttempt = 0;
-        clearRetryTimer();
-        error = false;
-        loading = false;
-        authenticated(result);
-      }
-    } catch {
-      if (!disposed && seq === request) scheduleNativeRetry();
-    }
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    void connect();
   }, delay);
 }
 
-function authenticated(result: BrowserCapabilities) {
+function showConsole(result: BrowserCapabilities) {
   if (store) {
     void store.reloadKeepingDraft().catch(() => {});
   } else {
@@ -66,112 +46,46 @@ function authenticated(result: BrowserCapabilities) {
   capabilities = result;
 }
 
-function unauthenticated(cause: unknown) {
-  return cause !== null && typeof cause === 'object' && 'code' in cause && cause.code === 'unauthenticated';
-}
-
-async function logout() {
-  if (loading || loggingOut) return;
-  const seq = ++request;
-  loggingOut = true;
-  logoutError = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      bootstrap.logout(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('logout_unconfirmed')), 15_000);
-      }),
-    ]);
-    if (!disposed && seq === request) {
-      capabilities = null;
-    }
-  } catch (cause) {
-    if (!disposed && seq === request) {
-      if (unauthenticated(cause)) {
-        capabilities = null;
-      } else {
-        logoutError = true;
-      }
-    }
-  } finally {
-    clearTimeout(timer);
-    loggingOut = false;
-  }
-}
-
-async function ready() {
-  clearRetryTimer();
-  retryAttempt = 0;
-  const seq = ++request;
-  loading = true;
-  error = false;
-  sessionExpired = false;
+async function connect() {
+  if (disposed || connecting) return;
+  connecting = true;
+  browserProbeFailed = false;
   try {
     const result = await bootstrap.ready();
-    if (!disposed && seq === request) authenticated(result);
-  } catch (cause) {
-    if (!disposed && seq === request) {
-      capabilities = null;
-      error = !unauthenticated(cause);
-      scheduleNativeRetry();
-    }
+    if (disposed) return;
+    retryAttempt = 0;
+    showConsole(result);
+  } catch {
+    if (disposed) return;
+    if (isNative) scheduleNativeRetry();
+    else browserProbeFailed = true;
   } finally {
-    if (!disposed && seq === request) loading = false;
+    connecting = false;
   }
-}
-
-async function pair(code: string) {
-  const seq = ++request;
-  const result = await bootstrap.pair(code);
-  if (!disposed && seq === request) authenticated(result);
 }
 
 onMount(() => {
-  const stop = bootstrap.onUnauthorized(() => {
-    request += 1;
-    capabilities = null;
-    loading = false;
-    error = false;
-    logoutError = false;
-    // A 401 mid-session means the existing session expired, not an initial auth failure.
-    // Show the session-expired banner only in browser mode where the user was already active.
-    sessionExpired = bootstrap.mode === 'browser';
-    // Native mode: silently re-probe (the listener reissues tokens) instead of parking
-    // on the manual alert. Reset the attempt counter so backoff starts fresh.
-    if (bootstrap.mode === 'native') {
-      clearRetryTimer();
-      retryAttempt = 0;
-      scheduleNativeRetry();
-    }
-  });
-  void ready();
+  const stop = isNative ? bootstrap.onUnauthorized(scheduleNativeRetry) : undefined;
+  void connect();
   return () => {
     disposed = true;
-    request += 1;
-    clearRetryTimer();
-    stop();
+    clearTimeout(retryTimer);
+    stop?.();
   };
 });
 </script>
 
-{#if loading}
-  <div class="flex min-h-screen items-center justify-center text-sm text-[var(--text-muted)]" role="status">
-    {i18n.t('common.loading')}
-  </div>
-{:else if capabilities && store}
-  <ReadyConsole
-    {store}
-    {capabilities}
-    {logoutError}
-    isNative={bootstrap.mode === 'native'}
-    onLogout={bootstrap.mode === 'browser' ? logout : undefined}
-    >{@render children()}</ReadyConsole
-  >
-{:else if bootstrap.mode === 'native'}
-  <div class="flex min-h-screen items-center justify-center text-sm text-[var(--text-muted)]" role="status">
-    {i18n.t('common.loading')}
-  </div>
+{#if capabilities && store}
+  <ReadyConsole {store} {capabilities} {isNative}>{@render children()}</ReadyConsole>
+{:else if browserProbeFailed}
+  <main class="mx-auto flex min-h-screen max-w-md items-center px-4 py-8">
+    <div class="panel min-w-0 w-full rounded-[var(--radius)] p-5">
+      <p class="state-banner error" role="alert">{i18n.t('dashboard.configFailed')}</p>
+      <Button class="mt-3" variant="outline" size="sm" onclick={connect}>{i18n.t('configuration.retry')}</Button>
+    </div>
+  </main>
 {:else}
-  <PairingPanel {error} {sessionExpired} onPair={pair} onRetry={ready} />
+  <div class="flex min-h-screen items-center justify-center text-sm text-[var(--text-muted)]" role="status">
+    {i18n.t('common.loading')}
+  </div>
 {/if}

@@ -1,72 +1,10 @@
 use super::*;
-use serde::Deserialize;
 
 pub(super) fn router() -> Router<Arc<Management>> {
     Router::new()
-        .route("/api/v1/pairing", post(pair))
-        .route("/api/v1/session", post(logout))
         .route("/api/v1/capabilities", get(capabilities))
         .route("/api/v1/groups", get(groups))
         .route("/api/v1/groups/current", get(current_group))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PairingRequest {
-    code: String,
-}
-
-async fn pair(
-    State(owner): State<Arc<Management>>,
-    body: Result<Json<PairingRequest>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    let Ok(Json(body)) = body else {
-        return failure(
-            StatusCode::BAD_REQUEST,
-            "validation_failed",
-            "Invalid pairing request",
-        );
-    };
-    // Exchange the pairing code for a cookie session. The browser never receives
-    // the raw token; it is stored in an HttpOnly cookie so JS cannot read it.
-    match owner.sessions.exchange_cookie(&body.code) {
-        Some(token) => {
-            let cookie = owner.boundary.session_cookie(&token);
-            let mut response = Json(json!({"ok":true,"data":{}})).into_response();
-            if let Ok(value) = HeaderValue::from_str(&cookie) {
-                response.headers_mut().insert(header::SET_COOKIE, value);
-            }
-            response
-        }
-        None => failure(
-            StatusCode::UNAUTHORIZED,
-            "unauthenticated",
-            "Pairing unavailable or rejected",
-        ),
-    }
-}
-
-async fn logout(State(owner): State<Arc<Management>>, request: Request) -> Response {
-    // Bearer logout (CLI tooling / GUI).
-    if let Some(token) = bearer(&request) {
-        owner.sessions.revoke_bearer(token);
-    }
-    // Cookie logout: revoke the session and expire the cookie.
-    if let Some(token) = extract_session_cookie(owner.boundary.cookie_name(), request.headers()) {
-        owner.sessions.revoke_cookie(token);
-    }
-    let mut response = Json(json!({"ok":true,"data":null})).into_response();
-    // Always send an expired cookie so the browser clears it on logout,
-    // regardless of whether a valid cookie session existed.
-    if cookie_auth(&owner, &request)
-        || extract_session_cookie(owner.boundary.cookie_name(), request.headers()).is_some()
-    {
-        let expired = owner.boundary.expired_session_cookie();
-        if let Ok(value) = HeaderValue::from_str(&expired) {
-            response.headers_mut().insert(header::SET_COOKIE, value);
-        }
-    }
-    response
 }
 
 async fn capabilities(State(owner): State<Arc<Management>>) -> Json<serde_json::Value> {

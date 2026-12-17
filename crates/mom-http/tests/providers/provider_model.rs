@@ -11,6 +11,8 @@ use mom_http::listener::Listener;
 use reqwest::Client;
 use serde_json::{json, Value};
 
+use crate::common::local;
+
 const SK_CANARY: &str = "sk-canary-provider-9f8e7d";
 const URL_CANARY: &str = "https://canary-base.example.test";
 const STATIC_CANARY: &str = "canary-static-value-77";
@@ -80,41 +82,23 @@ fn file_bytes(home: &Path) -> Vec<u8> {
     fs::read(opencode_path(home)).unwrap()
 }
 
-async fn start() -> (tempfile::TempDir, Listener, String, Client) {
+async fn start() -> (tempfile::TempDir, Listener, Client) {
     let home = tempfile::tempdir().unwrap();
     let paths = ConfigPaths::for_home(home.path());
     let listener = Listener::bind(0, paths).await.unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let origin = origin_of(&listener);
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
-    (home, listener, cookie, client)
+    (home, listener, client)
 }
 
-async fn start_with(document: Value) -> (tempfile::TempDir, Listener, String, Client) {
-    let (home, listener, cookie, client) = start().await;
+async fn start_with(document: Value) -> (tempfile::TempDir, Listener, Client) {
+    let (home, listener, client) = start().await;
     let path = opencode_path(home.path());
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, serde_json::to_string_pretty(&document).unwrap()).unwrap();
-    (home, listener, cookie, client)
+    (home, listener, client)
 }
 
 fn origin_of(listener: &Listener) -> String {
@@ -129,28 +113,22 @@ async fn authed(
     method: reqwest::Method,
     listener: &Listener,
     client: &Client,
-    cookie: &str,
     suffix: &str,
     body: Option<Value>,
 ) -> reqwest::Response {
     let origin = origin_of(listener);
-    let mut request = client
-        .request(method, url(listener, suffix))
-        .header("cookie", cookie)
-        .header("x-mom-session", "1")
-        .header("origin", &origin);
+    let mut request = local(client.request(method, url(listener, suffix)), &origin);
     if let Some(body) = body {
         request = request.json(&body);
     }
     request.send().await.unwrap()
 }
 
-async fn editor_revision(listener: &Listener, client: &Client, cookie: &str) -> String {
+async fn editor_revision(listener: &Listener, client: &Client) -> String {
     let response = authed(
         reqwest::Method::GET,
         listener,
         client,
-        cookie,
         "/api/v1/providers/acme/editor",
         None,
     )
@@ -160,12 +138,11 @@ async fn editor_revision(listener: &Listener, client: &Client, cookie: &str) -> 
     body["data"]["revision"].as_str().unwrap().to_owned()
 }
 
-async fn model_revision(listener: &Listener, client: &Client, cookie: &str) -> String {
+async fn model_revision(listener: &Listener, client: &Client) -> String {
     let response = authed(
         reqwest::Method::POST,
         listener,
         client,
-        cookie,
         "/api/v1/models/editor",
         Some(json!({ "providerId": "acme", "modelId": "nested/model" })),
     )
@@ -197,14 +174,13 @@ fn assert_no_canary(body: &Value) {
 
 #[tokio::test]
 async fn read_only_endpoints_never_create_config_and_never_leak_canaries() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
 
     // Missing config: reads stay non-writing and non-creating.
     let response = authed(
         reqwest::Method::GET,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers",
         None,
     )
@@ -222,7 +198,6 @@ async fn read_only_endpoints_never_create_config_and_never_leak_canaries() {
         reqwest::Method::GET,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers",
         None,
     )
@@ -240,7 +215,6 @@ async fn read_only_endpoints_never_create_config_and_never_leak_canaries() {
         reqwest::Method::GET,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme/editor",
         None,
     )
@@ -264,7 +238,6 @@ async fn read_only_endpoints_never_create_config_and_never_leak_canaries() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models/editor",
         Some(json!({ "providerId": "acme", "modelId": "nested/model" })),
     )
@@ -284,7 +257,6 @@ async fn read_only_endpoints_never_create_config_and_never_leak_canaries() {
         reqwest::Method::GET,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/missing/editor",
         None,
     )
@@ -297,9 +269,9 @@ async fn read_only_endpoints_never_create_config_and_never_leak_canaries() {
 
 #[tokio::test]
 async fn section_reads_require_current_revision_and_are_the_only_raw_surface() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
-    let revision = editor_revision(&listener, &client, &cookie).await;
+    let revision = editor_revision(&listener, &client).await;
 
     for (suffix, body, expected) in [
         (
@@ -322,7 +294,6 @@ async fn section_reads_require_current_revision_and_are_the_only_raw_surface() {
             reqwest::Method::POST,
             &listener,
             &client,
-            &cookie,
             suffix,
             Some(body),
         )
@@ -332,12 +303,11 @@ async fn section_reads_require_current_revision_and_are_the_only_raw_surface() {
         assert_eq!(body["data"], expected);
     }
 
-    let model_revision = model_revision(&listener, &client, &cookie).await;
+    let model_revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models/section",
         Some(json!({
             "providerId": "acme",
@@ -359,7 +329,6 @@ async fn section_reads_require_current_revision_and_are_the_only_raw_surface() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme/section",
         Some(json!({ "expectedRevision": "stale", "section": "api_key" })),
     )
@@ -375,10 +344,10 @@ async fn section_reads_require_current_revision_and_are_the_only_raw_surface() {
 
 #[tokio::test]
 async fn every_route_requires_valid_authentication_and_same_origin() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
 
-    // No bearer: every route family answers 401.
+    // No local marker: every route family answers 403.
     for (method, suffix, body) in [
         (reqwest::Method::GET, "/api/v1/providers", None),
         (reqwest::Method::GET, "/api/v1/providers/acme/editor", None),
@@ -410,30 +379,30 @@ async fn every_route_requires_valid_authentication_and_same_origin() {
         let response = request.send().await.unwrap();
         assert_eq!(
             response.status(),
-            401,
-            "{suffix} must require a bearer token"
+            403,
+            "{suffix} must require the local marker"
         );
     }
 
-    // Foreign origin is rejected even with a valid cookie.
+    // Foreign origin is rejected even with a valid local marker.
     let response = client
         .get(url(&listener, "/api/v1/providers"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", "https://evil.example")
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), 403);
 
-    // Malformed bearer is rejected.
+    // A wrong local marker value is rejected.
     let response = client
         .get(url(&listener, "/api/v1/providers"))
-        .bearer_auth("not-a-session-token")
+        .header("x-mom-local", "true")
+        .header("origin", origin_of(&listener))
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 401);
+    assert_eq!(response.status(), 403);
 
     assert!(opencode_path(home.path()).exists());
     listener.shutdown().await.unwrap();
@@ -441,13 +410,12 @@ async fn every_route_requires_valid_authentication_and_same_origin() {
 
 #[tokio::test]
 async fn create_produces_opaque_applied_responses_without_canaries() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     // Deliberately no config yet: create is the one sanctioned bootstrap path.
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers",
         Some(json!({
             "id": "newprov",
@@ -483,7 +451,6 @@ async fn create_produces_opaque_applied_responses_without_canaries() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers",
         Some(json!({
             "id": "newprov",
@@ -501,16 +468,15 @@ async fn create_produces_opaque_applied_responses_without_canaries() {
 
 #[tokio::test]
 async fn update_revision_gated_field_ops_roundtrip_over_http() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
-    let revision = editor_revision(&listener, &client, &cookie).await;
+    let revision = editor_revision(&listener, &client).await;
 
     // Preserve keeps the secret byte-for-byte; replace rewrites only the target.
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme",
         Some(json!({
             "expectedRevision": revision,
@@ -551,12 +517,11 @@ async fn update_revision_gated_field_ops_roundtrip_over_http() {
     assert_eq!(provider["headers"]["X-Static"], json!(STATIC_CANARY));
 
     // Empty object replacement is not Clear: the key stays, now empty.
-    let revision = editor_revision(&listener, &client, &cookie).await;
+    let revision = editor_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme",
         Some(json!({
             "expectedRevision": revision,
@@ -569,12 +534,11 @@ async fn update_revision_gated_field_ops_roundtrip_over_http() {
     assert_eq!(source["providers"]["acme"]["headers"], json!({}));
 
     // Clear deletes exactly the named field.
-    let revision = editor_revision(&listener, &client, &cookie).await;
+    let revision = editor_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme",
         Some(json!({
             "expectedRevision": revision,
@@ -591,15 +555,14 @@ async fn update_revision_gated_field_ops_roundtrip_over_http() {
 
 #[tokio::test]
 async fn model_update_preserves_nested_zero_false_null_and_slashes() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
 
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({
             "providerId": "acme",
@@ -626,12 +589,11 @@ async fn model_update_preserves_nested_zero_false_null_and_slashes() {
     assert_eq!(model["headers"]["X-Model"], json!(MODEL_HEADER_CANARY));
 
     // Replace with an explicit JSON null keeps the field present as null.
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({
             "providerId": "acme",
@@ -648,12 +610,11 @@ async fn model_update_preserves_nested_zero_false_null_and_slashes() {
 
     // Masked placeholder at any depth is rejected without writing.
     let before = file_bytes(home.path());
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({
             "providerId": "acme",
@@ -675,7 +636,7 @@ async fn model_update_preserves_nested_zero_false_null_and_slashes() {
 
 #[tokio::test]
 async fn stale_revision_updates_are_rejected_and_leave_bytes_untouched() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
     let before = file_bytes(home.path());
 
@@ -683,7 +644,6 @@ async fn stale_revision_updates_are_rejected_and_leave_bytes_untouched() {
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme",
         Some(json!({
             "expectedRevision": "stale-revision",
@@ -702,7 +662,6 @@ async fn stale_revision_updates_are_rejected_and_leave_bytes_untouched() {
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({
             "providerId": "acme",
@@ -719,7 +678,7 @@ async fn stale_revision_updates_are_rejected_and_leave_bytes_untouched() {
     assert_eq!(file_bytes(home.path()), before);
 
     // A revision captured before a concurrent write is unusable afterwards.
-    let captured = editor_revision(&listener, &client, &cookie).await;
+    let captured = editor_revision(&listener, &client).await;
     let mut replaced = seed_document();
     replaced["providers"]["acme"]["package"] = json!("@pkg/concurrent");
     let raced = serde_json::to_string_pretty(&replaced).unwrap();
@@ -728,7 +687,6 @@ async fn stale_revision_updates_are_rejected_and_leave_bytes_untouched() {
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme",
         Some(json!({
             "expectedRevision": captured,
@@ -749,7 +707,7 @@ async fn stale_revision_updates_are_rejected_and_leave_bytes_untouched() {
 
 #[tokio::test]
 async fn slash_containing_provider_ids_do_not_route_and_model_ids_do() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
 
     // Percent-encoded slash inside the single-segment provider path is not a
@@ -759,7 +717,6 @@ async fn slash_containing_provider_ids_do_not_route_and_model_ids_do() {
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/bad%2Fid",
         Some(json!({
             "expectedRevision": "x",
@@ -776,8 +733,7 @@ async fn slash_containing_provider_ids_do_not_route_and_model_ids_do() {
     // A bare slash in the path never matches a single-segment route.
     let response = client
         .put(url(&listener, "/api/v1/providers/bad/id"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin_of(&listener))
         .json(&json!({ "expectedRevision": "x", "fields": {} }))
         .send()
@@ -795,12 +751,11 @@ async fn slash_containing_provider_ids_do_not_route_and_model_ids_do() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models/section",
         Some(json!({
             "providerId": "acme",
             "modelId": "nested/model",
-            "expectedRevision": model_revision(&listener, &client, &cookie).await,
+            "expectedRevision": model_revision(&listener, &client).await,
             "section": "headers"
         })),
     )
@@ -814,15 +769,14 @@ async fn slash_containing_provider_ids_do_not_route_and_model_ids_do() {
 
 #[tokio::test]
 async fn malformed_and_oversized_json_are_rejected_without_echo_or_writes() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
     let before = file_bytes(home.path());
 
     // Malformed JSON embedding a secret: the rejection must not echo it back.
     let response = client
         .post(url(&listener, "/api/v1/providers"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(format!(
@@ -855,8 +809,7 @@ async fn malformed_and_oversized_json_are_rejected_without_echo_or_writes() {
     .to_string();
     let response = client
         .post(url(&listener, "/api/v1/providers"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(big)
@@ -883,8 +836,7 @@ async fn malformed_and_oversized_json_are_rejected_without_echo_or_writes() {
     .to_string();
     let response = client
         .put(url(&listener, "/api/v1/models"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(big)
@@ -899,7 +851,6 @@ async fn malformed_and_oversized_json_are_rejected_without_echo_or_writes() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers",
         Some(json!({
             "id": "midsize",
@@ -922,7 +873,7 @@ async fn malformed_and_oversized_json_are_rejected_without_echo_or_writes() {
 
 #[tokio::test]
 async fn guarded_deletion_blocks_references_and_allows_clean_deletes() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
 
     // Agent reference blocks both the model and the owning provider.
     seeded(home.path());
@@ -947,7 +898,7 @@ async fn guarded_deletion_blocks_references_and_allows_clean_deletes() {
             Some(json!({})),
         ),
     ] {
-        let response = authed(method, &listener, &client, &cookie, suffix, body).await;
+        let response = authed(method, &listener, &client, suffix, body).await;
         let status = response.status();
         let debug_body = response.text().await.unwrap();
         let parsed: Value = serde_json::from_str(&debug_body).unwrap();
@@ -978,7 +929,6 @@ async fn guarded_deletion_blocks_references_and_allows_clean_deletes() {
         reqwest::Method::DELETE,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme",
         Some(json!({})),
     )
@@ -995,7 +945,6 @@ async fn guarded_deletion_blocks_references_and_allows_clean_deletes() {
         reqwest::Method::DELETE,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({ "providerId": "acme", "modelId": "nested/model" })),
     )
@@ -1012,7 +961,6 @@ async fn guarded_deletion_blocks_references_and_allows_clean_deletes() {
         reqwest::Method::DELETE,
         &listener,
         &client,
-        &cookie,
         "/api/v1/providers/acme",
         Some(json!({})),
     )
@@ -1028,12 +976,12 @@ async fn guarded_deletion_blocks_references_and_allows_clean_deletes() {
 
 #[tokio::test]
 async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bodies() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
 
     // Mid-size provider payload (4096 < bytes < 65536) is admitted by the route layer.
     let body = json!({
-        "expectedRevision": editor_revision(&listener, &client, &cookie).await,
+        "expectedRevision": editor_revision(&listener, &client).await,
         "fields": { "headers": { "op": "replace", "value": { "X-Pad": "a".repeat(8192) } } }
     })
     .to_string();
@@ -1043,8 +991,7 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
     );
     let response = client
         .put(url(&listener, "/api/v1/providers/acme"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(body)
@@ -1068,8 +1015,7 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
     );
     let response = client
         .post(url(&listener, "/api/v1/models"))
-        .header("cookie", &cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", &origin_of(&listener))
         .header("content-type", "application/json")
         .body(body)
@@ -1112,7 +1058,7 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
             reqwest::Method::PUT,
             "/api/v1/providers/acme",
             json!({
-                "expectedRevision": editor_revision(&listener, &client, &cookie).await,
+                "expectedRevision": editor_revision(&listener, &client).await,
                 "fields": { "headers": { "op": "replace", "value": { "X-Pad": big.clone() } } }
             }),
         ),
@@ -1124,8 +1070,7 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
         );
         let response = client
             .request(method, url(&listener, suffix))
-            .header("cookie", &cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("origin", &origin_of(&listener))
             .header("content-type", "application/json")
             .body(body_string)
@@ -1160,7 +1105,7 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
             json!({
                 "providerId": "acme",
                 "modelId": "nested/model",
-                "expectedRevision": model_revision(&listener, &client, &cookie).await,
+                "expectedRevision": model_revision(&listener, &client).await,
                 "fields": { "settings": { "op": "replace", "value": { "pad": big.clone() } } }
             }),
         ),
@@ -1172,8 +1117,7 @@ async fn route_body_limit_wins_over_the_outer_default_for_provider_and_model_bod
         );
         let response = client
             .request(method.clone(), url(&listener, "/api/v1/models"))
-            .header("cookie", &cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("origin", &origin_of(&listener))
             .header("content-type", "application/json")
             .body(body_string)
@@ -1219,13 +1163,12 @@ async fn multi_level_slash_model_ids_are_routed_by_body_identity() {
             }
         }
     });
-    let (home, mut listener, cookie, client) = start_with(deep_document).await;
+    let (home, mut listener, client) = start_with(deep_document).await;
     // Editor read with the two-level slash id: identity travels in the JSON body.
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models/editor",
         Some(json!({ "providerId": "acme", "modelId": "vendor/family/model" })),
     )
@@ -1251,7 +1194,6 @@ async fn multi_level_slash_model_ids_are_routed_by_body_identity() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models/section",
         Some(json!({
             "providerId": "acme",
@@ -1270,7 +1212,6 @@ async fn multi_level_slash_model_ids_are_routed_by_body_identity() {
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({
             "providerId": "acme",
@@ -1295,7 +1236,6 @@ async fn multi_level_slash_model_ids_are_routed_by_body_identity() {
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({
             "providerId": "acme",
@@ -1316,7 +1256,6 @@ async fn multi_level_slash_model_ids_are_routed_by_body_identity() {
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({
             "providerId": "acme",
@@ -1338,7 +1277,6 @@ async fn multi_level_slash_model_ids_are_routed_by_body_identity() {
         reqwest::Method::DELETE,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({ "providerId": "acme", "modelId": "vendor/family/model" })),
     )
@@ -1356,12 +1294,12 @@ async fn multi_level_slash_model_ids_are_routed_by_body_identity() {
 
 #[tokio::test]
 async fn closed_accepted_work_admission_rejects_provider_and_model_mutations() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
     // Capture revisions while admission is open; closing the gate must not
     // invalidate the already-issued session token.
-    let provider_revision = editor_revision(&listener, &client, &cookie).await;
-    let model_revision = model_revision(&listener, &client, &cookie).await;
+    let provider_revision = editor_revision(&listener, &client).await;
+    let model_revision = model_revision(&listener, &client).await;
     let before = file_bytes(home.path());
 
     listener.owner.work.close();
@@ -1413,7 +1351,7 @@ async fn closed_accepted_work_admission_rejects_provider_and_model_mutations() {
         ),
     ];
     for (name, method, suffix, body) in cases {
-        let response = authed(method, &listener, &client, &cookie, suffix, body).await;
+        let response = authed(method, &listener, &client, suffix, body).await;
         let status = response.status();
         let text = response.text().await.unwrap();
         assert_eq!(
@@ -1444,16 +1382,15 @@ async fn closed_accepted_work_admission_rejects_provider_and_model_mutations() {
 
 #[tokio::test]
 async fn model_settings_and_variant_option_canaries_stay_out_of_summaries_and_mutations() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
 
     // Explicit section reads are the sanctioned raw surface for the canaries.
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models/section",
         Some(json!({
             "providerId": "acme",
@@ -1470,12 +1407,11 @@ async fn model_settings_and_variant_option_canaries_stay_out_of_summaries_and_mu
         json!({ "temperature": 0, "apiKey": MODEL_SETTINGS_CANARY })
     );
 
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::POST,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models/section",
         Some(json!({
             "providerId": "acme",
@@ -1507,7 +1443,7 @@ async fn model_settings_and_variant_option_canaries_stay_out_of_summaries_and_mu
             Some(json!({ "providerId": "acme", "modelId": "nested/model" })),
         ),
     ] {
-        let response = authed(method, &listener, &client, &cookie, suffix, body).await;
+        let response = authed(method, &listener, &client, suffix, body).await;
         assert_eq!(response.status(), 200, "{suffix}");
         let body: Value = response.json().await.unwrap();
         assert_no_canary(&body);
@@ -1515,12 +1451,11 @@ async fn model_settings_and_variant_option_canaries_stay_out_of_summaries_and_mu
 
     // A submitted settings secret must persist but never echo back, not even in
     // the mutation response that reports the write as applied.
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(json!({
             "providerId": "acme",
@@ -1550,7 +1485,7 @@ async fn model_settings_and_variant_option_canaries_stay_out_of_summaries_and_mu
 async fn model_rename_migrates_group_ref_and_signals_reload_when_selected() {
     use uuid::Uuid;
 
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
 
     // Write a config.json with one group that has an openCodeAgentOverrides binding
@@ -1581,12 +1516,11 @@ async fn model_rename_migrates_group_ref_and_signals_reload_when_selected() {
     fs::create_dir_all(config_path.parent().unwrap()).unwrap();
     fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
 
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(serde_json::json!({
             "providerId": "acme",
@@ -1625,7 +1559,7 @@ async fn model_rename_migrates_group_ref_and_signals_reload_when_selected() {
 async fn model_rename_no_reload_recommended_when_selected_group_unaffected() {
     use uuid::Uuid;
 
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
 
     // Selected group references a different model — rename should not signal reload.
@@ -1655,12 +1589,11 @@ async fn model_rename_no_reload_recommended_when_selected_group_unaffected() {
     fs::create_dir_all(config_path.parent().unwrap()).unwrap();
     fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
 
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(serde_json::json!({
             "providerId": "acme",
@@ -1687,7 +1620,7 @@ async fn model_rename_no_reload_recommended_when_selected_group_unaffected() {
 /// must fail with notDispatched — opencode.jsonc must be untouched.
 #[tokio::test]
 async fn model_rename_aborts_before_any_write_when_dependent_file_is_corrupt() {
-    let (home, mut listener, cookie, client) = start().await;
+    let (home, mut listener, client) = start().await;
     seeded(home.path());
 
     // Write a corrupt slim preset so the staging phase fails during parse.
@@ -1698,12 +1631,11 @@ async fn model_rename_aborts_before_any_write_when_dependent_file_is_corrupt() {
     // Capture opencode.jsonc content before the attempt.
     let oc_before = fs::read(opencode_path(home.path())).unwrap();
 
-    let revision = model_revision(&listener, &client, &cookie).await;
+    let revision = model_revision(&listener, &client).await;
     let response = authed(
         reqwest::Method::PUT,
         &listener,
         &client,
-        &cookie,
         "/api/v1/models",
         Some(serde_json::json!({
             "providerId": "acme",

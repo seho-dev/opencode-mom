@@ -15,29 +15,27 @@
 use mom_core::paths::ConfigPaths;
 use mom_http::listener::Listener;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::Value;
+
+use crate::common::{client, local, origin_of};
 
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    cookie: String,
     client: Client,
     origin: String,
 }
 
 impl Harness {
     fn get(&self, path: &str) -> reqwest::RequestBuilder {
-        self.client
-            .get(format!("{}{path}", self.origin))
-            .header("origin", &self.origin)
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+        local(
+            self.client.get(format!("{}{path}", self.origin)),
+            &self.origin,
+        )
     }
 
     fn get_no_auth(&self, path: &str) -> reqwest::RequestBuilder {
-        self.client
-            .get(format!("{}{path}", self.origin))
-            .header("origin", &self.origin)
+        self.client.get(format!("{}{path}", self.origin))
     }
 
     async fn shutdown(mut self) {
@@ -54,34 +52,11 @@ async fn start() -> Harness {
     std::fs::write(&config, r#"{"groups":[],"projects":[],"state":{}}"#).unwrap();
 
     let listener = Listener::bind(0, paths).await.unwrap();
-    let code = listener.new_pairing().unwrap();
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap();
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
+    let origin = origin_of(&listener);
     Harness {
         _home: home,
         listener,
-        cookie,
-        client,
+        client: client(),
         origin,
     }
 }
@@ -144,7 +119,7 @@ async fn check_requires_auth() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 401);
+    assert_eq!(response.status(), 403);
     harness.shutdown().await;
 }
 
@@ -183,7 +158,7 @@ async fn doctor_returns_ok_and_carries_opencode_field() {
 async fn doctor_requires_auth() {
     let harness = start().await;
     let response = harness.get_no_auth("/api/v1/doctor").send().await.unwrap();
-    assert_eq!(response.status(), 401);
+    assert_eq!(response.status(), 403);
     harness.shutdown().await;
 }
 
@@ -214,6 +189,6 @@ async fn status_returns_ok_and_carries_opencode_field() {
 async fn status_requires_auth() {
     let harness = start().await;
     let response = harness.get_no_auth("/api/v1/status").send().await.unwrap();
-    assert_eq!(response.status(), 401);
+    assert_eq!(response.status(), 403);
     harness.shutdown().await;
 }

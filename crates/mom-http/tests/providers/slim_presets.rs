@@ -23,7 +23,6 @@ use serde_json::{json, Value};
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    cookie: String,
     client: Client,
     origin: String,
 }
@@ -37,8 +36,7 @@ impl Harness {
         self.client
             .request(method, self.url(suffix))
             .header("origin", &self.origin)
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
     }
 
     async fn get(&self, suffix: &str) -> Response {
@@ -86,28 +84,15 @@ async fn start() -> Harness {
     )
     .await
     .unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
-        cookie,
         client,
         origin,
     }

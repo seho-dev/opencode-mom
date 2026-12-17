@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { en } from '$src/i18n/dictionaries/en.js';
 import TransportGate from '../TransportGate.svelte';
 
 function deferred<T>() {
@@ -14,9 +15,9 @@ function deferred<T>() {
 }
 
 const transport = vi.hoisted(() => ({
+  mode: 'browser' as string,
   adapter: { marker: 'adapter' },
   ready: vi.fn(),
-  pair: vi.fn(),
   onUnauthorized: vi.fn((_callback: () => void) => () => {}),
 }));
 
@@ -27,10 +28,9 @@ vi.mock('$src/config/store.svelte.js', () => ({
 }));
 vi.mock('$src/config/transport.js', () => ({ createTransportBootstrap: () => transport }));
 vi.mock('../ReadyConsole.svelte', () => import('./transport-gate-ready-stub.svelte'));
-vi.mock('../PairingPanel.svelte', () => import('./transport-gate-pairing-stub.svelte'));
 
-const unauthorized = { code: 'unauthenticated', message: 'no session' };
 const failure = { code: 'service_unavailable', message: 'down' };
+const capabilities = { read: true, notifications: true, island: false };
 const child = createRawSnippet(() => ({ render: () => '<span>gate child</span>' }));
 
 function mount() {
@@ -39,94 +39,50 @@ function mount() {
 
 beforeEach(() => {
   storeFactory.created = 0;
+  transport.mode = 'browser';
   transport.ready.mockReset();
-  transport.pair.mockReset();
   transport.onUnauthorized.mockReset();
   transport.onUnauthorized.mockReturnValue(() => {});
-  transport.ready.mockResolvedValue({ read: true, notifications: true, island: false });
-  transport.pair.mockResolvedValue({ read: true, notifications: true, island: false });
+  transport.ready.mockResolvedValue(capabilities);
 });
 
-test('initial ready failure is treated as pairing, not as an expiry', async () => {
-  transport.ready.mockRejectedValue(failure);
+test('a browser probe failure shows a generic failure with a retry and no pairing', async () => {
+  transport.ready.mockRejectedValueOnce(failure);
   mount();
-  expect(await screen.findByTestId('pairing-panel')).toBeTruthy();
-  expect(screen.getByTestId('pairing-panel').dataset['error']).toBe('true');
-  expect(screen.queryByTestId('ready-console')).toBeNull();
-});
 
-test('an unauthenticated initial error opens pairing without an error banner', async () => {
-  transport.ready.mockRejectedValue(unauthorized);
-  mount();
-  await screen.findByTestId('pairing-panel');
-  expect(screen.getByTestId('pairing-panel').dataset['error']).toBe('false');
-  expect(transport.onUnauthorized).toHaveBeenCalledOnce();
-});
-
-test('pairing success shows the ready console and a later 401 reopens pairing', async () => {
-  let fireUnauthorized = () => {};
-  transport.onUnauthorized.mockImplementation((callback) => {
-    fireUnauthorized = callback;
-    return () => {};
-  });
-  transport.ready.mockRejectedValueOnce(unauthorized);
-  mount();
-  await screen.findByTestId('pairing-panel');
-
-  await fireEvent.click(screen.getByTestId('pair'));
-  const ready = await screen.findByTestId('ready-console');
-  expect(ready.dataset['hasAdapter']).toBe('true');
-  expect(JSON.parse(ready.dataset['capabilities'] ?? '{}')).toEqual({
-    read: true,
-    notifications: true,
-    island: false,
-  });
-  expect(transport.pair).toHaveBeenCalledExactlyOnceWith('CODE');
-
-  fireUnauthorized();
-  await waitFor(() => expect(screen.getByTestId('pairing-panel')).toBeTruthy());
-  expect(screen.getByTestId('pairing-panel').dataset['error']).toBe('false');
-  expect(screen.queryByTestId('ready-console')).toBeNull();
-});
-
-test('a failed pair leaves the gate on pairing so the user can retry', async () => {
-  transport.ready.mockRejectedValueOnce(unauthorized);
-  mount();
-  await screen.findByTestId('pairing-panel');
-  transport.pair.mockRejectedValueOnce(unauthorized);
-
-  await fireEvent.click(screen.getByTestId('pair'));
-  await waitFor(() => expect(transport.pair).toHaveBeenCalledOnce());
-  expect(screen.getByTestId('pairing-panel')).toBeTruthy();
-
-  transport.pair.mockResolvedValueOnce({ read: true });
-  await fireEvent.click(screen.getByTestId('pair'));
-  expect(await screen.findByTestId('ready-console')).toBeTruthy();
-});
-
-test('retry after a failed ready runs a second bootstrap attempt', async () => {
-  const attempt = deferred();
-  transport.ready.mockReturnValueOnce(attempt.promise).mockResolvedValueOnce({ read: true });
-  mount();
-  expect(screen.getByRole('status')).toBeTruthy();
-
-  attempt.reject(failure);
-  await screen.findByTestId('pairing-panel');
-  await fireEvent.click(screen.getByTestId('retry'));
-  expect(await screen.findByTestId('ready-console')).toBeTruthy();
-  expect(transport.ready).toHaveBeenCalledTimes(2);
-});
-
-test('late ready result after teardown is ignored', async () => {
-  const attempt = deferred();
-  transport.ready.mockReturnValue(attempt.promise);
-  const view = mount();
-  view.unmount();
-
-  attempt.resolve({ read: true });
-  await Promise.resolve();
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toBe(en['dashboard.configFailed']);
   expect(screen.queryByTestId('ready-console')).toBeNull();
   expect(screen.queryByTestId('pairing-panel')).toBeNull();
+
+  // The retry re-probes the local management listener.
+  transport.ready.mockResolvedValueOnce(capabilities);
+  await fireEvent.click(screen.getByRole('button', { name: en['configuration.retry'] }));
+  expect(await screen.findByTestId('ready-console')).toBeTruthy();
+  expect(transport.ready).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('the browser gate never subscribes to an unauthorized callback and never pairs', async () => {
+  mount();
+  expect(await screen.findByTestId('ready-console')).toBeTruthy();
+  expect(transport.onUnauthorized).not.toHaveBeenCalled();
+  expect('pair' in transport).toBe(false);
+  expect('logout' in transport).toBe(false);
+});
+
+test('a failed browser probe creates no store and a successful retry creates exactly one', async () => {
+  transport.ready.mockRejectedValueOnce(failure);
+  mount();
+
+  await screen.findByRole('alert');
+  expect(storeFactory.created).toBe(0);
+
+  transport.ready.mockResolvedValueOnce(capabilities);
+  await fireEvent.click(screen.getByRole('button', { name: en['configuration.retry'] }));
+  const ready = await screen.findByTestId('ready-console');
+  expect(storeFactory.created).toBe(1);
+  expect(ready.dataset['storeId']).toBe('1');
 });
 
 test('ready capabilities are forwarded to the ready console', async () => {
@@ -136,49 +92,52 @@ test('ready capabilities are forwarded to the ready console', async () => {
   expect(JSON.parse(ready.dataset['capabilities'] ?? '{}')).toEqual({ notifications: false, island: true });
 });
 
-test('no store is created while pairing; ready creates one store reused after a 401 and re-pair', async () => {
+test('a native probe failure stays silent and recovers through the timed auto-retry', async () => {
+  transport.mode = 'native';
+  transport.ready.mockRejectedValueOnce(failure).mockResolvedValueOnce(capabilities);
+  mount();
+
+  await waitFor(() => expect(screen.getByRole('status')).toBeTruthy());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
+
+  await waitFor(() => expect(transport.ready).toHaveBeenCalledTimes(2), { timeout: 3000 });
+  await waitFor(() => expect(screen.getByTestId('ready-console')).toBeTruthy(), { timeout: 3000 });
+});
+
+test('a later native 401 keeps the mounted page and retries in the background', async () => {
+  transport.mode = 'native';
   let fireUnauthorized = () => {};
   transport.onUnauthorized.mockImplementation((callback) => {
     fireUnauthorized = callback;
     return () => {};
   });
-  transport.ready.mockRejectedValueOnce(unauthorized);
   mount();
-  await screen.findByTestId('pairing-panel');
-  expect(storeFactory.created).toBe(0);
-
-  await fireEvent.click(screen.getByTestId('pair'));
-  const first = await screen.findByTestId('ready-console');
-  expect(storeFactory.created).toBe(1);
-  const firstStoreId = first.dataset['storeId'];
-  expect(firstStoreId).toBe('1');
+  expect(await screen.findByTestId('ready-console')).toBeTruthy();
+  const storeId = screen.getByTestId('ready-console').dataset['storeId'];
 
   fireUnauthorized();
-  await waitFor(() => expect(screen.getByTestId('pairing-panel')).toBeTruthy());
-  expect(storeFactory.created).toBe(1);
 
-  await fireEvent.click(screen.getByTestId('pair'));
-  const second = await screen.findByTestId('ready-console');
-  // Re-pairing reuses the same store, never rebuilds it.
+  // The page stays mounted: a replaced window token is not a lost session.
+  expect(screen.getByTestId('ready-console')).toBeTruthy();
+  expect(screen.getByTestId('ready-console').dataset['storeId']).toBe(storeId);
   expect(storeFactory.created).toBe(1);
-  expect(second.dataset['storeId']).toBe(firstStoreId);
+  expect(screen.queryByRole('alert')).toBeNull();
+
+  await waitFor(() => expect(transport.ready).toHaveBeenCalledTimes(2), { timeout: 3000 });
+  expect(screen.getByTestId('ready-console')).toBeTruthy();
 });
 
-test('failed ready and retry pair still create exactly one store on first authentication', async () => {
-  const attempt = deferred();
-  transport.ready.mockReturnValueOnce(attempt.promise).mockResolvedValueOnce({ read: true });
-  mount();
-  expect(storeFactory.created).toBe(0);
+test('late ready result after teardown is ignored', async () => {
+  const attempt = deferred<typeof capabilities>();
+  transport.ready.mockReturnValue(attempt.promise);
+  const view = mount();
+  view.unmount();
 
-  attempt.reject(failure);
-  await screen.findByTestId('pairing-panel');
-  // A failed ready never creates a store.
-  expect(storeFactory.created).toBe(0);
-
-  await fireEvent.click(screen.getByTestId('retry'));
-  const ready = await screen.findByTestId('ready-console');
-  expect(storeFactory.created).toBe(1);
-  expect(ready.dataset['storeId']).toBe('1');
+  attempt.resolve(capabilities);
+  await Promise.resolve();
+  expect(screen.queryByTestId('ready-console')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test('a fresh gate mount builds its own store; store identity does not leak across mounts', async () => {

@@ -17,7 +17,6 @@ struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
     service: Option<Arc<LoggingService>>,
-    cookie: String,
     client: Client,
     origin: String,
 }
@@ -40,8 +39,7 @@ impl Harness {
     async fn get(&self, suffix: &str) -> Response {
         self.client
             .get(self.url(suffix))
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("origin", &self.origin)
             .send()
             .await
@@ -51,8 +49,7 @@ impl Harness {
     async fn put(&self, suffix: &str, body: Value) -> Response {
         self.client
             .put(self.url(suffix))
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("origin", &self.origin)
             .json(&body)
             .send()
@@ -63,8 +60,7 @@ impl Harness {
     async fn post(&self, suffix: &str, body: Value) -> Response {
         self.client
             .post(self.url(suffix))
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("origin", &self.origin)
             .json(&body)
             .send()
@@ -91,34 +87,16 @@ async fn start(with_logging: bool) -> Harness {
     )
     .await
     .unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
         service,
-        cookie,
         client,
         origin,
     }
@@ -134,7 +112,7 @@ async fn unauthenticated_logging_get_is_rejected() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 401);
+    assert_eq!(response.status(), 403);
     harness.shutdown().await;
 }
 

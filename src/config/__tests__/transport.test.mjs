@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { deferred, withServer } from './vite-harness.mjs';
+import { withServer } from './vite-harness.mjs';
 
 const ENDPOINT = 'http://127.0.0.1:18766';
 const SESSION = 'SENTINEL_SESSION_TOKEN';
@@ -10,7 +10,6 @@ const SECRET = 'SENTINEL_PROVIDER_SECRET';
 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const READ_EXEMPT_PATHS = [
-  '/pairing',
   '/models/editor',
   '/models/section',
   '/plugins/removal-preview',
@@ -85,12 +84,11 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
     };
 
     try {
-      await t.test('browser pairing uses a same-origin cookie session and no Bearer token', async () => {
+      await t.test('browser requests carry the local marker and no Bearer token', async () => {
         const calls = [];
         setEnv({
           fetch: async (url, init) => {
             calls.push({ url, init });
-            if (url.endsWith('/pairing')) return json(200, { ok: true, data: {} });
             if (url.endsWith('/capabilities')) return json(200, { ok: true, data: { read: true } });
             return json(200, { ok: true, data: {} });
           },
@@ -98,22 +96,18 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         const transport = createTransportBootstrap();
         assert.equal(transport.mode, 'browser');
         assert.equal('token' in transport, false);
+        assert.equal('pair' in transport, false);
+        assert.equal('logout' in transport, false);
 
-        assert.deepEqual(await transport.pair('ONE_TIME_CODE'), { read: true });
-        const pairing = calls.find((c) => c.url.includes('/pairing'));
-        assert.equal(pairing.init.headers['x-mom-pairing'], '1');
-        assert.equal(pairing.init.headers['x-mom-session'], '1');
-        assert.equal(pairing.init.headers.Authorization, undefined);
-        assert.equal(pairing.init.credentials, 'same-origin');
-        assert.equal(pairing.init.cache, 'no-store');
-        assert.equal(pairing.init.redirect, 'error');
-        assert.deepEqual(JSON.parse(pairing.init.body), { code: 'ONE_TIME_CODE' });
-
+        assert.deepEqual(await transport.ready(), { read: true });
         const capabilities = calls.find((c) => c.url.includes('/capabilities'));
+        assert.equal(capabilities.init.headers['x-mom-local'], '1');
         assert.equal(capabilities.init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
-        assert.equal(capabilities.init.headers['x-mom-session'], '1');
         assert.equal(capabilities.init.headers['x-mom-pairing'], undefined);
-        assert.equal(capabilities.init.credentials, 'same-origin');
+        assert.equal(capabilities.init.credentials, 'omit');
+        assert.equal(capabilities.init.mode, 'same-origin');
+        assert.equal(capabilities.init.cache, 'no-store');
+        assert.equal(capabilities.init.redirect, 'error');
       });
 
       await t.test('native bootstrap credentials are paired through the closure, never exposed', async () => {
@@ -136,6 +130,9 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         assert.deepEqual(await transport.ready(), { capable: true });
         assert.equal(bootstrapCalls, 1);
         assert.equal(calls[0].init.headers.Authorization, `Bearer ${SESSION}`);
+        assert.equal(calls[0].init.headers['x-mom-local'], undefined, 'native mode must not send the local marker');
+        assert.equal(calls[0].init.credentials, 'omit');
+        assert.equal(calls[0].init.mode, undefined);
         assert.equal('token' in transport, false);
         assert.equal(
           Object.values(transport).some((v) => typeof v === 'string' && v.includes(SESSION)),
@@ -183,14 +180,13 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         async () => {
           setEnv({
             fetch: async (url, init) => {
-              if (url.endsWith('/pairing')) return json(200, { ok: true, data: { token: SESSION } });
               if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
               if (init.method === 'PUT') return unreadable(500);
               return json(200, { ok: true, data: {} });
             },
           });
           const transport = createTransportBootstrap();
-          await transport.pair('CODE');
+          await transport.ready();
           await assert.rejects(
             () =>
               transport.adapter.updateProviderFields({ id: 'p', expectedRevision: 'r', fields: { apiKey: SECRET } }),
@@ -264,18 +260,17 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         });
       });
 
-      await t.test('pair validates capabilities and clears the token when invalid', async () => {
+      await t.test('ready validates capabilities and leaves no Bearer behind', async () => {
         const calls = [];
         setEnv({
           fetch: async (url, init) => {
             calls.push({ url, init });
-            if (url.endsWith('/pairing')) return json(200, { ok: true, data: { token: SESSION } });
             if (url.endsWith('/capabilities')) return json(200, { ok: true, data: { read: 'yes' } });
             return json(200, { ok: true, data: {} });
           },
         });
         const transport = createTransportBootstrap();
-        await assert.rejects(transport.pair('CODE'), (cause) => cause.code === 'service_unavailable');
+        await assert.rejects(transport.ready(), (cause) => cause.code === 'service_unavailable');
         assert.ok(calls.some((c) => c.url.includes('/capabilities')));
         await transport.adapter.getGlobalBehavior().catch(() => {});
         assert.equal(calls.at(-1).init.headers.Authorization, undefined);
@@ -386,30 +381,52 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         }
       });
 
-      await t.test('a 401 clears the token, notifies subscribers, and stops notifying after unsubscribe', async () => {
+      await t.test(
+        'a native 401 clears the token, notifies subscribers, and stops notifying after unsubscribe',
+        async () => {
+          let notified = 0;
+          const calls = [];
+          setEnv({
+            native: true,
+            invoke: async () => ({ endpoint: ENDPOINT, token: SESSION }),
+            fetch: async (url, init) => {
+              calls.push({ url, init });
+              if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
+              return json(401, { ok: false, error: { code: 'unauthenticated', message: 'no session' } });
+            },
+          });
+          const transport = createTransportBootstrap();
+          await transport.ready();
+          const stop = transport.onUnauthorized(() => {
+            notified += 1;
+          });
+          await assert.rejects(transport.adapter.getGlobalBehavior(), (cause) => cause.code === 'unauthenticated');
+          assert.equal(notified, 1);
+          await transport.adapter.getGlobalBehavior().catch(() => {});
+          assert.equal(calls.at(-1).init.headers.Authorization, undefined);
+
+          stop();
+          await transport.adapter.getGlobalBehavior().catch(() => {});
+          assert.equal(notified, 1, 'tokenless 401 and unsubscribed callbacks must not notify');
+        },
+      );
+
+      await t.test('a browser 401 never notifies because no credential exists', async () => {
         let notified = 0;
-        const calls = [];
         setEnv({
-          fetch: async (url, init) => {
-            calls.push({ url, init });
-            if (url.endsWith('/pairing')) return json(200, { ok: true, data: { token: SESSION } });
+          fetch: async (url) => {
             if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
-            return json(401, { ok: false, error: { code: 'unauthenticated', message: 'no session' } });
+            return json(401, { ok: false, error: { code: 'unauthenticated', message: 'rejected' } });
           },
         });
         const transport = createTransportBootstrap();
-        await transport.pair('CODE');
+        await transport.ready();
         const stop = transport.onUnauthorized(() => {
           notified += 1;
         });
         await assert.rejects(transport.adapter.getGlobalBehavior(), (cause) => cause.code === 'unauthenticated');
-        assert.equal(notified, 1);
-        await transport.adapter.getGlobalBehavior().catch(() => {});
-        assert.equal(calls.at(-1).init.headers.Authorization, undefined);
-
+        assert.equal(notified, 0, 'the local browser session has no credential to invalidate');
         stop();
-        await transport.adapter.getGlobalBehavior().catch(() => {});
-        assert.equal(notified, 1, 'tokenless 401 and unsubscribed callbacks must not notify');
       });
 
       for (const native of [false, true]) {
@@ -542,15 +559,13 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
               },
               fetch: async (url, init) => {
                 calls.push({ url, init });
-                if (url.endsWith('/pairing')) return json(200, { ok: true, data: { token: SESSION } });
                 if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
                 if (init.method === 'PUT') return json(200, { ok: true, data: {} });
                 return json(200, { ok: true, data: { theme: 'dark', locale: 'en', defaultPlugin: 'omo' } });
               },
             });
             const transport = createTransportBootstrap();
-            if (native) await transport.ready();
-            else await transport.pair('CODE');
+            await transport.ready();
             calls.length = 0;
 
             const preferences = await transport.adapter.readPreferences();
@@ -568,8 +583,9 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
               native ? 'native mode sends the bootstrap Bearer' : 'browser mode must not send a Bearer token',
             );
             if (!native) {
-              assert.equal(calls[0].init.headers['x-mom-session'], '1');
-              assert.equal(calls[0].init.credentials, 'same-origin');
+              assert.equal(calls[0].init.headers['x-mom-local'], '1');
+              assert.equal(calls[0].init.credentials, 'omit');
+              assert.equal(calls[0].init.mode, 'same-origin');
             }
 
             calls.length = 0;
@@ -585,8 +601,9 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
               native ? 'native mode sends the bootstrap Bearer' : 'browser mode must not send a Bearer token',
             );
             if (!native) {
-              assert.equal(calls[0].init.headers['x-mom-session'], '1');
-              assert.equal(calls[0].init.credentials, 'same-origin');
+              assert.equal(calls[0].init.headers['x-mom-local'], '1');
+              assert.equal(calls[0].init.credentials, 'omit');
+              assert.equal(calls[0].init.mode, 'same-origin');
             }
             assert.deepEqual(JSON.parse(calls[0].init.body), {
               theme: 'light',
@@ -624,7 +641,6 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         const calls = [];
         setEnv({
           fetch: async (url, init) => {
-            if (url.endsWith('/pairing')) return json(200, { ok: true, data: { token: SESSION } });
             if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
             calls.push({ url, init });
             puts += 1;
@@ -632,7 +648,7 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
           },
         });
         const transport = createTransportBootstrap();
-        await transport.pair('CODE');
+        await transport.ready();
         await assert.rejects(transport.adapter.savePreferences({ theme: 'dark' }), (cause) => {
           assert.equal(cause.code, 'service_unavailable');
           assert.deepEqual(cause.outcome, { disposition: 'unknown' });
@@ -643,8 +659,8 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         assert.equal(calls[0].url.endsWith('/api/v1/preferences'), true);
         assert.equal(calls[0].init.method, 'PUT');
         assert.equal(calls[0].init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
-        assert.equal(calls[0].init.headers['x-mom-session'], '1');
-        assert.equal(calls[0].init.credentials, 'same-origin');
+        assert.equal(calls[0].init.headers['x-mom-local'], '1');
+        assert.equal(calls[0].init.credentials, 'omit');
       });
 
       await t.test('transient GET connection failures retry, then recover without a mutation outcome', async () => {
@@ -784,59 +800,64 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
         assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'a timed-out probe must drop the token');
       });
 
-      await t.test('stale session 401 does not notify after re-pair; current 401 notifies once', async () => {
-        const calls = [];
-        let notified = 0;
-        let behaviorGate;
-        setEnv({
-          fetch: async (url, init) => {
-            calls.push({ url, init });
-            if (url.endsWith('/pairing')) return json(200, { ok: true, data: {} });
-            if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
-            if (url.endsWith('/behavior')) {
-              const gate = behaviorGate;
-              if (gate) {
-                behaviorGate = undefined;
-                return gate.promise;
+      await t.test(
+        'a stale native 401 does not notify after a newer bootstrap; the current one notifies once',
+        async () => {
+          const calls = [];
+          let notified = 0;
+          let behaviorGate;
+          let token = SESSION;
+          setEnv({
+            native: true,
+            invoke: async () => ({ endpoint: ENDPOINT, token }),
+            fetch: async (url, init) => {
+              calls.push({ url, init });
+              if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
+              if (url.endsWith('/behavior')) {
+                const gate = behaviorGate;
+                if (gate) {
+                  behaviorGate = undefined;
+                  return gate.promise;
+                }
+                return json(200, { ok: true, data: {} });
               }
               return json(200, { ok: true, data: {} });
-            }
-            return json(200, { ok: true, data: {} });
-          },
-        });
-        const transport = createTransportBootstrap();
-        const stop = transport.onUnauthorized(() => {
-          notified += 1;
-        });
-        await transport.pair('CODE_A');
-        assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
-        assert.equal(calls.at(-1).init.headers['x-mom-session'], '1');
+            },
+          });
+          const transport = createTransportBootstrap();
+          const stop = transport.onUnauthorized(() => {
+            notified += 1;
+          });
+          await transport.ready();
+          assert.equal(calls.at(-1).init.headers.Authorization, `Bearer ${SESSION}`);
 
-        const gate = {};
-        gate.promise = new Promise((resolve) => {
-          gate.resolve = resolve;
-        });
-        behaviorGate = gate;
-        const stale = transport.adapter.getGlobalBehavior();
-        await transport.pair('CODE_B');
-        assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
-        gate.resolve(json(401, { ok: false, error: { code: 'unauthenticated', message: 'stale session' } }));
-        await assert.rejects(stale, (cause) => cause.code === 'unauthenticated');
+          const gate = {};
+          gate.promise = new Promise((resolve) => {
+            gate.resolve = resolve;
+          });
+          behaviorGate = gate;
+          const stale = transport.adapter.getGlobalBehavior();
+          token = 'SENTINEL_REPLACED_TOKEN';
+          await transport.ready();
+          assert.equal(calls.at(-1).init.headers.Authorization, `Bearer ${token}`);
+          gate.resolve(json(401, { ok: false, error: { code: 'unauthenticated', message: 'stale session' } }));
+          await assert.rejects(stale, (cause) => cause.code === 'unauthenticated');
 
-        assert.equal(notified, 0, 'stale session 401 must not notify after re-pair');
-        await transport.adapter.getGlobalBehavior();
-        assert.equal(calls.at(-1).init.headers.Authorization, undefined);
+          assert.equal(notified, 0, 'a stale 401 must not notify after a newer bootstrap');
+          await transport.adapter.getGlobalBehavior();
+          assert.equal(calls.at(-1).init.headers.Authorization, `Bearer ${token}`);
 
-        behaviorGate = {
-          promise: Promise.resolve(json(401, { ok: false, error: { code: 'unauthenticated', message: 'expired' } })),
-        };
-        await assert.rejects(transport.adapter.getGlobalBehavior(), (cause) => cause.code === 'unauthenticated');
-        assert.equal(notified, 1, 'current session 401 must notify exactly once');
+          behaviorGate = {
+            promise: Promise.resolve(json(401, { ok: false, error: { code: 'unauthenticated', message: 'expired' } })),
+          };
+          await assert.rejects(transport.adapter.getGlobalBehavior(), (cause) => cause.code === 'unauthenticated');
+          assert.equal(notified, 1, 'the current 401 must notify exactly once');
 
-        await transport.adapter.getGlobalBehavior();
-        assert.equal(notified, 1, 'tokenless 401 after session clear must not notify again');
-        stop();
-      });
+          await transport.adapter.getGlobalBehavior();
+          assert.equal(notified, 1, 'a tokenless 401 after the session clear must not notify again');
+          stop();
+        },
+      );
 
       await t.test('tokenless capabilities 401 never notifies; unauthenticated mutations stay unknown', async () => {
         let notified = 0;
@@ -863,199 +884,6 @@ test('transport auth lifecycle in browser and native modes', async (t) => {
           return true;
         });
         assert.equal(notified, 0, 'tokenless mutation 401 must not notify');
-        stop();
-      });
-    } finally {
-      restore();
-    }
-  });
-});
-
-test('transport logout lifecycle in browser mode', async (t) => {
-  await withServer(async (vite) => {
-    const { createTransportBootstrap } = await vite.ssrLoadModule('/src/config/transport.ts');
-
-    const saved = {
-      isTauri: globalThis.isTauri,
-      window: globalThis.window,
-      fetch: globalThis.fetch,
-    };
-    const setEnv = (fetch) => {
-      globalThis.isTauri = false;
-      globalThis.window = { location: { origin: 'http://localhost:5173' } };
-      globalThis.fetch = fetch;
-    };
-    const restore = () => {
-      for (const key of ['isTauri', 'window', 'fetch']) {
-        if (saved[key] === undefined) delete globalThis[key];
-        else globalThis[key] = saved[key];
-      }
-    };
-    const pairedFetch = (calls, onSession) => async (url, init) => {
-      calls.push({ url, init });
-      if (url.endsWith('/pairing')) return json(200, { ok: true, data: {} });
-      if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
-      if (url.endsWith('/session')) return onSession(url, init);
-      return json(200, { ok: true, data: {} });
-    };
-
-    try {
-      await t.test(
-        'paired logout POSTs /session with a same-origin cookie session, clears locally, notifies gate, no MCP call',
-        async () => {
-          const calls = [];
-          let notified = 0;
-          setEnv(pairedFetch(calls, () => json(200, { ok: true, data: null })));
-          const transport = createTransportBootstrap();
-          await transport.pair('CODE');
-          const stop = transport.onUnauthorized(() => {
-            notified += 1;
-          });
-          calls.length = 0;
-
-          await transport.logout();
-
-          const sessions = calls.filter((c) => c.url.includes('/session'));
-          assert.equal(sessions.length, 1, 'logout must issue exactly one /session request');
-          const request = sessions[0];
-          assert.equal(request.url.startsWith('http://localhost:5173/api/v1/session'), true);
-          assert.equal(request.init.method, 'POST');
-          assert.equal(request.init.headers.Authorization, undefined, 'browser logout must not send a Bearer token');
-          assert.equal(request.init.headers['x-mom-pairing'], undefined);
-          assert.equal(request.init.credentials, 'same-origin');
-          assert.equal(request.init.headers['x-mom-session'], '1');
-          assert.equal(request.init.cache, 'no-store');
-          assert.equal(request.init.redirect, 'error');
-          assert.deepEqual(JSON.parse(request.init.body), {});
-          assert.equal(
-            calls.some((c) => /\/mcp|\/proxy|\/skills|\/commands|\/agents/.test(c.url)),
-            false,
-            'logout must not touch any MCP or resource API',
-          );
-          assert.equal(notified, 1, 'successful logout must notify the gate once');
-
-          await transport.adapter.getGlobalBehavior();
-          assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'token must be cleared after logout');
-          stop();
-        },
-      );
-
-      await t.test(
-        'logout network failure keeps session, no success notify, no retry, explicit re-call allowed',
-        async () => {
-          const calls = [];
-          let notified = 0;
-          let failSession = true;
-          setEnv(
-            pairedFetch(calls, () => {
-              if (failSession) throw new Error('socket gone');
-              return json(200, { ok: true, data: null });
-            }),
-          );
-          const transport = createTransportBootstrap();
-          await transport.pair('CODE');
-          const stop = transport.onUnauthorized(() => {
-            notified += 1;
-          });
-          calls.length = 0;
-
-          await assert.rejects(transport.logout(), (cause) => cause.code === 'service_unavailable');
-          const attempts = calls.filter((c) => c.url.includes('/session')).length;
-          assert.equal(attempts, 1, 'a failed logout must not auto-retry');
-          assert.equal(notified, 0, 'failed logout must not notify success');
-          await transport.adapter.getGlobalBehavior();
-          assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
-          assert.equal(calls.at(-1).init.headers['x-mom-session'], '1', 'session must survive failure');
-
-          failSession = false;
-          await transport.logout();
-          assert.equal(notified, 1, 'explicit re-call must notify exactly once');
-          await transport.adapter.getGlobalBehavior();
-          assert.equal(calls.at(-1).init.headers.Authorization, undefined, 're-call must clear the token');
-          stop();
-        },
-      );
-
-      await t.test('late logout from an old session cannot clear a re-paired token', async () => {
-        const calls = [];
-        let notified = 0;
-        let sessionGate;
-        setEnv(
-          pairedFetch(calls, () =>
-            sessionGate ? sessionGate.promise : Promise.resolve(json(200, { ok: true, data: null })),
-          ),
-        );
-        const transport = createTransportBootstrap();
-        const stop = transport.onUnauthorized(() => {
-          notified += 1;
-        });
-        await transport.pair('CODE_A');
-
-        const gate = deferred();
-        sessionGate = gate;
-        const stale = transport.logout();
-        sessionGate = undefined;
-
-        globalThis.fetch = async (url, init) => {
-          calls.push({ url, init });
-          if (url.endsWith('/pairing')) return json(200, { ok: true, data: {} });
-          if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
-          return json(200, { ok: true, data: {} });
-        };
-        await transport.pair('CODE_B');
-        gate.resolve(json(200, { ok: true, data: null }));
-        await stale;
-
-        assert.equal(notified, 0, 'stale logout must not notify the gate');
-        await transport.adapter.getGlobalBehavior();
-        assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
-        assert.equal(calls.at(-1).init.headers['x-mom-session'], '1', 're-paired session must survive');
-        stop();
-      });
-
-      await t.test('unauthenticated 401 ends local session but never clears an updated token', async () => {
-        const calls = [];
-        let notified = 0;
-        const unauthenticated = true;
-        let sessionGate;
-        const fetch = pairedFetch(calls, () => {
-          const body = unauthenticated
-            ? json(401, { ok: false, error: { code: 'unauthenticated', message: 'no session' } })
-            : json(200, { ok: true, data: null });
-          return sessionGate ? sessionGate.promise : Promise.resolve(body);
-        });
-        setEnv(fetch);
-        const transport = createTransportBootstrap();
-        const stop = transport.onUnauthorized(() => {
-          notified += 1;
-        });
-        await transport.pair('CODE_A');
-
-        const gate = deferred();
-        sessionGate = gate;
-        const stale = transport.logout();
-        sessionGate = undefined;
-
-        globalThis.fetch = async (url, init) => {
-          calls.push({ url, init });
-          if (url.endsWith('/pairing')) return json(200, { ok: true, data: {} });
-          if (url.endsWith('/capabilities')) return json(200, { ok: true, data: {} });
-          return json(200, { ok: true, data: {} });
-        };
-        await transport.pair('CODE_B');
-        gate.resolve(json(401, { ok: false, error: { code: 'unauthenticated', message: 'stale session' } }));
-        await stale;
-
-        assert.equal(notified, 0, 'stale 401 must not notify after re-pair');
-        await transport.adapter.getGlobalBehavior();
-        assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
-        assert.equal(calls.at(-1).init.headers['x-mom-session'], '1', 're-paired session must survive stale 401');
-
-        globalThis.fetch = fetch;
-        await transport.logout();
-        assert.equal(notified, 1, 'current 401 ends the local session and notifies once');
-        await transport.adapter.getGlobalBehavior();
-        assert.equal(calls.at(-1).init.headers.Authorization, undefined, 'browser mode must not send a Bearer token');
         stop();
       });
     } finally {

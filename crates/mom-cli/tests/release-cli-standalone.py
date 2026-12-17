@@ -3,9 +3,12 @@
 
 Verifies that `target/release/opencode-mom-cli --json web` is self-contained:
 an empty temporary cwd and isolated HOME/XDG, a PATH with no Node, a real
-controlling PTY, real HTTP GETs of the embedded SPA + a hashed JS asset,
-pairing + an authenticated management read, then SIGINT exit 130 and release of
-both the management and the seeded MCP HTTP port.
+controlling PTY, real HTTP GETs of the embedded SPA + a hashed JS asset, a
+local-browser management read over the `x-mom-local` boundary, then SIGINT
+exit 130 and release of both the management and the seeded MCP HTTP port.
+
+The CLI needs no credential and no pairing: the local browser session is
+authorized by the request boundary alone.
 
 This does NOT modify production, build anything, or touch a real user config.
 On non-Unix platforms this test FAILS (no silent skip).
@@ -26,7 +29,6 @@ import sys
 import tempfile
 import time
 
-MARKER_RE = re.compile(rb"Pairing code \(expires in 5 minutes\): ([0-9a-f]{32})")
 READY_RE = re.compile(rb'"url":"http://127\.0\.0\.1:(\d+)/"')
 JS_RE = re.compile(rb'(?:src|href)="/(_app/immutable/[A-Za-z0-9_./-]+\.js)"')
 READ_TIMEOUT = 25.0
@@ -200,16 +202,14 @@ def main():
 
         try:
             def ready(buf):
-                return READY_RE.search(buf) is not None and MARKER_RE.search(buf) is not None
+                return READY_RE.search(buf) is not None
 
             output = read_until(master, ready)
             ready_match = READY_RE.search(output)
-            marker_match = MARKER_RE.search(output)
-            if not ready_match or not marker_match:
-                # Never echo the PTY: it carries the pairing code.
-                fail("no readiness URL or pairing code within timeout")
+            if not ready_match:
+                # Never echo the PTY: it may carry environment-specific output.
+                fail("no readiness URL within timeout")
             port = int(ready_match.group(1))
-            code = marker_match.group(1).decode("ascii")
             origin = "http://127.0.0.1:" + str(port)
             host = "127.0.0.1:" + str(port)
 
@@ -233,41 +233,34 @@ def main():
             if status != 200 or "javascript" not in header(headers, "Content-Type"):
                 fail("hashed JS asset request failed (status %s)" % status)
 
-            # Real pairing exchange + authenticated management read. Failures
-            # never echo the token-bearing response bodies.
+            # Real local-browser management read: the `x-mom-local` marker plus
+            # the exact served origin. No credential and no cookie exist.
+            groups = http_request(
+                port, "GET", "/api/v1/groups",
+                {
+                    "Host": host,
+                    "Origin": origin,
+                    "x-mom-local": "1",
+                },
+            )
+            if groups[0] != 200 or json.loads(groups[2]).get("ok") is not True:
+                fail("local groups read failed (status %s)" % groups[0])
+            if header(groups[1], "Set-Cookie"):
+                fail("the local browser session must not use a cookie")
+
+            # The pairing route is gone: no credential exchange exists.
             paired = http_request(
                 port, "POST", "/api/v1/pairing",
                 {
                     "Host": host,
                     "Origin": origin,
-                    "x-mom-pairing": "1",
+                    "x-mom-local": "1",
                     "Content-Type": "application/json",
                 },
-                json.dumps({"code": code}).encode("ascii"),
+                json.dumps({"code": "0" * 32}).encode("ascii"),
             )
-            if paired[0] != 200:
-                fail("pairing failed (status %s)" % paired[0])
-            # `web` pairing hands the session to the browser as an HttpOnly
-            # cookie; the body never carries a token.
-            cookie_header = header(paired[1], "Set-Cookie")
-            if "HttpOnly" not in cookie_header:
-                fail("pairing did not set an HttpOnly session cookie")
-            cookie = cookie_header.split(";")[0].strip()
-            if not cookie:
-                fail("pairing returned an empty session cookie")
-            if json.loads(paired[2]).get("data") != {}:
-                fail("pairing body must not carry session material")
-            groups = http_request(
-                port, "GET", "/api/v1/groups",
-                {
-                    "Host": host,
-                    "Cookie": cookie,
-                    "Origin": origin,
-                    "x-mom-session": "1",
-                },
-            )
-            if groups[0] != 200 or json.loads(groups[2]).get("ok") is not True:
-                fail("authenticated groups read failed (status %s)" % groups[0])
+            if paired[0] != 404:
+                fail("the pairing route must not exist (status %s)" % paired[0])
 
             # SIGINT exit (bounded wait) and release of BOTH ports.
             kill_own_group(pid, signal.SIGINT)
@@ -289,7 +282,7 @@ def main():
             if [path for path in written if path != expected_seed]:
                 fail("CLI wrote unexpected files into the isolated HOME")
 
-            print("PASS: release CLI served SPA+JS, paired, read groups, exited 130, released ports")
+            print("PASS: release CLI served SPA+JS, read groups without a credential, exited 130, released ports")
             return 0
         finally:
             os.close(master)

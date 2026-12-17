@@ -35,7 +35,6 @@ async fn unused_port() -> u16 {
 struct Harness {
     _home: tempfile::TempDir,
     listener: Listener,
-    cookie: String,
     client: Client,
     origin: String,
     proxy: Option<Arc<ProxyService>>,
@@ -51,8 +50,7 @@ impl Harness {
 
     async fn get(&self, suffix: &str) -> Response {
         self.req(Method::GET, suffix)
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .send()
             .await
             .unwrap()
@@ -60,8 +58,7 @@ impl Harness {
 
     async fn post(&self, suffix: &str, body: Value) -> Response {
         self.req(Method::POST, suffix)
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .json(&body)
             .send()
             .await
@@ -70,8 +67,7 @@ impl Harness {
 
     async fn put(&self, suffix: &str, body: Value) -> Response {
         self.req(Method::PUT, suffix)
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .json(&body)
             .send()
             .await
@@ -81,8 +77,7 @@ impl Harness {
     /// PUT a pre-serialized body so tests can control exact byte size.
     async fn put_raw(&self, suffix: &str, body: String) -> Response {
         self.req(Method::PUT, suffix)
-            .header("cookie", &self.cookie)
-            .header("x-mom-session", "1")
+            .header("x-mom-local", "1")
             .header("content-type", "application/json")
             .body(body)
             .send()
@@ -145,33 +140,15 @@ async fn start(inject: bool) -> Harness {
     )
     .await
     .unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
     Harness {
         _home: home,
         listener,
-        cookie,
         client,
         origin,
         proxy,
@@ -280,7 +257,7 @@ async fn write_routes_are_not_dispatched_without_owner_handles() {
 }
 
 #[tokio::test]
-async fn proxy_routes_require_authentication_before_reaching_owner_gate() {
+async fn proxy_routes_reject_unmarked_requests_before_reaching_owner_gate() {
     let harness = start(false).await;
     for suffix in [
         "/api/v1/proxy/state",
@@ -290,10 +267,10 @@ async fn proxy_routes_require_authentication_before_reaching_owner_gate() {
         "/api/v1/external-http/settings",
     ] {
         let response = harness.req(Method::GET, suffix).send().await.unwrap();
-        assert_eq!(response.status(), 401, "route {suffix}");
+        assert_eq!(response.status(), 403, "route {suffix}");
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["ok"], json!(false));
-        assert_eq!(body["error"]["code"], json!("unauthenticated"));
+        assert_eq!(body["error"]["code"], json!("forbidden"));
     }
     for suffix in [
         "/api/v1/proxy/processes/close",
@@ -301,10 +278,10 @@ async fn proxy_routes_require_authentication_before_reaching_owner_gate() {
         "/api/v1/external-http/key/rotate",
     ] {
         let response = harness.req(Method::POST, suffix).send().await.unwrap();
-        assert_eq!(response.status(), 401, "route {suffix}");
+        assert_eq!(response.status(), 403, "route {suffix}");
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["ok"], json!(false));
-        assert_eq!(body["error"]["code"], json!("unauthenticated"));
+        assert_eq!(body["error"]["code"], json!("forbidden"));
     }
     harness.shutdown().await;
 }
@@ -451,20 +428,19 @@ async fn proxy_server_crud_respects_revision_and_readback() {
 }
 
 #[tokio::test]
-async fn injected_management_token_does_not_authenticate_external_listener() {
+async fn management_local_marker_does_not_authenticate_external_listener() {
     let harness = start(true).await;
 
     let addr = harness.http.as_ref().unwrap().bound_addr().await.unwrap();
     let response = harness
         .client
         .get(format!("http://{addr}/mcp-proxy?server=svc-1"))
-        .header("cookie", &harness.cookie)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", format!("http://{addr}"))
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 401, "management token must not open MCP");
+    assert_eq!(response.status(), 401, "the local marker must not open MCP");
 
     harness.shutdown().await;
 }

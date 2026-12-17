@@ -11,6 +11,8 @@ use mom_http::listener::Listener;
 use reqwest::{Client, Method, Response};
 use serde_json::{json, Value};
 
+use crate::common::{local, origin_of};
+
 const SK_CANARY: &str = "sk-agents-provider-canary-a13f";
 const AGENT_PROMPT_CANARY: &str = "AGENT_PROMPT_PRIVATE_b71c";
 const AGENT_ID: &str = "helper";
@@ -72,33 +74,16 @@ fn assert_no_canary(body: &Value) {
     );
 }
 
-async fn start() -> (tempfile::TempDir, Listener, String, Client, String) {
+async fn start() -> (tempfile::TempDir, Listener, Client, String) {
     let home = tempfile::tempdir().unwrap();
     let paths = ConfigPaths::for_home(home.path());
     let listener = Listener::bind(0, paths).await.unwrap();
-    let code = listener.new_pairing().unwrap();
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let origin = format!("http://127.0.0.1:{}", listener.address.port());
-    let pairing = client
-        .post(format!("{origin}/api/v1/pairing"))
-        .header("x-mom-pairing", "1")
-        .header("origin", &origin)
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(pairing.status(), 200);
-    let cookie_hdr = pairing.headers()["set-cookie"].to_str().unwrap().to_owned();
-    let body: Value = pairing.json().await.unwrap();
-    assert!(
-        body["data"]["token"].is_null(),
-        "token must not appear in body"
-    );
-    let cookie = cookie_hdr.split(';').next().unwrap().trim().to_owned();
-    (home, listener, cookie, client, origin)
+    let origin = origin_of(&listener);
+    (home, listener, client, origin)
 }
 
 fn url(listener: &Listener, suffix: &str) -> String {
@@ -109,16 +94,11 @@ async fn send(
     method: Method,
     listener: &Listener,
     client: &Client,
-    cookie: &str,
     origin: &str,
     suffix: &str,
     body: Option<Value>,
 ) -> Response {
-    let mut request = client
-        .request(method, url(listener, suffix))
-        .header("cookie", cookie)
-        .header("x-mom-session", "1")
-        .header("origin", origin);
+    let mut request = local(client.request(method, url(listener, suffix)), origin);
     if let Some(body) = body {
         request = request.json(&body);
     }
@@ -145,14 +125,13 @@ fn agent_draft(id: &str, description: &str, prompt: &str) -> Value {
 
 #[tokio::test]
 async fn read_returns_exact_explicit_snapshot_and_requires_auth() {
-    let (home, mut listener, token, client, origin) = start().await;
+    let (home, mut listener, client, origin) = start().await;
     seed(home.path());
 
     let response = send(
         Method::GET,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/reviewer",
         None,
@@ -199,7 +178,6 @@ async fn read_returns_exact_explicit_snapshot_and_requires_auth() {
         Method::GET,
         &listener,
         &client,
-        &token,
         &origin,
         &format!("/api/v1/agents/reviewer?projectId={PROJECT}"),
         None,
@@ -215,14 +193,15 @@ async fn read_returns_exact_explicit_snapshot_and_requires_auth() {
         .send()
         .await
         .unwrap();
-    assert_eq!(unauth.status(), 401);
+    assert_eq!(unauth.status(), 403);
     let bad = client
         .get(url(&listener, "/api/v1/agents/reviewer"))
-        .bearer_auth("not-a-session-token")
+        .header("x-mom-local", "true")
+        .header("origin", &origin)
         .send()
         .await
         .unwrap();
-    assert_eq!(bad.status(), 401);
+    assert_eq!(bad.status(), 403);
 
     for (method, suffix, payload) in [
         (
@@ -246,14 +225,17 @@ async fn read_returns_exact_explicit_snapshot_and_requires_auth() {
             request = request.json(&payload);
         }
         let response = request.send().await.unwrap();
-        assert_eq!(response.status(), 401, "{suffix} must require auth");
+        assert_eq!(
+            response.status(),
+            403,
+            "{suffix} must require the local marker"
+        );
     }
 
-    // Origin is verified even with a valid cookie.
+    // Origin is verified even with a valid local marker.
     let wrong = client
         .get(url(&listener, "/api/v1/agents/reviewer"))
-        .header("cookie", &token)
-        .header("x-mom-session", "1")
+        .header("x-mom-local", "1")
         .header("origin", "https://evil.example")
         .send()
         .await
@@ -265,7 +247,7 @@ async fn read_returns_exact_explicit_snapshot_and_requires_auth() {
 
 #[tokio::test]
 async fn create_update_delete_global_and_project_writes_rejected() {
-    let (home, mut listener, token, client, origin) = start().await;
+    let (home, mut listener, client, origin) = start().await;
     seed(home.path());
     let before = opencode_bytes(home.path());
 
@@ -274,7 +256,6 @@ async fn create_update_delete_global_and_project_writes_rejected() {
         Method::POST,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/create",
         Some(json!({ "agent": agent_draft(AGENT_ID, "created", "You are helpful") })),
@@ -298,7 +279,6 @@ async fn create_update_delete_global_and_project_writes_rejected() {
         Method::GET,
         &listener,
         &client,
-        &token,
         &origin,
         &format!("/api/v1/agents/{AGENT_ID}"),
         None,
@@ -325,7 +305,6 @@ async fn create_update_delete_global_and_project_writes_rejected() {
         Method::POST,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/update",
         Some(json!({ "agent": stale })),
@@ -350,7 +329,6 @@ async fn create_update_delete_global_and_project_writes_rejected() {
         Method::POST,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/update",
         Some(json!({ "agent": valid })),
@@ -388,7 +366,6 @@ async fn create_update_delete_global_and_project_writes_rejected() {
             Method::POST,
             &listener,
             &client,
-            &token,
             &origin,
             suffix,
             Some(payload),
@@ -415,7 +392,6 @@ async fn create_update_delete_global_and_project_writes_rejected() {
         Method::POST,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/delete",
         Some(json!({ "id": AGENT_ID, "storage": "inline" })),
@@ -430,7 +406,6 @@ async fn create_update_delete_global_and_project_writes_rejected() {
         Method::GET,
         &listener,
         &client,
-        &token,
         &origin,
         &format!("/api/v1/agents/{AGENT_ID}"),
         None,
@@ -445,7 +420,7 @@ async fn create_update_delete_global_and_project_writes_rejected() {
 
 #[tokio::test]
 async fn list_returns_safe_summaries_while_detail_retains_exact_snapshot() {
-    let (home, mut listener, token, client, origin) = start().await;
+    let (home, mut listener, client, origin) = start().await;
     seed(home.path());
 
     // Detail: exact explicit editor snapshot, including frozen source content.
@@ -454,7 +429,6 @@ async fn list_returns_safe_summaries_while_detail_retains_exact_snapshot() {
             Method::GET,
             &listener,
             &client,
-            &token,
             &origin,
             "/api/v1/agents/reviewer",
             None,
@@ -474,7 +448,6 @@ async fn list_returns_safe_summaries_while_detail_retains_exact_snapshot() {
         Method::GET,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents",
         None,
@@ -525,7 +498,7 @@ async fn list_returns_safe_summaries_while_detail_retains_exact_snapshot() {
 /// reject payloads above the per-route allowance with `not_dispatched`.
 #[tokio::test]
 async fn write_routes_accept_above_default_and_reject_above_allowance() {
-    let (home, mut listener, token, client, origin) = start().await;
+    let (home, mut listener, client, origin) = start().await;
     seed(home.path());
 
     // A 6 KiB create body is above the 4 KiB default but well under the
@@ -539,7 +512,6 @@ async fn write_routes_accept_above_default_and_reject_above_allowance() {
         Method::POST,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/create",
         Some(create),
@@ -562,7 +534,6 @@ async fn write_routes_accept_above_default_and_reject_above_allowance() {
         Method::GET,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/valid-id",
         None,
@@ -592,7 +563,6 @@ async fn write_routes_accept_above_default_and_reject_above_allowance() {
         Method::POST,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/update",
         Some(update),
@@ -623,7 +593,6 @@ async fn write_routes_accept_above_default_and_reject_above_allowance() {
         Method::POST,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/create",
         Some(oversized_create),
@@ -648,7 +617,7 @@ async fn write_routes_accept_above_default_and_reject_above_allowance() {
 /// and an oversized delete is rejected as not_dispatched.
 #[tokio::test]
 async fn delete_route_rejects_oversized_body_as_not_dispatched() {
-    let (home, mut listener, token, client, origin) = start().await;
+    let (home, mut listener, client, origin) = start().await;
     seed(home.path());
     let before = opencode_bytes(home.path());
 
@@ -659,7 +628,6 @@ async fn delete_route_rejects_oversized_body_as_not_dispatched() {
         Method::POST,
         &listener,
         &client,
-        &token,
         &origin,
         "/api/v1/agents/delete",
         Some(oversized_delete),

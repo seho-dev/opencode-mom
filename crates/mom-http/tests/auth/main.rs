@@ -1,7 +1,10 @@
-// auth: pairing, cookie sessions, logout
+// auth: browser-local boundary, native bearer boundary, auth outcomes
 #[forbid(unsafe_code)]
 mod auth_outcomes;
 #[forbid(unsafe_code)]
-mod cookie_auth;
+mod browser_boundary;
 #[forbid(unsafe_code)]
-mod session_logout;
+#[path = "../common/mod.rs"]
+mod common;
+#[forbid(unsafe_code)]
+mod native_boundary;

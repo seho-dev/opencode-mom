@@ -6,7 +6,6 @@ import Layout from '../../+layout.svelte';
 const native = vi.hoisted(() => ({ invoke: vi.fn(), isTauri: vi.fn(() => true), listen: vi.fn() }));
 const transport = vi.hoisted(() => ({
   ready: vi.fn(),
-  pair: vi.fn(),
   onUnauthorized: vi.fn((_callback: () => void) => () => {}),
 }));
 
@@ -21,7 +20,6 @@ vi.mock('$src/config/transport.js', async () => {
     createTransportBootstrap: () => ({
       adapter: createTauriAdapter(native.invoke),
       ready: transport.ready,
-      pair: transport.pair,
       onUnauthorized: transport.onUnauthorized,
     }),
   };
@@ -29,7 +27,6 @@ vi.mock('$src/config/transport.js', async () => {
 
 beforeEach(() => {
   transport.ready.mockReset().mockResolvedValue({ read: true });
-  transport.pair.mockReset().mockResolvedValue({ read: true });
   transport.onUnauthorized.mockReset().mockReturnValue(() => {});
   native.invoke.mockReset();
   native.listen.mockReset();

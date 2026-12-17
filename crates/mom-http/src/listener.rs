@@ -5,19 +5,7 @@ use mom_core::paths::ConfigPaths;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::server::Management;
-
-/// A `Send + Clone` handle that can re-issue pairing codes from a background
-/// thread. The only capability it exposes is `new_pairing`; callers cannot
-/// reach any other session or work state through it.
-#[derive(Clone)]
-pub struct PairingReissuer(Arc<Management>);
-
-impl PairingReissuer {
-    pub fn new_pairing(&self) -> Option<String> {
-        self.0.sessions.new_pairing()
-    }
-}
+use crate::server::{Management, OwnerHooks};
 
 pub struct Listener {
     pub owner: Arc<Management>,
@@ -27,30 +15,28 @@ pub struct Listener {
 }
 
 impl Listener {
+    /// Bind a loopback listener for same-origin browser requests.
     pub async fn bind(port: u16, paths: ConfigPaths) -> std::io::Result<Self> {
-        Self::bind_with_owner(
+        let hooks = OwnerHooks::for_browser(paths.clone());
+        Self::bind_with_hooks(
             port,
-            paths.clone(),
+            paths,
             None,
             Arc::new(mom_core::accepted_work::AcceptedWork::default()),
+            hooks,
         )
         .await
     }
 
+    /// Bind a Bearer-authenticated listener with the portable hooks.
     pub async fn bind_with_owner(
         port: u16,
         paths: ConfigPaths,
         gui_origin: Option<&str>,
         work: Arc<mom_core::accepted_work::AcceptedWork>,
     ) -> std::io::Result<Self> {
-        Self::bind_with_hooks(
-            port,
-            paths.clone(),
-            gui_origin,
-            work,
-            crate::server::OwnerHooks::for_browser(paths.clone()),
-        )
-        .await
+        let hooks = OwnerHooks::portable_hooks(paths.clone());
+        Self::bind_with_hooks(port, paths, gui_origin, work, hooks).await
     }
 
     pub async fn bind_with_hooks(
@@ -58,7 +44,7 @@ impl Listener {
         paths: ConfigPaths,
         gui_origin: Option<&str>,
         work: Arc<mom_core::accepted_work::AcceptedWork>,
-        hooks: crate::server::OwnerHooks,
+        hooks: OwnerHooks,
     ) -> std::io::Result<Self> {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let address = listener.local_addr()?;
@@ -84,17 +70,6 @@ impl Listener {
     /// The port this listener is bound to.
     pub fn port(&self) -> u16 {
         self.address.port()
-    }
-
-    /// Issue a new one-time pairing code. Used by CLI `web` to print the code to the TTY.
-    pub fn new_pairing(&self) -> Option<String> {
-        self.owner.sessions.new_pairing()
-    }
-
-    /// Return a lightweight `Send + Clone` handle for background threads that
-    /// need to re-issue pairing codes (e.g. CLI TTY refresh thread).
-    pub fn pairing_reissuer(&self) -> PairingReissuer {
-        PairingReissuer(self.owner.clone())
     }
 
     /// Issue a bearer token for one-shot callers (CLI `doctor`).
@@ -131,6 +106,12 @@ impl Listener {
     }
 }
 
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.owner.sessions.close();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +123,7 @@ mod tests {
         let mut listener = Listener::bind(0, paths.clone()).await.unwrap();
         let address = listener.address;
         assert_eq!(address.ip(), Ipv4Addr::LOCALHOST);
+        assert!(listener.issue_token().is_none());
         assert!(Listener::bind(address.port(), paths).await.is_err());
         let owner = listener.owner.clone();
         listener.shutdown().await.unwrap();
@@ -156,9 +138,12 @@ mod tests {
     async fn cancelled_shutdown_waiter_preserves_listener_and_retry_waits_for_permit() {
         let home = tempfile::tempdir().unwrap();
         let paths = ConfigPaths::for_home(home.path());
-        let mut listener = Listener::bind(0, paths).await.unwrap();
+        let mut listener = Listener::bind_with_owner(0, paths, None, Arc::default())
+            .await
+            .unwrap();
         let address = listener.address;
         let owner = listener.owner.clone();
+        let token = listener.bootstrap_token("main").unwrap();
 
         // Phase 1: cancel ONLY the shutdown future, never the listener owner.
         // The accepted-work Permit parks shutdown in work.join().
@@ -173,6 +158,7 @@ mod tests {
         assert_eq!(owner.work.active(), 1);
         assert!(owner.work.accept().is_err());
         assert!(owner.sessions.issue().is_none());
+        assert!(!owner.sessions.authenticate_bearer(&token));
 
         // Phase 2: the same owner resumes shutdown (&mut self, stop already
         // consumed via Option::take). The Permit keeps it parked; timeout drops

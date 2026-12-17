@@ -188,29 +188,52 @@ async fn portable_owner_reads_are_unsupported_without_an_outcome() {
 }
 
 #[tokio::test]
-async fn desktop_owner_refuses_browser_pairing_even_with_a_valid_code_and_origin() {
+async fn desktop_owner_has_no_pairing_route() {
     let (operation, _seen) = hook(Reply::Ok(json!({"accepted": true})));
     let harness = start(Some(operation)).await;
 
-    let code = harness.listener.new_pairing().unwrap();
-    assert_eq!(code.len(), 32, "fixture must present a valid pairing code");
     let response = harness
         .client
         .post(format!("{}/api/v1/pairing", harness.origin))
-        .header("x-mom-pairing", "1")
+        .bearer_auth(&harness.token)
         .header("origin", &harness.origin)
-        .json(&json!({ "code": code }))
+        .json(&json!({ "code": "0".repeat(32) }))
         .send()
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["ok"], json!(false));
-    assert_eq!(body["error"]["code"], json!("forbidden"));
-    assert_eq!(
-        body["error"]["message"],
-        json!("Browser pairing unavailable")
+    assert_eq!(body["error"]["code"], json!("not_found"));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn desktop_owner_ignores_the_browser_local_marker() {
+    let (operation, seen) = hook(Reply::Ok(json!({"accepted": true})));
+    let harness = start(Some(operation)).await;
+
+    let response = harness
+        .client
+        .post(format!("{}/api/v1/island/send", harness.origin))
+        .header("x-mom-local", "1")
+        .header("origin", &harness.origin)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_typed(
+        response.json().await.unwrap(),
+        "unauthenticated",
+        Some("not_dispatched"),
+        "local marker instead of a bearer token",
+    )
+    .await;
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "the browser marker must never reach the desktop hook"
     );
     harness.shutdown().await;
 }

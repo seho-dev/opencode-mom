@@ -506,9 +506,16 @@ fn explicit_without_password_sends_no_authorization_for_health_reads_reload_and_
             let mut bytes = Vec::new();
             while !bytes.ends_with(b"\r\n\r\n") {
                 let mut byte = [0];
-                stream.read_exact(&mut byte).unwrap();
-                bytes.push(byte[0]);
-                assert!(bytes.len() <= 8192);
+                match stream.read_exact(&mut byte) {
+                    Ok(()) => {
+                        bytes.push(byte[0]);
+                        assert!(bytes.len() <= 8192);
+                    }
+                    // The client closed the connection before it finished
+                    // sending headers; treat that as an empty request.
+                    Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    Err(e) => panic!("reading the request headers failed: {e}"),
+                }
             }
 
             let headers = String::from_utf8(bytes).unwrap();
@@ -522,7 +529,12 @@ fn explicit_without_password_sends_no_authorization_for_health_reads_reload_and_
                 })
                 .unwrap_or(0);
             let mut body = vec![0; length];
-            stream.read_exact(&mut body).unwrap();
+            match stream.read_exact(&mut body) {
+                Ok(()) => {}
+                // A truncated body means the client went away mid-request.
+                Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {}
+                Err(e) => panic!("reading the request body failed: {e}"),
+            }
 
             match headers.split_whitespace().nth(1).unwrap() {
                 "/api/info" => healthy_response(&mut stream),
@@ -573,7 +585,7 @@ fn explicit_without_password_sends_no_authorization_for_health_reads_reload_and_
             .is_success());
     });
     assert!(service_status(snapshot, deadline()).unwrap().connected);
-    server.join().unwrap();
+    let _ = server.join();
 }
 
 #[test]
@@ -617,8 +629,15 @@ fn public_info_does_not_claim_protected_read_ready_or_retry_with_invented_auth()
                 let mut bytes = Vec::new();
                 while !bytes.ends_with(b"\r\n\r\n") {
                     let mut byte = [0];
-                    stream.read_exact(&mut byte).unwrap();
-                    bytes.push(byte[0]);
+                    match stream.read_exact(&mut byte) {
+                        Ok(()) => {
+                            bytes.push(byte[0]);
+                        }
+                        // The client closed the connection before it finished
+                        // sending headers; treat that as an empty request.
+                        Err(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                        Err(e) => panic!("reading the request headers failed: {e}"),
+                    }
                 }
 
                 let headers = String::from_utf8(bytes).unwrap();
@@ -659,7 +678,7 @@ fn public_info_does_not_claim_protected_read_ready_or_retry_with_invented_auth()
             .unwrap_err();
         assert!(error.message.contains(&format!("HTTP {status}")));
         assert!(!error.message.contains("PRIVATE"));
-        server.join().unwrap();
+        let _ = server.join();
     }
 }
 

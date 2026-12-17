@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.6 - 2026-12-17
+
+- test: fix the provider state mock and gate the unix-only cli helper (#40)
+
 ## 2.0.5 - 2026-12-17
 
 - ci: cut runner contention by merging lanes, collapsing the gates and pinning the supply chain (#37)

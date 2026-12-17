@@ -163,51 +163,43 @@ The merge cuts a full code run from 16 job instances to 9 and from 14 job defini
 
 The first measurement of the merged workflow is CI run `49879861865`, the `pull_request` run of this branch. It took 27.82 min wall clock and 88.53 runner minutes, ran 10 job instances, waited at most 5.9 min for a macOS runner, and all 10 jobs succeeded with no runner acquisition failures. That run was measured before the single-gate consolidation, which removes one more job instance, so the current workflow starts 9 instances per code run. This is a single sample. Against the 14-run pre-merge baseline it cannot establish a distribution, and the point of the merge is to flatten the tail, not to lower the median.
 
-## Verification
+## On-demand local recipes
 
-`scripts/ci-local.sh` mirrors `ci.yml` lane by lane, so a green local run means the
-same commands CI runs have passed instead of a hand-copied subset.
+These recipes are **not a complete gate**. They are opt-in, they cover only part of what CI runs, they are never invoked by CI itself, and passing them locally does not mean CI would pass.
+
+### Toolchain selection
+
+Run every local Cargo command through `rustup run <version> cargo`. A Cargo fork on `PATH` may ignore `+toolchain` and silently change the lint set. Use `rustup run 1.96.0 cargo`, `rustup run 1.90.0 cargo` or `rustup run 1.77.2 cargo` for the corresponding version.
+
+### Cross-target Clippy
+
+Use cross-target Clippy to check the `cfg` branches that a native build on your host skips. Clippy checks Rust code without linking, so install the target standard libraries first:
 
 ```bash
-bash scripts/ci-local.sh                      # every lane this host can run
-bash scripts/ci-local.sh cli http             # selected lanes
-bash scripts/ci-local.sh mac-rust             # the merged macOS lane, opt-in
-bash scripts/ci-local.sh safety               # the Windows safety cases, opt-in
-MOM_CI_LANES="frontend core" bash scripts/ci-local.sh
+rustup target add --toolchain 1.96.0 x86_64-pc-windows-gnu
+rustup target add --toolchain 1.96.0 x86_64-unknown-linux-gnu
 ```
 
-| Lane | Mirrors |
-| :--- | :--- |
-| `changes` | `changes` + the `node --test` and version-source steps of `frontend` |
-| `frontend` | `frontend`: Biome, `check:types`, Rust fmt (parent + helper), unit + component tests, build |
-| `core` | the `mom-core` half of `portable-http-cli`: check, test, Clippy, MSRV 1.90.0, dependency tree |
-| `http` | `portable-http-cli`'s `mom-http` half, including embedded-SPA and SPA build isolation |
-| `cli` | `portable-http-cli`'s `mom-cli` half, including the 6-case shutdown suite and the standalone release CLI |
-| `backend` | `native-checks-*` backend half, plus the GUI publication/signal step on macOS |
-| `helper` | macOS helper fetch/check/test/Clippy |
-| `msrv` | the MSRV half of `native-checks-macos`: the backend 1.90.0 check runs on every host; on macOS the helper dependencies are fetched with 1.90.0 and 1.77.2 before the backend check, and the helper 1.77.2 check and test follow it |
-| `mac-rust` | opt-in composite of the `native-checks-macos` job: `helper` → `backend` → `msrv` on macOS, skipped on other hosts. It is not in the default lane set, so a no-argument run is unchanged and does not repeat its constituent lanes |
-| `safety` | opt-in composite of the `native_http_safety` half of `native-checks-windows`: enumerate, diff, run with `--test-threads=1`. Windows-only, skipped on other hosts, and not in the default lane set |
-| `cross` | no CI equivalent: Clippy for `x86_64-pc-windows-gnu` and `x86_64-unknown-linux-gnu`, to compile the `cfg` branches a single host never builds |
-
-The script always invokes Cargo through `rustup run <version>`, because a
-`cargo` earlier on `PATH` (a fork, for example) can ignore `+toolchain` and
-silently change the lint set.
-
-`cross` needs `rustup target add --toolchain 1.96.0 x86_64-pc-windows-gnu`
-(and the Linux target). The Linux target also needs a C toolchain for `cc`-built
-dependencies; point `MOM_CI_LINUX_CC` at a clang or `zig cc` wrapper. Without
-either the lane reports a skip, not a pass.
-
-Lanes that cannot run on the host report a skip: the Tauri packaging jobs have
-no local lane at all, `backend`'s signal step and the `helper` and `mac-rust`
-lanes are macOS-only, and `msrv`'s helper half needs macOS. A green local run
-therefore covers the portable gates; the three-OS matrix still needs the real
-runners.
+Run the Windows check over the `crates/mom-core`, `crates/mom-http` and `crates/mom-cli` manifests:
 
 ```bash
-# Workflows. The only ignore is GitHub's official `queue` key, unknown to actionlint 1.7.12.
+for manifest in crates/mom-core crates/mom-http crates/mom-cli; do
+  rustup run 1.96.0 cargo clippy --manifest-path "$manifest/Cargo.toml" --all-targets --target x86_64-pc-windows-gnu --locked -- -D warnings
+done
+```
+
+Clippy for the `x86_64-unknown-linux-gnu` target needs a C toolchain for the `cc`-built dependencies. Point `CC_x86_64_unknown_linux_gnu` and `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER` at a clang or `zig cc` wrapper, or skip this target.
+
+```bash
+for manifest in crates/mom-core crates/mom-http crates/mom-cli; do
+  rustup run 1.96.0 cargo clippy --manifest-path "$manifest/Cargo.toml" --all-targets --target x86_64-unknown-linux-gnu --locked -- -D warnings
+done
+```
+
+```bash
+# Ignore the queue key and macos-15-intel label diagnostics from older actionlint versions.
 actionlint -shellcheck= -ignore '^unexpected key "queue" for "concurrency" section' \
+  -ignore 'label "macos-15-intel" is unknown' \
   .github/workflows/ci.yml .github/workflows/release.yml
 ```
 

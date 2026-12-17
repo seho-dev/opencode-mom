@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.5 - 2026-12-17
+
+- ci: cut runner contention by merging lanes, collapsing the gates and pinning the supply chain (#37)
+- fix(storage): evaluate the directory id once when validating metadata (#38)
+- fix(desktop): enable macOS private API for tray builds
+- docs: describe local management access
+- refactor(management): simplify local console access
+- refactor(web): load saved values in provider forms
+- fix(web): render field help in a tooltip portal
+- fix(island): preserve session status when request reads fail
+
 ## 2.0.4 - 2026-12-06
 
 - refactor(web): drop partial-update intent actions from the model editor

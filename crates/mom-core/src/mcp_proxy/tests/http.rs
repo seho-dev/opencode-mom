@@ -85,6 +85,15 @@ async fn mom_http_settings_are_independent_persisted_and_failed_updates_restore_
     std::fs::create_dir(&path).unwrap();
     assert!(http.set_settings(next).await.is_err());
     assert_eq!(http.settings().await, first);
+    // The listener restoration happens asynchronously after set_settings completes.
+    // Wait for the listener to be fully restored before checking bound_addr.
+    tokio::time::timeout(DEADLINE, async {
+        while http.bound_addr().await != Some(addr) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("listener must be restored after failed settings update");
     assert_eq!(http.bound_addr().await, Some(addr));
     std::fs::remove_dir(&path).unwrap();
     http.set_settings(next).await.unwrap();

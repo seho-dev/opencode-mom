@@ -161,7 +161,20 @@ async fn cancelled_shared_rotation_waiter_still_commits_and_revokes_sessions() {
     let waiter = tokio::spawn(rotate_http_key(http, proxy));
     tokio::time::timeout(DEADLINE, async {
         loop {
-            let persisted: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let bytes = match std::fs::read(&path) {
+                Ok(b) => b,
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                }
+            };
+            let persisted: Value = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                }
+            };
             if !auth::verify_token(
                 &server.raw_token,
                 persisted["auth"]["tokenVerifier"].as_str().unwrap(),

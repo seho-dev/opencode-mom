@@ -45,7 +45,16 @@ pub(crate) fn test_peer_binary() -> String {
     }
     path.push("examples");
     path.push(&exe);
-    path.to_string_lossy().to_string()
+    let result = path.to_string_lossy().to_string();
+    // Validate the executable exists - fail early if it doesn't instead of failing
+    // during process spawn with a confusing error
+    if !std::path::Path::new(&result).is_file() {
+        panic!(
+            "mcp-test-peer executable not found at {} (expected location for test binaries)",
+            result
+        );
+    }
+    result
 }
 
 pub(crate) const DEADLINE: Duration = Duration::from_secs(8);
